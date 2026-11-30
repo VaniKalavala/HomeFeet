@@ -72,6 +72,12 @@ export interface MarketingLead {
   whatsappError?: string;
   sheetSyncStatus?: string;
   sheetSyncMessage?: string;
+  whatsappReplies?: { text: string; at?: string; messageId?: string }[];
+  replyAlertStatus?: string;
+  replyAlertError?: string;
+  followUpReminderStatus?: string;
+  followUpReminderError?: string;
+  followUpReminderAt?: string | null;
   crmStage?: string;
   nextFollowUpAt?: string | null;
   notes?: { _id?: string; text: string; createdAt: string; createdBy?: string; editedAt?: string | null }[];
@@ -408,6 +414,34 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0" />
                         <p><span className="font-semibold">Sheet feedback:</span> {lead.feedback}</p>
                       </div>
+                    )}
+
+                    {/* The customer's replies to our WhatsApp messages (latest last). */}
+                    {(lead.whatsappReplies || []).length > 0 && (
+                      <div className="mt-2 rounded-md bg-green-50 px-2 py-1.5 text-sm text-green-900">
+                        <p className="flex flex-wrap items-center gap-x-2 font-semibold">
+                          <MessageSquareText className="h-4 w-4 shrink-0" /> Replied on WhatsApp
+                          {lead.replyAlertStatus === 'sent' && <span className="text-xs font-normal text-green-700">· builder/owner alerted</span>}
+                          {lead.replyAlertStatus && lead.replyAlertStatus !== 'sent' && lead.replyAlertError && (
+                            <span className="text-xs font-normal text-amber-700">· alert not sent: {lead.replyAlertError}</span>
+                          )}
+                        </p>
+                        {(lead.whatsappReplies || []).slice(-3).map((r, i) => (
+                          <p key={r.messageId || i} className="mt-0.5">
+                            “{r.text}” <span className="text-xs text-green-700">{r.at ? timeLabel(r.at) : ''}{r.at ? ` · ${shortDate(r.at)}` : ''}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {lead.followUpReminderStatus && (
+                      <p
+                        title={lead.followUpReminderError || ''}
+                        className={`mt-1 text-xs font-semibold ${lead.followUpReminderStatus === 'sent' ? 'text-green-700' : 'text-amber-700'}`}
+                      >
+                        {lead.followUpReminderStatus === 'sent'
+                          ? `✓ Follow-up reminder sent on WhatsApp${lead.followUpReminderAt ? ` (${shortDate(lead.followUpReminderAt)})` : ''}`
+                          : `Follow-up reminder not sent${lead.followUpReminderError ? `: ${lead.followUpReminderError}` : ''}`}
+                      </p>
                     )}
 
                     {/* CRM */}

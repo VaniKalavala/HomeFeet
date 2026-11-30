@@ -401,6 +401,12 @@ const propertySchema = new mongoose.Schema({
   marketingAutoWhatsAppSince: { type: Date, default: null },
   marketingAutoWhatsAppLastRunAt: { type: Date, default: null },
   marketingAutoWhatsAppLastResult: { type: String, default: '' },
+  // WhatsApp reminder to the customer on each lead's follow-up date.
+  marketingFollowUpReminders: { type: Boolean, default: false, index: true },
+  marketingFollowUpRemindersLastResult: { type: String, default: '' },
+  // Builder/owner's WhatsApp number that gets alerted when a lead replies
+  // (empty = the project's contact phone).
+  marketingWhatsAppNumber: { type: String, default: '' },
   // Result of the latest write-back of a lead's stage/notes into the sheet.
   // Apps Script web app (in the leads sheet) that writes stage/notes back.
   // Anyone with the URL can write the HomeFeet columns, so it is never sent

@@ -12,7 +12,14 @@ const BuilderContact = require('../models/BuilderContact');
 const Testimonial = require('../models/Testimonial');
 const LoginHistory = require('../models/LoginHistory');
 const { syncPropertyMarketingLeads, setPropertyMarketingSheet } = require('../lib/marketingLeads');
-const { getMissingConfig: getMissingLeadWhatsAppConfig } = require('../lib/marketingLeadWhatsApp');
+const {
+  getMissingConfig: getMissingLeadWhatsAppConfig,
+  getReminderMissingConfig,
+  getReplyAlertMissingConfig,
+  LEAD_TEMPLATE_BODY,
+  REMINDER_TEMPLATE_BODY,
+  REPLY_ALERT_TEMPLATE_BODY
+} = require('../lib/marketingLeadWhatsApp');
 const { getWriteBackConfig, setPropertySheetScript, writeBackLead } = require('../lib/sheetWriteBack');
 const MarketingLead = require('../models/MarketingLead');
 
@@ -234,11 +241,58 @@ router.patch('/properties/:id/marketing-auto-whatsapp', isAdmin, async (req, res
     if (enabled && !property.marketingAutoWhatsApp) property.marketingAutoWhatsAppSince = new Date();
     property.marketingAutoWhatsApp = enabled;
     await property.save();
-    res.json({ success: true, property, whatsappMissingConfig: getMissingLeadWhatsAppConfig() });
+    res.json({ success: true, property, ...leadWhatsAppSetup() });
   } catch (error) {
     console.error('Error updating auto WhatsApp:', error);
     res.status(500).json({ error: 'Failed to update auto WhatsApp' });
   }
+});
+
+// PATCH a project's lead WhatsApp settings
+// { followUpReminders?: boolean, whatsappNumber?: string }
+router.patch('/properties/:id/marketing-whatsapp-settings', isAdmin, async (req, res) => {
+  try {
+    const property = await Property.findById(req.params.id);
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+    if (req.body?.followUpReminders !== undefined) {
+      const enabled = Boolean(req.body.followUpReminders);
+      if (enabled && !property.marketingSheetUrl) {
+        return res.status(400).json({ error: 'Link a leads sheet for this project first.' });
+      }
+      property.marketingFollowUpReminders = enabled;
+    }
+    if (req.body?.whatsappNumber !== undefined) {
+      const raw = String(req.body.whatsappNumber || '').trim();
+      const digits = raw.replace(/\D/g, '');
+      if (raw && !(digits.length === 10 || (digits.length === 12 && digits.startsWith('91')))) {
+        return res.status(400).json({ error: 'Enter a 10-digit Indian mobile number (WhatsApp).' });
+      }
+      property.marketingWhatsAppNumber = raw ? `+91${digits.slice(-10)}` : '';
+    }
+    await property.save();
+    res.json({ success: true, property, ...leadWhatsAppSetup() });
+  } catch (error) {
+    console.error('Error updating lead WhatsApp settings:', error);
+    res.status(500).json({ error: 'Failed to update WhatsApp settings' });
+  }
+});
+
+// GET the three lead WhatsApp templates (text to submit in Meta) and which
+// are set up on the server.
+const leadWhatsAppSetup = () => ({
+  whatsappMissingConfig: getMissingLeadWhatsAppConfig(),
+  reminderMissingConfig: getReminderMissingConfig(),
+  replyAlertMissingConfig: getReplyAlertMissingConfig()
+});
+router.get('/marketing-whatsapp-templates', isAdmin, (_req, res) => {
+  res.json({
+    templates: [
+      { key: 'welcome', env: 'WHATSAPP_LEAD_WELCOME_TEMPLATE', suggestedName: 'lead_welcome', category: 'MARKETING', header: 'IMAGE', body: LEAD_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_WELCOME_TEMPLATE) },
+      { key: 'reminder', env: 'WHATSAPP_LEAD_REMINDER_TEMPLATE', suggestedName: 'lead_followup_reminder', category: 'UTILITY', header: '', body: REMINDER_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_REMINDER_TEMPLATE) },
+      { key: 'replyAlert', env: 'WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE', suggestedName: 'lead_reply_alert', category: 'UTILITY', header: '', body: REPLY_ALERT_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE) }
+    ],
+    ...leadWhatsAppSetup()
+  });
 });
 
 // POST re-sync a project's marketing leads sheet

@@ -45,6 +45,11 @@ interface Property {
   marketingAutoWhatsAppSince?: string | null;
   marketingAutoWhatsAppLastRunAt?: string | null;
   marketingAutoWhatsAppLastResult?: string;
+  marketingFollowUpReminders?: boolean;
+  marketingFollowUpRemindersLastResult?: string;
+  marketingWhatsAppNumber?: string;
+  contactPhone?: string;
+  phone?: string;
   marketingSheetScriptLinked?: boolean;
   marketingSheetWriteBackStatus?: string;
   marketingSheetWriteBackMessage?: string;
@@ -202,6 +207,134 @@ const formatSyncTime = (value?: string | null) =>
       })
     : '';
 
+// The three WhatsApp templates lead messages use (text to submit in Meta) and
+// which are set up on the server. Loaded once for all project cards.
+type LeadTemplate = { key: string; env: string; suggestedName: string; category: string; header: string; body: string; configured: boolean };
+type LeadWhatsAppSetup = {
+  templates: LeadTemplate[];
+  whatsappMissingConfig: string[];
+  reminderMissingConfig: string[];
+  replyAlertMissingConfig: string[];
+};
+let leadWhatsAppSetupPromise: Promise<LeadWhatsAppSetup | null> | null = null;
+const loadLeadWhatsAppSetup = () => {
+  if (!leadWhatsAppSetupPromise) {
+    const token = localStorage.getItem('token');
+    leadWhatsAppSetupPromise = fetch(`${API_BASE}/admin/marketing-whatsapp-templates`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return leadWhatsAppSetupPromise;
+};
+
+const TEMPLATE_PURPOSE: Record<string, string> = {
+  welcome: 'New lead → customer: project image, details, brochure & location',
+  reminder: 'Follow-up date → customer: reminder (9 AM IST)',
+  replyAlert: 'Customer replies → builder/owner: alert with the reply'
+};
+
+// Per project: follow-up reminders to customers, and the builder/owner's
+// WhatsApp number that is alerted when a customer replies.
+const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
+  const [setup, setSetup] = useState<LeadWhatsAppSetup | null>(null);
+  const [number, setNumber] = useState(property.marketingWhatsAppNumber || '');
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [copied, setCopied] = useState('');
+  useEffect(() => { loadLeadWhatsAppSetup().then(setSetup); }, []);
+  useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
+
+  const fallbackNumber = property.contactPhone || property.phone || '';
+  const changed = number.trim() !== (property.marketingWhatsAppNumber || '');
+  const warn = (on: boolean | undefined, missing: string[] | undefined, what: string) =>
+    on && missing && missing.length > 0 ? (
+      <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">
+        {what} not sending yet: set {missing.join(', ')} on the server.
+      </p>
+    ) : null;
+
+  return (
+    <div className="mt-2 space-y-2 border-t border-slate-200 pt-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-slate-700">
+          <input
+            type="checkbox"
+            checked={Boolean(property.marketingFollowUpReminders)}
+            disabled={Boolean(busy)}
+            onChange={(e) => call('reminders', 'PATCH', 'marketing-whatsapp-settings', { followUpReminders: e.target.checked })}
+            className="h-4 w-4 accent-green-600"
+          />
+          Follow-up reminders to customers
+        </label>
+        <span>
+          {property.marketingFollowUpReminders
+            ? `On · a WhatsApp reminder goes to the customer at 9 AM on the lead's follow-up date${
+                property.marketingFollowUpRemindersLastResult ? ` · last: ${property.marketingFollowUpRemindersLastResult}` : ''
+              }`
+            : 'Sends the customer a WhatsApp reminder on the follow-up date the owner sets (not for Deal Closed / Not Interested).'}
+        </span>
+      </div>
+      {warn(property.marketingFollowUpReminders, setup?.reminderMissingConfig, 'Reminders')}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-bold text-slate-700">Customer replies alert to:</span>
+        <input
+          value={number}
+          onChange={(e) => setNumber(e.target.value)}
+          placeholder={fallbackNumber ? `${fallbackNumber} (project contact)` : 'Builder/owner WhatsApp number'}
+          className="w-56 rounded-lg border border-slate-300 bg-white px-2 py-1 text-slate-800"
+        />
+        {changed && (
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => call('waNumber', 'PATCH', 'marketing-whatsapp-settings', { whatsappNumber: number })}
+            className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+          >
+            {busy === 'waNumber' ? 'Saving...' : 'Save'}
+          </button>
+        )}
+        <span>When a customer replies to our WhatsApp, the builder/owner gets their name, number and message on this WhatsApp number.</span>
+      </div>
+      {warn(Boolean(property.marketingWhatsAppNumber || fallbackNumber), setup?.replyAlertMissingConfig, 'Reply alerts')}
+
+      <button type="button" onClick={() => setShowTemplates((v) => !v)} className="font-semibold text-teal-700 hover:underline">
+        {showTemplates ? 'Hide' : 'Show'} WhatsApp templates (set up once in Meta)
+      </button>
+      {showTemplates && (
+        <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-slate-200">
+          {!setup && <p>Could not load the templates (server not updated yet?).</p>}
+          <p className="text-slate-500">
+            In Meta WhatsApp Manager → Message templates → Create template, use the name, category and body below (Meta asks for an
+            example value for each {'{{n}}'}). When approved, set the env name to the template name on the server (Render).
+          </p>
+          {setup?.templates.map((t) => (
+            <div key={t.key} className="rounded-lg border border-slate-200 p-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-bold text-slate-800">{TEMPLATE_PURPOSE[t.key] || t.key}</span>
+                <span className={t.configured ? 'font-semibold text-green-700' : 'font-semibold text-amber-700'}>
+                  {t.configured ? '✓ set up' : `not set up (${t.env})`}
+                </span>
+              </div>
+              <p className="mt-1 text-slate-500">
+                Name <code>{t.suggestedName}</code> · Category <b>{t.category}</b> · Header <b>{t.header ? 'Image' : 'None'}</b> · Env{' '}
+                <code>{t.env}={t.suggestedName}</code>
+              </p>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] text-slate-700">{t.body}</pre>
+              <button
+                type="button"
+                onClick={() => navigator.clipboard?.writeText(t.body).then(() => { setCopied(t.key); setTimeout(() => setCopied(''), 1500); })}
+                className="mt-1 font-semibold text-teal-700 hover:underline"
+              >
+                {copied === t.key ? 'Copied' : 'Copy body'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Property) => void }> = ({ property, onUpdated }) => {
   const linked = Boolean(property.marketingSheetUrl);
   const [editing, setEditing] = useState(!linked);
@@ -328,6 +461,7 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
                 : 'New leads get the project details and builder/owner contact number on WhatsApp. Existing leads are not messaged.'}
             </span>
           </div>
+          <LeadWhatsAppSettings property={property} busy={busy} call={call} />
           {writeBack && <SheetWriteBack property={property} config={writeBack} busy={busy} call={call} />}
           {property.marketingAutoWhatsApp && missingConfig.length > 0 && (
             <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">

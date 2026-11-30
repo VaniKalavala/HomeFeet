@@ -4,6 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
+const { handleLeadReply } = require('../lib/marketingLeadWhatsApp');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign } = require('../lib/whatsappCampaign');
 
@@ -252,6 +253,20 @@ router.post('/webhook', async (req, res) => {
           const mediaIds = [message.image?.id, message.document?.id, message.video?.id].filter(Boolean);
 
           if (!text.trim() && mediaIds.length === 0) continue;
+
+          // A reply from a marketing lead: save it on the lead and alert the
+          // builder/owner - it is not a property submission.
+          const isLeadReply = await handleLeadReply({
+            from: ownerPhone,
+            name: ownerName,
+            text: text || (mediaIds.length ? '(sent a photo/document)' : ''),
+            messageId: message.id || ''
+          }).catch((err) => {
+            console.error('Lead reply handling failed:', err.message);
+            return false;
+          });
+          if (isLeadReply) continue;
+
           if (message.id) {
             const existing = await WhatsAppIntake.findOne({ whatsappMessageId: message.id }).select('_id');
             if (existing) continue;

@@ -36,6 +36,20 @@ const marketingLeadSchema = new mongoose.Schema({
   }],
   // Last write of stage/notes back into the Google Sheet (sheetWriteBack.js):
   // ok | failed | not_shared | not_configured | skipped.
+  // Follow-up reminder WhatsApp to the customer: the IST day (YYYY-MM-DD) it
+  // was last sent for, so each follow-up date gets one reminder.
+  followUpReminderSentFor: { type: String, default: '' },
+  followUpReminderStatus: { type: String, default: '' },
+  followUpReminderError: { type: String, default: '' },
+  followUpReminderAt: { type: Date, default: null },
+  // The customer's WhatsApp replies, and the alert sent to the builder/owner.
+  whatsappReplies: {
+    type: [{ _id: false, text: String, at: Date, messageId: String }],
+    default: []
+  },
+  lastReplyAt: { type: Date, default: null },
+  replyAlertStatus: { type: String, default: '' },
+  replyAlertError: { type: String, default: '' },
   // Exactly what was last written into the sheet (status, notes, combined),
   // so the next write replaces it and the importer skips it.
   sheetWritten: { type: [String], default: [] },

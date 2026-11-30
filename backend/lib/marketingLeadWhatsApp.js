@@ -191,7 +191,11 @@ const isJpegOrPng = async (url) => {
   }
 };
 
-const sendLeadWelcome = async (to, params, imageUrl = FALLBACK_IMAGE) => {
+// Send an approved template. Returns the WhatsApp message id.
+const sendTemplate = async (to, templateName, params, imageUrl = '') => {
+  const components = [];
+  if (imageUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: imageUrl } }] });
+  components.push({ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) });
   const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
@@ -200,12 +204,9 @@ const sendLeadWelcome = async (to, params, imageUrl = FALLBACK_IMAGE) => {
       to,
       type: 'template',
       template: {
-        name: process.env.WHATSAPP_LEAD_WELCOME_TEMPLATE,
+        name: templateName,
         language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en' },
-        components: [
-          { type: 'header', parameters: [{ type: 'image', image: { link: imageUrl } }] },
-          { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }
-        ]
+        components
       }
     })
   });
@@ -215,6 +216,9 @@ const sendLeadWelcome = async (to, params, imageUrl = FALLBACK_IMAGE) => {
   }
   return data.messages?.[0]?.id || '';
 };
+
+const sendLeadWelcome = (to, params, imageUrl = FALLBACK_IMAGE) =>
+  sendTemplate(to, process.env.WHATSAPP_LEAD_WELCOME_TEMPLATE, params, imageUrl);
 
 // Send to the new leads of one project. Returns { sent, failed, skipped }.
 const sendForProperty = async (property) => {
@@ -261,33 +265,208 @@ const sendForProperty = async (property) => {
   return counts;
 };
 
+// ---------- Follow-up reminders (to the customer, on the follow-up date) ----------
+
+// Text to submit in Meta (category: Utility or Marketing), name e.g.
+// "lead_followup_reminder". 7 body variables.
+const REMINDER_TEMPLATE_BODY = [
+  'Hi {{1}}, a friendly reminder from *{{2}}* 🏠',
+  '',
+  '{{3}}',
+  '',
+  '📍 Location: {{4}}',
+  '🚀 Project details: {{5}}',
+  '',
+  '📞 Call {{6}} at {{7}}, or simply reply to this message.'
+].join('\n');
+
+// Reminders go out from this hour (IST) on the follow-up date.
+const REMINDER_HOUR_IST = Number(process.env.MARKETING_REMINDER_HOUR_IST || 9);
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const istDateKey = (date) => new Date(new Date(date).getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+const istHour = (date = new Date()) => new Date(date.getTime() + IST_OFFSET_MS).getUTCHours();
+const formatDay = (date) => new Date(date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
+
+const reminderLine = (lead) => {
+  const day = formatDay(lead.nextFollowUpAt);
+  if (lead.crmStage === 'site_visit') return `Your site visit is planned for today (${day}). We look forward to welcoming you at the site!`;
+  if (lead.crmStage === 'negotiation') return `We will get in touch with you today (${day}) to take your booking discussion forward.`;
+  return `We will get in touch with you today (${day}) about your enquiry. Let us know a good time to talk.`;
+};
+
+const buildReminderParams = (property, owner, lead) => {
+  const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
+  const contact = contactFor(property, owner);
+  return [
+    param(lead.name?.split(/\s+/)[0], 'there'),
+    param(property.projectName, 'our project'),
+    param(reminderLine(lead)),
+    param(mapsLink(property) || [property.locality, property.city].filter(Boolean).join(', ')),
+    param(`${site}/share/property/${property._id}`),
+    param(contact.name),
+    param(contact.phone, 'the number on the project page')
+  ];
+};
+
+// Send today's follow-up reminders for one project. Returns { sent, failed, skipped }.
+const sendRemindersForProperty = async (property, now = new Date()) => {
+  const counts = { sent: 0, failed: 0, skipped: 0 };
+  if (istHour(now) < REMINDER_HOUR_IST) return counts;
+  const today = istDateKey(now);
+  const dayStart = new Date(`${today}T00:00:00+05:30`);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const due = await MarketingLead.find({
+    propertyId: String(property._id),
+    nextFollowUpAt: { $gte: dayStart, $lt: dayEnd },
+    crmStage: { $nin: ['won', 'lost'] },
+    followUpReminderSentFor: { $ne: today }
+  }).limit(200);
+  if (!due.length) return counts;
+  const owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+
+  for (const lead of due) {
+    // Claim it for today first so an overlapping run can never send twice.
+    const claimed = await MarketingLead.updateOne(
+      { _id: lead._id, followUpReminderSentFor: { $ne: today } },
+      { $set: { followUpReminderSentFor: today } }
+    );
+    if (!claimed.modifiedCount) continue;
+    const to = toWhatsAppNumber(lead.phone);
+    if (!to) {
+      lead.followUpReminderStatus = 'skipped';
+      lead.followUpReminderError = 'No valid phone number';
+      counts.skipped += 1;
+    } else {
+      try {
+        await sendTemplate(to, process.env.WHATSAPP_LEAD_REMINDER_TEMPLATE, buildReminderParams(property, owner, lead));
+        lead.followUpReminderStatus = 'sent';
+        lead.followUpReminderError = '';
+        counts.sent += 1;
+      } catch (err) {
+        lead.followUpReminderStatus = 'failed';
+        lead.followUpReminderError = err.message;
+        counts.failed += 1;
+      }
+    }
+    lead.followUpReminderSentFor = today;
+    lead.followUpReminderAt = new Date();
+    await lead.save();
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return counts;
+};
+
+// ---------- Customer replies (alert the builder/owner on WhatsApp) ----------
+
+// Text to submit in Meta (category: Utility), name e.g. "lead_reply_alert".
+// Sent to the project's WhatsApp marketing number. 5 body variables.
+const REPLY_ALERT_TEMPLATE_BODY = [
+  '🔔 A marketing lead for *{{1}}* replied on WhatsApp.',
+  '',
+  '👤 Name: {{2}}',
+  '📞 Phone: {{3}}',
+  '💬 Message: {{4}}',
+  '',
+  'Follow up in HomeFeet Marketing Leads: {{5}}',
+  '',
+  '- Team HomeFeet'
+].join('\n');
+
+const replyAlertNumber = (property, owner) =>
+  toWhatsAppNumber(property.marketingWhatsAppNumber || property.contactPhone || property.phone || owner?.phone || '');
+
+// Called by the WhatsApp webhook for every incoming message. If it comes
+// from a marketing lead's number, the reply is saved on that lead and the
+// builder/owner is alerted. Returns true when it was a lead reply (so the
+// webhook does not treat it as a property submission).
+const handleLeadReply = async ({ from, name, text, messageId }) => {
+  const last10 = String(from || '').replace(/\D/g, '').slice(-10);
+  if (last10.length < 10) return false;
+  const lead = await MarketingLead.findOne({ phone: { $in: [`+91${last10}`, last10, `91${last10}`] } }).sort({ leadAt: -1 });
+  if (!lead) return false;
+  if (messageId && (lead.whatsappReplies || []).some((r) => r.messageId === messageId)) return true;
+
+  const reply = { text: String(text || '(media message)').slice(0, 1000), at: new Date(), messageId: messageId || '' };
+  lead.whatsappReplies = [...(lead.whatsappReplies || []), reply].slice(-20);
+  lead.lastReplyAt = reply.at;
+
+  const property = await Property.findById(lead.propertyId).catch(() => null);
+  const owner = property?.userId ? await User.findById(property.userId).catch(() => null) : null;
+  const to = property ? replyAlertNumber(property, owner) : '';
+  const template = process.env.WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE;
+  const missing = getReplyAlertMissingConfig();
+  if (!to) {
+    lead.replyAlertStatus = 'skipped';
+    lead.replyAlertError = 'No WhatsApp marketing number for this project';
+  } else if (missing.length) {
+    lead.replyAlertStatus = 'skipped';
+    lead.replyAlertError = `Not set on the server: ${missing.join(', ')}`;
+  } else {
+    const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
+    try {
+      await sendTemplate(to, template, [
+        param(property.projectName, 'your project'),
+        param(lead.name || name, 'Customer'),
+        param(lead.phone),
+        param(reply.text, '(media message)', 500),
+        param(`${site}/dashboard`)
+      ]);
+      lead.replyAlertStatus = 'sent';
+      lead.replyAlertError = '';
+    } catch (err) {
+      lead.replyAlertStatus = 'failed';
+      lead.replyAlertError = err.message;
+    }
+  }
+  await lead.save();
+  return true;
+};
+
 let running = false;
 
-// One cycle: re-import each auto-WhatsApp project's sheet, then message new leads.
+// One cycle: re-import each WhatsApp-enabled project's sheet, message new
+// leads (auto WhatsApp) and send today's follow-up reminders.
 const runAutoWhatsAppCycle = async () => {
   if (running) return { skipped: 'already running' };
   running = true;
-  const summary = { projects: 0, sent: 0, failed: 0, skipped: 0, errors: [] };
+  const summary = { projects: 0, sent: 0, failed: 0, skipped: 0, reminders: 0, errors: [] };
   try {
     const missing = getMissingConfig();
-    const properties = await Property.find({ marketingAutoWhatsApp: true, marketingSheetUrl: { $ne: '' } });
+    const properties = await Property.find({
+      $or: [{ marketingAutoWhatsApp: true }, { marketingFollowUpReminders: true }],
+      marketingSheetUrl: { $ne: '' }
+    });
     for (const property of properties) {
       summary.projects += 1;
-      try {
-        await syncPropertyMarketingLeads(property);
-      } catch (err) {
-        summary.errors.push(`${property.projectName}: sheet sync failed - ${err.message}`);
+      if (property.marketingAutoWhatsApp) {
+        try {
+          await syncPropertyMarketingLeads(property);
+        } catch (err) {
+          summary.errors.push(`${property.projectName}: sheet sync failed - ${err.message}`);
+        }
+        if (missing.length) {
+          summary.errors.push(`WhatsApp not configured (missing ${missing.join(', ')}) - nothing sent`);
+        } else {
+          const counts = await sendForProperty(property);
+          summary.sent += counts.sent;
+          summary.failed += counts.failed;
+          summary.skipped += counts.skipped;
+          property.marketingAutoWhatsAppLastRunAt = new Date();
+          property.marketingAutoWhatsAppLastResult = `${counts.sent} sent, ${counts.failed} failed`;
+        }
       }
-      if (missing.length) {
-        summary.errors.push(`WhatsApp not configured (missing ${missing.join(', ')}) - nothing sent`);
-        continue;
+      if (property.marketingFollowUpReminders) {
+        const reminderMissing = getReminderMissingConfig();
+        if (reminderMissing.length) {
+          summary.errors.push(`Reminders not configured (missing ${reminderMissing.join(', ')})`);
+        } else {
+          const r = await sendRemindersForProperty(property);
+          summary.reminders += r.sent;
+          if (r.sent || r.failed) {
+            property.marketingFollowUpRemindersLastResult = `${formatDay(new Date())}: ${r.sent} reminder${r.sent === 1 ? '' : 's'} sent, ${r.failed} failed`;
+          }
+        }
       }
-      const counts = await sendForProperty(property);
-      summary.sent += counts.sent;
-      summary.failed += counts.failed;
-      summary.skipped += counts.skipped;
-      property.marketingAutoWhatsAppLastRunAt = new Date();
-      property.marketingAutoWhatsAppLastResult = `${counts.sent} sent, ${counts.failed} failed`;
       await property.save().catch(() => {});
     }
   } catch (err) {
@@ -299,6 +478,11 @@ const runAutoWhatsAppCycle = async () => {
   return summary;
 };
 
+const getReminderMissingConfig = () =>
+  ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_LEAD_REMINDER_TEMPLATE'].filter((key) => !process.env[key]);
+const getReplyAlertMissingConfig = () =>
+  ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE'].filter((key) => !process.env[key]);
+
 const startAutoWhatsAppScheduler = () => {
   if (process.env.MARKETING_AUTO_WHATSAPP_DISABLED === 'true') return;
   // First run shortly after boot (DB connects asynchronously), then every 30 min.
@@ -308,8 +492,16 @@ const startAutoWhatsAppScheduler = () => {
 
 module.exports = {
   LEAD_TEMPLATE_BODY,
+  REMINDER_TEMPLATE_BODY,
+  REPLY_ALERT_TEMPLATE_BODY,
   getMissingConfig,
+  getReminderMissingConfig,
+  getReplyAlertMissingConfig,
   buildTemplateParams,
+  buildReminderParams,
+  sendRemindersForProperty,
+  handleLeadReply,
+  istDateKey,
   headerImageUrl,
   runAutoWhatsAppCycle,
   startAutoWhatsAppScheduler
