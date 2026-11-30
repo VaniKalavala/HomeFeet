@@ -426,4 +426,4 @@ async function sendCampaign(recipients, templateOpts) {
   return { sent, failed, results };
 }
 
-module.exports = { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign };
+module.exports = { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign, getToken, PHONE_NUMBER_ID, WABA_ID, API_VERSION };

@@ -8,46 +8,33 @@
 // and the builder/owner's contact number.
 //
 // WhatsApp only allows business-initiated messages through an approved
-// template, so this needs WHATSAPP_LEAD_WELCOME_TEMPLATE set to a template
-// approved in Meta with 14 body variables (see LEAD_TEMPLATE_BODY below).
+// template. The three templates are generic (one set for every project) and
+// are created in Meta by HomeFeet itself (see leadTemplates.js); a message is
+// only sent once Meta has approved its template, so leads simply wait until
+// then.
 const Property = require('../models/Property');
 const User = require('../models/User');
 const MarketingLead = require('../models/MarketingLead');
 const { syncPropertyMarketingLeads } = require('./marketingLeads');
+const { PHONE_NUMBER_ID, API_VERSION } = require('./whatsappCampaign');
+const {
+  LEAD_TEMPLATE_BODY,
+  REMINDER_TEMPLATE_BODY,
+  REPLY_ALERT_TEMPLATE_BODY,
+  templateName,
+  getLeadTemplateStatuses,
+  isTemplateApproved,
+  ensureLeadTemplates
+} = require('./leadTemplates');
 
 const INTERVAL_MS = 30 * 60 * 1000;
 // Never message leads older than this, even if they turn up in the sheet late.
 const MAX_LEAD_AGE_MS = 3 * 24 * 60 * 60 * 1000;
-const API_VERSION = 'v20.0';
 
-// Text to submit in Meta WhatsApp Manager (category: Marketing). Same layout
-// as the project's "Share on WhatsApp" message. 14 body variables; a missing
-// value is sent as "-" (WhatsApp does not allow empty ones).
-const LEAD_TEMPLATE_BODY = [
-  '🏠 Hi {{1}}, thank you for your interest!',
-  '',
-  '📍 Checkout *{{2}}* in *{{3}}* - an amazing project worth exploring!',
-  '',
-  '📝 {{4}}',
-  '',
-  '*Key details -*',
-  '💰 Price: {{5}}',
-  '🛏️ Type: *{{6}}*',
-  '📐 Size: {{7}}',
-  '',
-  '*Additional info -*',
-  '📅 Possession: {{8}}',
-  '🎯 Top Amenities: {{9}}',
-  '',
-  '📄 Brochure: {{10}}',
-  '🗺️ Location: {{11}}',
-  '🚀 Floor plans, photos & more details: {{12}}',
-  '',
-  '📞 For a site visit or any questions, call {{13}} at {{14}}.'
-].join('\n');
-
-const REQUIRED_ENV = ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_LEAD_WELCOME_TEMPLATE'];
-const getMissingConfig = () => REQUIRED_ENV.filter((key) => !process.env[key]);
+// Only the access token must be set; the phone number id and WhatsApp
+// account have defaults (whatsappCampaign.js) and template names are fixed.
+const getMissingConfig = () => (process.env.WHATSAPP_ACCESS_TOKEN ? [] : ['WHATSAPP_ACCESS_TOKEN']);
+const NOT_APPROVED = (key) => `Waiting for Meta to approve the ${templateName(key)} template`;
 
 // WhatsApp rejects template parameters with newlines, tabs or 4+ spaces.
 const param = (value, fallback = '-', max = 300) => {
@@ -196,7 +183,7 @@ const sendTemplate = async (to, templateName, params, imageUrl = '') => {
   const components = [];
   if (imageUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: imageUrl } }] });
   components.push({ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) });
-  const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+  const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${PHONE_NUMBER_ID}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -218,7 +205,7 @@ const sendTemplate = async (to, templateName, params, imageUrl = '') => {
 };
 
 const sendLeadWelcome = (to, params, imageUrl = FALLBACK_IMAGE) =>
-  sendTemplate(to, process.env.WHATSAPP_LEAD_WELCOME_TEMPLATE, params, imageUrl);
+  sendTemplate(to, templateName('welcome'), params, imageUrl);
 
 // Send to the new leads of one project. Returns { sent, failed, skipped }.
 const sendForProperty = async (property) => {
@@ -266,19 +253,6 @@ const sendForProperty = async (property) => {
 };
 
 // ---------- Follow-up reminders (to the customer, on the follow-up date) ----------
-
-// Text to submit in Meta (category: Utility or Marketing), name e.g.
-// "lead_followup_reminder". 7 body variables.
-const REMINDER_TEMPLATE_BODY = [
-  'Hi {{1}}, a friendly reminder from *{{2}}* 🏠',
-  '',
-  '{{3}}',
-  '',
-  '📍 Location: {{4}}',
-  '🚀 Project details: {{5}}',
-  '',
-  '📞 Call {{6}} at {{7}}, or simply reply to this message.'
-].join('\n');
 
 // Reminders go out from this hour (IST) on the follow-up date.
 const REMINDER_HOUR_IST = Number(process.env.MARKETING_REMINDER_HOUR_IST || 9);
@@ -338,7 +312,7 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
       counts.skipped += 1;
     } else {
       try {
-        await sendTemplate(to, process.env.WHATSAPP_LEAD_REMINDER_TEMPLATE, buildReminderParams(property, owner, lead));
+        await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, lead));
         lead.followUpReminderStatus = 'sent';
         lead.followUpReminderError = '';
         counts.sent += 1;
@@ -357,20 +331,6 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
 };
 
 // ---------- Customer replies (alert the builder/owner on WhatsApp) ----------
-
-// Text to submit in Meta (category: Utility), name e.g. "lead_reply_alert".
-// Sent to the project's WhatsApp marketing number. 5 body variables.
-const REPLY_ALERT_TEMPLATE_BODY = [
-  '🔔 A marketing lead for *{{1}}* replied on WhatsApp.',
-  '',
-  '👤 Name: {{2}}',
-  '📞 Phone: {{3}}',
-  '💬 Message: {{4}}',
-  '',
-  'Follow up in HomeFeet Marketing Leads: {{5}}',
-  '',
-  '- Team HomeFeet'
-].join('\n');
 
 const replyAlertNumber = (property, owner) =>
   toWhatsAppNumber(property.marketingWhatsAppNumber || property.contactPhone || property.phone || owner?.phone || '');
@@ -393,14 +353,17 @@ const handleLeadReply = async ({ from, name, text, messageId }) => {
   const property = await Property.findById(lead.propertyId).catch(() => null);
   const owner = property?.userId ? await User.findById(property.userId).catch(() => null) : null;
   const to = property ? replyAlertNumber(property, owner) : '';
-  const template = process.env.WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE;
-  const missing = getReplyAlertMissingConfig();
+  const template = templateName('replyAlert');
+  const missing = getMissingConfig();
   if (!to) {
     lead.replyAlertStatus = 'skipped';
     lead.replyAlertError = 'No WhatsApp marketing number for this project';
   } else if (missing.length) {
     lead.replyAlertStatus = 'skipped';
     lead.replyAlertError = `Not set on the server: ${missing.join(', ')}`;
+  } else if (!(await isTemplateApproved('replyAlert'))) {
+    lead.replyAlertStatus = 'skipped';
+    lead.replyAlertError = NOT_APPROVED('replyAlert');
   } else {
     const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
     try {
@@ -432,6 +395,13 @@ const runAutoWhatsAppCycle = async () => {
   const summary = { projects: 0, sent: 0, failed: 0, skipped: 0, reminders: 0, errors: [] };
   try {
     const missing = getMissingConfig();
+    // Make sure the three templates exist in Meta (submits missing ones, at
+    // most once an hour), then see which are approved.
+    if (!missing.length) await ensureLeadTemplates({ auto: true }).catch(() => {});
+    const approved = {
+      welcome: await isTemplateApproved('welcome').catch(() => false),
+      reminder: await isTemplateApproved('reminder').catch(() => false)
+    };
     const properties = await Property.find({
       $or: [{ marketingAutoWhatsApp: true }, { marketingFollowUpReminders: true }],
       marketingSheetUrl: { $ne: '' }
@@ -446,6 +416,10 @@ const runAutoWhatsAppCycle = async () => {
         }
         if (missing.length) {
           summary.errors.push(`WhatsApp not configured (missing ${missing.join(', ')}) - nothing sent`);
+        } else if (!approved.welcome) {
+          // New leads stay pending and are messaged once Meta approves.
+          property.marketingAutoWhatsAppLastRunAt = new Date();
+          property.marketingAutoWhatsAppLastResult = NOT_APPROVED('welcome');
         } else {
           const counts = await sendForProperty(property);
           summary.sent += counts.sent;
@@ -456,9 +430,10 @@ const runAutoWhatsAppCycle = async () => {
         }
       }
       if (property.marketingFollowUpReminders) {
-        const reminderMissing = getReminderMissingConfig();
-        if (reminderMissing.length) {
-          summary.errors.push(`Reminders not configured (missing ${reminderMissing.join(', ')})`);
+        if (missing.length) {
+          summary.errors.push(`Reminders not configured (missing ${missing.join(', ')})`);
+        } else if (!approved.reminder) {
+          property.marketingFollowUpRemindersLastResult = NOT_APPROVED('reminder');
         } else {
           const r = await sendRemindersForProperty(property);
           summary.reminders += r.sent;
@@ -478,11 +453,6 @@ const runAutoWhatsAppCycle = async () => {
   return summary;
 };
 
-const getReminderMissingConfig = () =>
-  ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_LEAD_REMINDER_TEMPLATE'].filter((key) => !process.env[key]);
-const getReplyAlertMissingConfig = () =>
-  ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE'].filter((key) => !process.env[key]);
-
 const startAutoWhatsAppScheduler = () => {
   if (process.env.MARKETING_AUTO_WHATSAPP_DISABLED === 'true') return;
   // First run shortly after boot (DB connects asynchronously), then every 30 min.
@@ -495,8 +465,8 @@ module.exports = {
   REMINDER_TEMPLATE_BODY,
   REPLY_ALERT_TEMPLATE_BODY,
   getMissingConfig,
-  getReminderMissingConfig,
-  getReplyAlertMissingConfig,
+  getLeadTemplateStatuses,
+  ensureLeadTemplates,
   buildTemplateParams,
   buildReminderParams,
   sendRemindersForProperty,

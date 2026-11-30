@@ -207,53 +207,79 @@ const formatSyncTime = (value?: string | null) =>
       })
     : '';
 
-// The three WhatsApp templates lead messages use (text to submit in Meta) and
-// which are set up on the server. Loaded once for all project cards.
-type LeadTemplate = { key: string; env: string; suggestedName: string; category: string; header: string; body: string; configured: boolean };
-type LeadWhatsAppSetup = {
-  templates: LeadTemplate[];
-  whatsappMissingConfig: string[];
-  reminderMissingConfig: string[];
-  replyAlertMissingConfig: string[];
-};
+// The three WhatsApp templates lead messages use. They are generic (one set
+// for every project); HomeFeet creates them in Meta itself and shows Meta's
+// review status. Loaded once and shared by all project cards.
+type LeadTemplate = { key: string; name: string; purpose: string; category: string; header: string; body: string; status: string; reason: string };
+type LeadWhatsAppSetup = { missingConfig: string[]; templates: LeadTemplate[]; created?: string[]; errors?: string[] };
 let leadWhatsAppSetupPromise: Promise<LeadWhatsAppSetup | null> | null = null;
-const loadLeadWhatsAppSetup = () => {
-  if (!leadWhatsAppSetupPromise) {
-    const token = localStorage.getItem('token');
-    leadWhatsAppSetupPromise = fetch(`${API_BASE}/admin/marketing-whatsapp-templates`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
-  }
-  return leadWhatsAppSetupPromise;
+const leadSetupListeners = new Set<(s: LeadWhatsAppSetup | null) => void>();
+const fetchLeadWhatsAppSetup = (method: 'GET' | 'POST' = 'GET', fresh = false) => {
+  const token = localStorage.getItem('token');
+  const url = method === 'POST'
+    ? `${API_BASE}/admin/marketing-whatsapp-templates/create`
+    : `${API_BASE}/admin/marketing-whatsapp-templates${fresh ? '?fresh=1' : ''}`;
+  const p: Promise<LeadWhatsAppSetup | null> = fetch(url, { method, headers: { Authorization: `Bearer ${token}` } })
+    .then(async (r) => (r.ok ? r.json() : { missingConfig: [], templates: [], errors: [(await r.json().catch(() => ({}))).error || `HTTP ${r.status}`] }))
+    .catch((err) => ({ missingConfig: [], templates: [], errors: [err.message] }));
+  leadWhatsAppSetupPromise = p;
+  p.then((s) => leadSetupListeners.forEach((fn) => fn(s)));
+  return p;
+};
+const useLeadWhatsAppSetup = () => {
+  const [setup, setSetup] = useState<LeadWhatsAppSetup | null>(null);
+  useEffect(() => {
+    (leadWhatsAppSetupPromise || fetchLeadWhatsAppSetup()).then(setSetup);
+    leadSetupListeners.add(setSetup);
+    return () => { leadSetupListeners.delete(setSetup); };
+  }, []);
+  return setup;
 };
 
-const TEMPLATE_PURPOSE: Record<string, string> = {
-  welcome: 'New lead → customer: project image, details, brochure & location',
-  reminder: 'Follow-up date → customer: reminder (9 AM IST)',
-  replyAlert: 'Customer replies → builder/owner: alert with the reply'
+const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
+  APPROVED: { label: '✓ Approved', cls: 'text-green-700' },
+  PENDING: { label: 'In review at Meta', cls: 'text-amber-700' },
+  IN_APPEAL: { label: 'In appeal at Meta', cls: 'text-amber-700' },
+  REJECTED: { label: 'Rejected by Meta', cls: 'text-red-600' },
+  PAUSED: { label: 'Paused by Meta', cls: 'text-red-600' },
+  DISABLED: { label: 'Disabled by Meta', cls: 'text-red-600' },
+  MISSING: { label: 'Not created yet', cls: 'text-slate-500' },
+  NO_TOKEN: { label: 'WhatsApp token not set on the server', cls: 'text-red-600' },
+  ERROR: { label: 'Could not check', cls: 'text-red-600' }
 };
 
 // Per project: follow-up reminders to customers, and the builder/owner's
 // WhatsApp number that is alerted when a customer replies.
 const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
-  const [setup, setSetup] = useState<LeadWhatsAppSetup | null>(null);
+  const setup = useLeadWhatsAppSetup();
   const [number, setNumber] = useState(property.marketingWhatsAppNumber || '');
   const [showTemplates, setShowTemplates] = useState(false);
+  const [working, setWorking] = useState('');
   const [copied, setCopied] = useState('');
-  useEffect(() => { loadLeadWhatsAppSetup().then(setSetup); }, []);
   useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
 
   const fallbackNumber = property.contactPhone || property.phone || '';
   const changed = number.trim() !== (property.marketingWhatsAppNumber || '');
-  const warn = (on: boolean | undefined, missing: string[] | undefined, what: string) =>
-    on && missing && missing.length > 0 ? (
+  const byKey = Object.fromEntries((setup?.templates || []).map((t) => [t.key, t]));
+  const allApproved = (setup?.templates || []).length > 0 && setup!.templates.every((t) => t.status === 'APPROVED');
+  const anyMissing = (setup?.templates || []).some((t) => t.status === 'MISSING');
+  const waiting = (on: boolean | undefined, key: string, what: string) => {
+    const t = byKey[key];
+    if (!on || !t || t.status === 'APPROVED') return null;
+    return (
       <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">
-        {what} not sending yet: set {missing.join(', ')} on the server.
+        {what} start once Meta approves the <code>{t.name}</code> template ({(TEMPLATE_STATUS[t.status] || { label: t.status }).label.toLowerCase()}).
       </p>
-    ) : null;
+    );
+  };
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setWorking(key);
+    try { await fn(); } finally { setWorking(''); }
+  };
 
   return (
     <div className="mt-2 space-y-2 border-t border-slate-200 pt-2 text-xs">
+      {waiting(property.marketingAutoWhatsApp, 'welcome', 'Welcome messages')}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-slate-700">
           <input
@@ -273,7 +299,7 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
             : 'Sends the customer a WhatsApp reminder on the follow-up date the owner sets (not for Deal Closed / Not Interested).'}
         </span>
       </div>
-      {warn(property.marketingFollowUpReminders, setup?.reminderMissingConfig, 'Reminders')}
+      {waiting(property.marketingFollowUpReminders, 'reminder', 'Reminders')}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-bold text-slate-700">Customer replies alert to:</span>
@@ -295,40 +321,80 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
         )}
         <span>When a customer replies to our WhatsApp, the builder/owner gets their name, number and message on this WhatsApp number.</span>
       </div>
-      {warn(Boolean(property.marketingWhatsAppNumber || fallbackNumber), setup?.replyAlertMissingConfig, 'Reply alerts')}
+      {waiting(Boolean(property.marketingWhatsAppNumber || fallbackNumber), 'replyAlert', 'Reply alerts')}
 
-      <button type="button" onClick={() => setShowTemplates((v) => !v)} className="font-semibold text-teal-700 hover:underline">
-        {showTemplates ? 'Hide' : 'Show'} WhatsApp templates (set up once in Meta)
-      </button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-bold text-slate-700">WhatsApp templates:</span>
+        {!setup ? (
+          <span>checking…</span>
+        ) : setup.missingConfig.length ? (
+          <span className="font-semibold text-red-600">set {setup.missingConfig.join(', ')} on the server first</span>
+        ) : allApproved ? (
+          <span className="font-semibold text-green-700">all 3 approved by Meta · used for every project</span>
+        ) : (
+          <span className="font-semibold text-amber-700">
+            {(setup.templates || []).filter((t) => t.status === 'APPROVED').length} of 3 approved · one set for every project
+          </span>
+        )}
+        {anyMissing && !setup?.missingConfig.length && (
+          <button
+            type="button"
+            disabled={Boolean(working)}
+            onClick={() => run('create', () => fetchLeadWhatsAppSetup('POST'))}
+            className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+          >
+            {working === 'create' ? 'Creating in Meta…' : 'Create templates in Meta'}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={Boolean(working)}
+          onClick={() => run('refresh', () => fetchLeadWhatsAppSetup('GET', true))}
+          className="font-semibold text-teal-700 hover:underline disabled:opacity-50"
+        >
+          {working === 'refresh' ? 'Checking…' : 'Check status'}
+        </button>
+        <button type="button" onClick={() => setShowTemplates((v) => !v)} className="font-semibold text-teal-700 hover:underline">
+          {showTemplates ? 'Hide details' : 'Show details'}
+        </button>
+      </div>
+      {(setup?.errors || []).length > 0 && (
+        <p className="rounded bg-red-50 px-2 py-1 font-semibold text-red-700">{setup!.errors!.join(' · ')}</p>
+      )}
+      {(setup?.created || []).length > 0 && (
+        <p className="rounded bg-green-50 px-2 py-1 font-semibold text-green-800">
+          Submitted to Meta: {setup!.created!.join(', ')}. Review usually takes minutes, at most about 24 hours.
+        </p>
+      )}
+
       {showTemplates && (
         <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-slate-200">
-          {!setup && <p>Could not load the templates (server not updated yet?).</p>}
           <p className="text-slate-500">
-            In Meta WhatsApp Manager → Message templates → Create template, use the name, category and body below (Meta asks for an
-            example value for each {'{{n}}'}). When approved, set the env name to the template name on the server (Render).
+            These three templates are generic: each message fills the blanks with the project's own name, image, price, brochure, map and
+            builder phone, so every project uses the same three. HomeFeet creates them in Meta and sends only once Meta approves.
           </p>
-          {setup?.templates.map((t) => (
-            <div key={t.key} className="rounded-lg border border-slate-200 p-2">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-bold text-slate-800">{TEMPLATE_PURPOSE[t.key] || t.key}</span>
-                <span className={t.configured ? 'font-semibold text-green-700' : 'font-semibold text-amber-700'}>
-                  {t.configured ? '✓ set up' : `not set up (${t.env})`}
-                </span>
+          {setup?.templates.map((t) => {
+            const st = TEMPLATE_STATUS[t.status] || { label: t.status, cls: 'text-slate-600' };
+            return (
+              <div key={t.key} className="rounded-lg border border-slate-200 p-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-bold text-slate-800">{t.purpose}</span>
+                  <span className={`font-semibold ${st.cls}`}>{st.label}{t.reason ? `: ${t.reason}` : ''}</span>
+                </div>
+                <p className="mt-1 text-slate-500">
+                  <code>{t.name}</code> · {t.category === 'MARKETING' ? 'Marketing' : 'Utility'} · {t.header ? 'image header' : 'no header'}
+                </p>
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] text-slate-700">{t.body}</pre>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard?.writeText(t.body).then(() => { setCopied(t.key); setTimeout(() => setCopied(''), 1500); })}
+                  className="mt-1 font-semibold text-teal-700 hover:underline"
+                >
+                  {copied === t.key ? 'Copied' : 'Copy text'}
+                </button>
               </div>
-              <p className="mt-1 text-slate-500">
-                Name <code>{t.suggestedName}</code> · Category <b>{t.category}</b> · Header <b>{t.header ? 'Image' : 'None'}</b> · Env{' '}
-                <code>{t.env}={t.suggestedName}</code>
-              </p>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] text-slate-700">{t.body}</pre>
-              <button
-                type="button"
-                onClick={() => navigator.clipboard?.writeText(t.body).then(() => { setCopied(t.key); setTimeout(() => setCopied(''), 1500); })}
-                className="mt-1 font-semibold text-teal-700 hover:underline"
-              >
-                {copied === t.key ? 'Copied' : 'Copy body'}
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -13,13 +13,9 @@ const Testimonial = require('../models/Testimonial');
 const LoginHistory = require('../models/LoginHistory');
 const { syncPropertyMarketingLeads, setPropertyMarketingSheet } = require('../lib/marketingLeads');
 const {
-  getMissingConfig: getMissingLeadWhatsAppConfig,
-  getReminderMissingConfig,
-  getReplyAlertMissingConfig,
-  LEAD_TEMPLATE_BODY,
-  REMINDER_TEMPLATE_BODY,
-  REPLY_ALERT_TEMPLATE_BODY
+  getMissingConfig: getMissingLeadWhatsAppConfig
 } = require('../lib/marketingLeadWhatsApp');
+const { LEAD_TEMPLATES, getLeadTemplateStatuses, ensureLeadTemplates } = require('../lib/leadTemplates');
 const { getWriteBackConfig, setPropertySheetScript, writeBackLead } = require('../lib/sheetWriteBack');
 const MarketingLead = require('../models/MarketingLead');
 
@@ -277,22 +273,45 @@ router.patch('/properties/:id/marketing-whatsapp-settings', isAdmin, async (req,
   }
 });
 
-// GET the three lead WhatsApp templates (text to submit in Meta) and which
-// are set up on the server.
-const leadWhatsAppSetup = () => ({
-  whatsappMissingConfig: getMissingLeadWhatsAppConfig(),
-  reminderMissingConfig: getReminderMissingConfig(),
-  replyAlertMissingConfig: getReplyAlertMissingConfig()
+// The three lead WhatsApp templates (one generic set for every project) with
+// their live status in Meta.
+const templatesPayload = (statuses) => ({
+  missingConfig: getMissingLeadWhatsAppConfig(),
+  templates: Object.entries(LEAD_TEMPLATES).map(([key, t]) => ({
+    key,
+    name: statuses[key]?.name || t.name,
+    purpose: t.purpose,
+    category: t.category,
+    header: t.headerImage ? 'IMAGE' : '',
+    body: t.body,
+    status: statuses[key]?.status || 'UNKNOWN',
+    reason: statuses[key]?.reason || ''
+  }))
 });
-router.get('/marketing-whatsapp-templates', isAdmin, (_req, res) => {
-  res.json({
-    templates: [
-      { key: 'welcome', env: 'WHATSAPP_LEAD_WELCOME_TEMPLATE', suggestedName: 'lead_welcome', category: 'MARKETING', header: 'IMAGE', body: LEAD_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_WELCOME_TEMPLATE) },
-      { key: 'reminder', env: 'WHATSAPP_LEAD_REMINDER_TEMPLATE', suggestedName: 'lead_followup_reminder', category: 'UTILITY', header: '', body: REMINDER_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_REMINDER_TEMPLATE) },
-      { key: 'replyAlert', env: 'WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE', suggestedName: 'lead_reply_alert', category: 'UTILITY', header: '', body: REPLY_ALERT_TEMPLATE_BODY, configured: Boolean(process.env.WHATSAPP_LEAD_REPLY_ALERT_TEMPLATE) }
-    ],
-    ...leadWhatsAppSetup()
-  });
+// Settings changes kick off template creation in the background, so a
+// project switched on needs nothing else from the admin.
+const leadWhatsAppSetup = () => {
+  ensureLeadTemplates({ auto: true }).catch(() => {});
+  return { whatsappMissingConfig: getMissingLeadWhatsAppConfig() };
+};
+router.get('/marketing-whatsapp-templates', isAdmin, async (req, res) => {
+  try {
+    const statuses = await getLeadTemplateStatuses({ fresh: req.query.fresh === '1' });
+    res.json(templatesPayload(statuses));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST create any of the three templates that do not exist in Meta yet.
+router.post('/marketing-whatsapp-templates/create', isAdmin, async (_req, res) => {
+  try {
+    const { statuses, created, errors } = await ensureLeadTemplates();
+    res.json({ ...templatesPayload(statuses), created, errors });
+  } catch (error) {
+    console.error('Error creating lead templates:', error);
+    res.status(500).json({ error: error.message });
+  }
 });
 
 // POST re-sync a project's marketing leads sheet
