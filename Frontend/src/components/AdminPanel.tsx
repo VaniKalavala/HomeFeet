@@ -473,6 +473,142 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
   );
 };
 
+// A project's WhatsApp conversations: one thread per customer (lead) and the
+// builder/owner's alerts and replies. Loaded when opened.
+type ConvMessage = { direction: 'in' | 'out'; kind: string; text: string; at: string; status?: string; error?: string; name?: string; phone?: string };
+type ConvThread = { leadId: string; name: string; phone: string; messages: ConvMessage[]; lastAt?: string; replies: number };
+
+const CONV_KIND: Record<string, string> = {
+  welcome: 'Welcome message',
+  reminder: 'Follow-up reminder',
+  reply_alert: 'Reply alert to builder',
+  reply: 'Reply',
+  button: 'Tapped a button'
+};
+const convTime = (v?: string) =>
+  v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }) : '';
+
+const ConvBubble: React.FC<{ m: ConvMessage; theirLabel: string }> = ({ m, theirLabel }) => {
+  const mine = m.direction === 'out';
+  return (
+    <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+      <div className={`max-w-[85%] rounded-lg px-2.5 py-1.5 ${mine ? 'bg-teal-50 text-slate-800 ring-1 ring-teal-100' : 'bg-white text-slate-800 ring-1 ring-slate-200'}`}>
+        <p className="text-[11px] font-semibold text-slate-500">
+          {mine ? 'HomeFeet' : theirLabel} · {CONV_KIND[m.kind] || m.kind} · {convTime(m.at)}
+          {mine && m.status && m.status !== 'sent' && <span className="text-red-600"> · {m.status}{m.error ? `: ${m.error}` : ''}</span>}
+        </p>
+        <p className="whitespace-pre-wrap break-words">{m.text}</p>
+      </div>
+    </div>
+  );
+};
+
+const WhatsAppConversations: React.FC<{ propertyId: string }> = ({ propertyId }) => {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'customers' | 'builder'>('customers');
+  const [data, setData] = useState<{ customers: ConvThread[]; builder: ConvMessage[] } | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [openThread, setOpenThread] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/admin/properties/${propertyId}/whatsapp-conversations`, { headers: { Authorization: `Bearer ${token}` } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setData(body);
+    } catch (err: any) {
+      setError(err.message || 'Could not load conversations');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 border-t border-slate-200 pt-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex items-center gap-1 text-sm font-bold text-slate-700">
+          <MessageCircle className="h-4 w-4 text-green-600" /> WhatsApp conversations
+        </span>
+        <button
+          type="button"
+          onClick={() => { const next = !open; setOpen(next); if (next) load(); }}
+          className="font-semibold text-teal-700 hover:underline"
+        >
+          {open ? 'Hide' : 'Show customers & builder'}
+        </button>
+        {open && (
+          <button type="button" disabled={loading} onClick={load} className="flex items-center gap-1 font-semibold text-teal-700 hover:underline disabled:opacity-50">
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="mt-2 rounded-lg bg-white p-2 ring-1 ring-slate-200">
+          <div className="mb-2 flex gap-2">
+            {(['customers', 'builder'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                className={`rounded-full px-3 py-1 font-semibold ${tab === t ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+              >
+                {t === 'customers' ? `Customers (${data?.customers.length ?? 0})` : `Builder (${data?.builder.length ?? 0})`}
+              </button>
+            ))}
+          </div>
+          {error && <p className="font-semibold text-red-600">{error}</p>}
+          {loading && !data && <p>Loading…</p>}
+
+          {data && tab === 'customers' && (
+            data.customers.length === 0 ? (
+              <p className="text-slate-500">No WhatsApp messages with this project's customers yet. Welcome messages, reminders and customer replies appear here.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {data.customers.map((t) => {
+                  const key = t.leadId || t.phone;
+                  const isOpen = openThread === key;
+                  const last = t.messages[t.messages.length - 1];
+                  return (
+                    <div key={key} className="py-1.5">
+                      <button type="button" onClick={() => setOpenThread(isOpen ? '' : key)} className="flex w-full flex-wrap items-center gap-x-3 text-left">
+                        <span className="font-bold text-slate-800">{t.name || 'Customer'}</span>
+                        <span className="text-slate-500">{t.phone}</span>
+                        {t.replies > 0 && <span className="rounded-full bg-green-100 px-2 py-0.5 font-bold text-green-800">{t.replies} repl{t.replies === 1 ? 'y' : 'ies'}</span>}
+                        <span className="min-w-0 flex-1 truncate text-slate-500">{last ? `${CONV_KIND[last.kind] || last.kind}: ${last.text}` : ''}</span>
+                        <span className="text-slate-400">{convTime(t.lastAt)}</span>
+                      </button>
+                      {isOpen && (
+                        <div className="mt-1.5 space-y-1.5 rounded-lg bg-slate-50 p-2">
+                          {t.messages.map((m, i) => <ConvBubble key={i} m={m} theirLabel={t.name || 'Customer'} />)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {data && tab === 'builder' && (
+            data.builder.length === 0 ? (
+              <p className="text-slate-500">No WhatsApp messages with the builder yet. Reply alerts sent to the builder, and the builder's replies or button taps, appear here.</p>
+            ) : (
+              <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
+                {data.builder.map((m, i) => <ConvBubble key={i} m={m} theirLabel={m.name || 'Builder/owner'} />)}
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Property) => void }> = ({ property, onUpdated }) => {
   const linked = Boolean(property.marketingSheetUrl);
   const [editing, setEditing] = useState(!linked);
@@ -600,6 +736,7 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
             </span>
           </div>
           <LeadWhatsAppSettings property={property} busy={busy} call={call} />
+          <WhatsAppConversations propertyId={property._id} />
           {writeBack && <SheetWriteBack property={property} config={writeBack} busy={busy} call={call} />}
           {property.marketingAutoWhatsApp && missingConfig.length > 0 && (
             <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">

@@ -15,6 +15,12 @@
 const Property = require('../models/Property');
 const User = require('../models/User');
 const MarketingLead = require('../models/MarketingLead');
+const LeadMessage = require('../models/LeadMessage');
+
+// Record a WhatsApp message in the project's conversation log. Never throws.
+const logMessage = (entry) => LeadMessage.create({ at: new Date(), ...entry }).catch((err) => {
+  console.error('[lead message log]', err.message);
+});
 const { syncPropertyMarketingLeads } = require('./marketingLeads');
 const { PHONE_NUMBER_ID, API_VERSION } = require('./whatsappCampaign');
 const {
@@ -246,6 +252,11 @@ const sendForProperty = async (property) => {
         lead.whatsappError = err.message;
         counts.failed += 1;
       }
+      logMessage({
+        propertyId: String(property._id), leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'welcome',
+        phone: lead.phone, name: lead.name, text: `Welcome message: ${property.projectName} details, brochure & location`,
+        messageId: lead.whatsappMessageId || '', status: lead.whatsappStatus, error: lead.whatsappError
+      });
     }
     lead.whatsappSentAt = new Date();
     await lead.save();
@@ -313,8 +324,9 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
       lead.followUpReminderError = 'No valid phone number';
       counts.skipped += 1;
     } else {
+      let reminderId = '';
       try {
-        await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, lead));
+        reminderId = await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, lead));
         lead.followUpReminderStatus = 'sent';
         lead.followUpReminderError = '';
         counts.sent += 1;
@@ -323,6 +335,11 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
         lead.followUpReminderError = err.message;
         counts.failed += 1;
       }
+      logMessage({
+        propertyId: String(property._id), leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'reminder',
+        phone: lead.phone, name: lead.name, text: `Follow-up reminder: ${reminderLine(lead)}`,
+        messageId: reminderId, status: lead.followUpReminderStatus, error: lead.followUpReminderError
+      });
     }
     lead.followUpReminderSentFor = today;
     lead.followUpReminderAt = new Date();
@@ -341,7 +358,7 @@ const replyAlertNumber = (property, owner) =>
 // from a marketing lead's number, the reply is saved on that lead and the
 // builder/owner is alerted. Returns true when it was a lead reply (so the
 // webhook does not treat it as a property submission).
-const handleLeadReply = async ({ from, name, text, messageId }) => {
+const handleLeadReply = async ({ from, name, text, messageId, kind = 'reply', contextId = '' }) => {
   const last10 = String(from || '').replace(/\D/g, '').slice(-10);
   if (last10.length < 10) return false;
   const lead = await MarketingLead.findOne({ phone: { $in: [`+91${last10}`, last10, `91${last10}`] } }).sort({ leadAt: -1 });
@@ -351,6 +368,10 @@ const handleLeadReply = async ({ from, name, text, messageId }) => {
   const reply = { text: String(text || '(media message)').slice(0, 1000), at: new Date(), messageId: messageId || '' };
   lead.whatsappReplies = [...(lead.whatsappReplies || []), reply].slice(-20);
   lead.lastReplyAt = reply.at;
+  logMessage({
+    propertyId: lead.propertyId, leadId: String(lead._id), party: 'customer', direction: 'in', kind,
+    phone: lead.phone, name: lead.name || name, text: reply.text, messageId: reply.messageId, contextId
+  });
 
   const property = await Property.findById(lead.propertyId).catch(() => null);
   const owner = property?.userId ? await User.findById(property.userId).catch(() => null) : null;
@@ -368,8 +389,9 @@ const handleLeadReply = async ({ from, name, text, messageId }) => {
     lead.replyAlertError = NOT_APPROVED('replyAlert');
   } else {
     const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
+    let alertId = '';
     try {
-      await sendTemplate(to, template, [
+      alertId = await sendTemplate(to, template, [
         param(property.projectName, 'your project'),
         param(lead.name || name, 'Customer'),
         param(lead.phone),
@@ -382,9 +404,53 @@ const handleLeadReply = async ({ from, name, text, messageId }) => {
       lead.replyAlertStatus = 'failed';
       lead.replyAlertError = err.message;
     }
+    logMessage({
+      propertyId: lead.propertyId, leadId: String(lead._id), party: 'builder', direction: 'out', kind: 'reply_alert',
+      phone: `+${to}`, name: 'Builder/owner', text: `Alert: ${lead.name || 'a customer'} replied "${reply.text}"`,
+      messageId: alertId, status: lead.replyAlertStatus, error: lead.replyAlertError
+    });
   }
   await lead.save();
   return true;
+};
+
+// Called by the webhook for an incoming message that is not from a lead.
+// Returns true when it is an interaction to log (not a property submission):
+//  - from a project's builder/owner number (unless it carries photos or a
+//    long text - builders also send new properties to this number), or
+//  - any button tap or reply to one of our messages.
+const PROPERTY_LIKE_TEXT = 120;
+const handleOtherInteraction = async ({ from, name, text, messageId, kind = 'reply', contextId = '', hasMedia = false }) => {
+  const last10 = String(from || '').replace(/\D/g, '').slice(-10);
+  if (last10.length < 10) return false;
+  const isButton = kind === 'button';
+  const replyToUs = Boolean(contextId);
+  if (messageId && await LeadMessage.exists({ messageId, direction: 'in' })) return true;
+
+  const sameNumber = (v) => String(v || '').replace(/\D/g, '').slice(-10) === last10;
+  const projects = await Property.find({ marketingSheetUrl: { $ne: '' } })
+    .select('projectName marketingWhatsAppNumber contactPhone phone updatedAt').sort({ updatedAt: -1 }).lean();
+  const builderOf = projects.find((p) => [p.marketingWhatsAppNumber, p.contactPhone, p.phone].some(sameNumber));
+  const looksLikeProperty = hasMedia || String(text || '').length >= PROPERTY_LIKE_TEXT;
+
+  if (builderOf && (isButton || replyToUs || !looksLikeProperty)) {
+    // Prefer the project the replied-to message belonged to.
+    const ctx = contextId ? await LeadMessage.findOne({ messageId: contextId }).lean() : null;
+    logMessage({
+      propertyId: ctx?.propertyId || String(builderOf._id), leadId: ctx?.leadId || '', party: 'builder', direction: 'in', kind,
+      phone: `+91${last10}`, name: name || 'Builder/owner', text: String(text || '(media message)').slice(0, 1000), messageId, contextId
+    });
+    return true;
+  }
+  if (isButton || replyToUs) {
+    const ctx = contextId ? await LeadMessage.findOne({ messageId: contextId }).lean() : null;
+    logMessage({
+      propertyId: ctx?.propertyId || '', leadId: ctx?.leadId || '', party: 'unknown', direction: 'in', kind,
+      phone: `+91${last10}`, name, text: String(text || '').slice(0, 1000), messageId, contextId
+    });
+    return true;
+  }
+  return false;
 };
 
 let running = false;
@@ -517,6 +583,11 @@ const sendWelcomeToLatestLead = async (property) => {
     lead.whatsappStatus = 'failed';
     lead.whatsappError = err.message;
   }
+  logMessage({
+    propertyId: String(property._id), leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'welcome',
+    phone: lead.phone, name: lead.name, text: `Welcome message (sent by admin): ${property.projectName} details, brochure & location`,
+    messageId: lead.whatsappMessageId || '', status: lead.whatsappStatus, error: lead.whatsappError
+  });
   lead.whatsappSentAt = new Date();
   await lead.save();
   return lead.whatsappStatus === 'sent'
@@ -525,6 +596,7 @@ const sendWelcomeToLatestLead = async (property) => {
 };
 
 module.exports = {
+  handleOtherInteraction,
   sendWelcomeToLatestLead,
   sendTestMessage,
   LEAD_TEMPLATE_BODY,

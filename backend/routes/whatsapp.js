@@ -4,7 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
-const { handleLeadReply } = require('../lib/marketingLeadWhatsApp');
+const { handleLeadReply, handleOtherInteraction } = require('../lib/marketingLeadWhatsApp');
 const MarketingLead = require('../models/MarketingLead');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign } = require('../lib/whatsappCampaign');
@@ -270,18 +270,34 @@ router.post('/webhook', async (req, res) => {
 
           if (!text.trim() && mediaIds.length === 0) continue;
 
-          // A reply from a marketing lead: save it on the lead and alert the
-          // builder/owner - it is not a property submission.
-          const isLeadReply = await handleLeadReply({
+          // Button taps ("Quick Reply" buttons) and replies to our messages are
+          // conversation, never a property submission.
+          const interaction = {
             from: ownerPhone,
             name: ownerName,
             text: text || (mediaIds.length ? '(sent a photo/document)' : ''),
-            messageId: message.id || ''
-          }).catch((err) => {
+            messageId: message.id || '',
+            kind: message.type === 'button' || message.type === 'interactive' ? 'button' : 'reply',
+            contextId: message.context?.id || '',
+            hasMedia: mediaIds.length > 0
+          };
+
+          // 1. From a marketing lead: save it on the lead and alert the builder.
+          const isLeadReply = await handleLeadReply(interaction).catch((err) => {
             console.error('Lead reply handling failed:', err.message);
             return false;
           });
           if (isLeadReply) continue;
+
+          // 2. From a project's builder number, or any button tap / reply to
+          //    our message: log it in the project's WhatsApp conversations.
+          const isInteraction = await handleOtherInteraction(interaction).catch((err) => {
+            console.error('Interaction handling failed:', err.message);
+            return false;
+          });
+          if (isInteraction) continue;
+
+          // 3. Anything else: a new property sent to HomeFeet on WhatsApp.
 
           if (message.id) {
             const existing = await WhatsAppIntake.findOne({ whatsappMessageId: message.id }).select('_id');
