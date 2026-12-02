@@ -13,7 +13,8 @@ const Testimonial = require('../models/Testimonial');
 const LoginHistory = require('../models/LoginHistory');
 const { syncPropertyMarketingLeads, setPropertyMarketingSheet } = require('../lib/marketingLeads');
 const {
-  getMissingConfig: getMissingLeadWhatsAppConfig
+  getMissingConfig: getMissingLeadWhatsAppConfig,
+  sendTestMessage
 } = require('../lib/marketingLeadWhatsApp');
 const { LEAD_TEMPLATES, getLeadTemplateStatuses, ensureLeadTemplates } = require('../lib/leadTemplates');
 const { getWriteBackConfig, setPropertySheetScript, writeBackLead } = require('../lib/sheetWriteBack');
@@ -299,6 +300,21 @@ router.get('/marketing-whatsapp-templates', isAdmin, async (req, res) => {
     const statuses = await getLeadTemplateStatuses({ fresh: req.query.fresh === '1' });
     res.json(templatesPayload(statuses));
   } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST send this project's real lead WhatsApp to a test number now
+// { phone, kind: 'welcome' | 'reminder' }.
+router.post('/properties/:id/marketing-whatsapp-test', isAdmin, async (req, res) => {
+  try {
+    const property = await Property.findById(req.params.id);
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+    const result = await sendTestMessage(property, req.body?.phone, req.body?.kind);
+    if (!result.ok) return res.status(422).json({ error: result.error });
+    res.json({ success: true, message: `Sent the ${result.template} message to +${result.to}. It should arrive on WhatsApp within a minute.`, messageId: result.messageId });
+  } catch (error) {
+    console.error('Error sending test WhatsApp:', error);
     res.status(500).json({ error: error.message });
   }
 });

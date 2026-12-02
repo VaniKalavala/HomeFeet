@@ -256,6 +256,7 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
   const [showTemplates, setShowTemplates] = useState(false);
   const [working, setWorking] = useState('');
   const [copied, setCopied] = useState('');
+  const [testPhone, setTestPhone] = useState('');
   useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
 
   const fallbackNumber = property.contactPhone || property.phone || '';
@@ -361,6 +362,33 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
       {(setup?.errors || []).length > 0 && (
         <p className="rounded bg-red-50 px-2 py-1 font-semibold text-red-700">{setup!.errors!.join(' · ')}</p>
       )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-bold text-slate-700">Send test message:</span>
+        <input
+          id={`wa-test-${property._id}`}
+          value={testPhone}
+          onChange={(e) => setTestPhone(e.target.value)}
+          placeholder="Your WhatsApp number"
+          className="w-44 rounded-lg border border-slate-300 bg-white px-2 py-1 text-slate-800"
+        />
+        <button
+          type="button"
+          disabled={Boolean(busy) || !testPhone.trim()}
+          onClick={() => call('waTest', 'POST', 'marketing-whatsapp-test', { phone: testPhone, kind: 'welcome' })}
+          className="rounded-lg border border-teal-600 px-3 py-1 font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50"
+        >
+          {busy === 'waTest' ? 'Sending…' : 'Welcome message'}
+        </button>
+        <button
+          type="button"
+          disabled={Boolean(busy) || !testPhone.trim()}
+          onClick={() => call('waTestR', 'POST', 'marketing-whatsapp-test', { phone: testPhone, kind: 'reminder' })}
+          className="rounded-lg border border-teal-600 px-3 py-1 font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50"
+        >
+          {busy === 'waTestR' ? 'Sending…' : 'Reminder'}
+        </button>
+        <span>Sends this project's real message to that number now (no lead is created). The result shows below.</span>
+      </div>
       {(setup?.created || []).length > 0 && (
         <p className="rounded bg-green-50 px-2 py-1 font-semibold text-green-800">
           Submitted to Meta: {setup!.created!.join(', ')}. Review usually takes minutes, at most about 24 hours.

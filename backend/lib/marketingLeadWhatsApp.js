@@ -460,7 +460,39 @@ const startAutoWhatsAppScheduler = () => {
   setInterval(() => runAutoWhatsAppCycle().catch(() => {}), INTERVAL_MS);
 };
 
+// Admin "Send test message": send this project's real welcome or reminder
+// message to a number now, and report exactly what Meta said. Nothing is
+// saved on any lead.
+const sendTestMessage = async (property, phone, kind = 'welcome') => {
+  const to = toWhatsAppNumber(phone);
+  if (!to) return { ok: false, error: 'Enter a 10-digit mobile number (or with 91 in front).' };
+  const missing = getMissingConfig();
+  if (missing.length) return { ok: false, error: `Not set on the server: ${missing.join(', ')}` };
+  const key = kind === 'reminder' ? 'reminder' : 'welcome';
+  const statuses = await getLeadTemplateStatuses({ fresh: true });
+  const st = statuses[key];
+  if (st?.status !== 'APPROVED') {
+    return { ok: false, error: `The ${st?.name || templateName(key)} template is ${String(st?.status || 'unknown').toLowerCase().replace('_', ' ')} in Meta${st?.reason ? ` (${st.reason})` : ''}. It must be Approved first.` };
+  }
+  const owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+  const testLead = {
+    name: 'Test',
+    phone,
+    crmStage: 'site_visit',
+    nextFollowUpAt: new Date()
+  };
+  try {
+    const messageId = key === 'welcome'
+      ? await sendLeadWelcome(to, buildTemplateParams(property, owner, testLead), await headerImageUrl(property))
+      : await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, testLead));
+    return { ok: true, messageId, to, template: templateName(key) };
+  } catch (err) {
+    return { ok: false, error: `Meta refused the message: ${err.message}` };
+  }
+};
+
 module.exports = {
+  sendTestMessage,
   LEAD_TEMPLATE_BODY,
   REMINDER_TEMPLATE_BODY,
   REPLY_ALERT_TEMPLATE_BODY,
