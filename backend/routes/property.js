@@ -16,6 +16,7 @@ const MarketingLead = require('../models/MarketingLead');
 // only view and work their leads here.
 const { runAutoWhatsAppCycle } = require('../lib/marketingLeadWhatsApp');
 const { writeBackLead } = require('../lib/sheetWriteBack');
+const { buildConversations } = require('../lib/leadConversations');
 
 const router = express.Router();
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || '9014011885,7416995503')
@@ -1244,6 +1245,23 @@ const findOwnedProperties = async (req) => {
     .select('projectName locality city marketingSheetUrl marketingSheetSyncedAt marketingSheetLeadCount');
   return { properties };
 };
+
+// GET /api/my-marketing-leads/whatsapp-conversations/:propertyId - the
+// WhatsApp conversations (customers + builder) of one of the owner's projects.
+router.get('/my-marketing-leads/whatsapp-conversations/:propertyId', async (req, res) => {
+  try {
+    const { status, properties } = await findOwnedProperties(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'User not found' });
+    if (!properties.some((p) => String(p._id) === String(req.params.propertyId))) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+    res.json(await buildConversations(req.params.propertyId));
+  } catch (error) {
+    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') return res.status(401).json({ error: 'Please log in again' });
+    console.error('Error loading owner WhatsApp conversations:', error);
+    res.status(500).json({ error: 'Failed to load WhatsApp conversations' });
+  }
+});
 
 // GET /api/my-marketing-leads
 router.get('/my-marketing-leads', async (req, res) => {

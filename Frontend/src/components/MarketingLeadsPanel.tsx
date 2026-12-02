@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BellRing, CalendarDays, Mail, MessageSquareText, Pencil, Phone, Search, StickyNote, Trash2 } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import WhatsAppConversations from './WhatsAppConversations';
 
 // Same pipeline stages as the builder "Direct Leads" CRM.
 const CRM_STAGES: { value: string; label: string }[] = [
@@ -338,6 +339,16 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           ))}
         </div>
       </div>
+
+      {/* WhatsApp conversations with this project's customers and builder. */}
+      {(projectFilter === 'all' ? projects : projects.filter((p) => p.propertyId === projectFilter)).map((p) => (
+        <div key={p.propertyId} className="rounded-lg border border-slate-200 bg-white p-3">
+          <WhatsAppConversations
+            path={`/my-marketing-leads/whatsapp-conversations/${p.propertyId}`}
+            title={projects.length > 1 ? `WhatsApp conversations · ${p.projectName}` : 'WhatsApp conversations'}
+          />
+        </div>
+      ))}
 
       {groups.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
