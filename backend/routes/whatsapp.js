@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
 const { handleLeadReply } = require('../lib/marketingLeadWhatsApp');
+const MarketingLead = require('../models/MarketingLead');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign } = require('../lib/whatsappCampaign');
 
@@ -238,6 +239,21 @@ router.post('/webhook', async (req, res) => {
         const value = change.value || {};
         const contacts = value.contacts || [];
         const messages = value.messages || [];
+
+        // Delivery reports for messages we sent (sent / delivered / read /
+        // failed): record them on the marketing lead that got the welcome.
+        for (const st of value.statuses || []) {
+          if (!st.id || !st.status) continue;
+          const err = (st.errors || [])[0];
+          await MarketingLead.updateOne(
+            { whatsappMessageId: st.id },
+            { $set: {
+              whatsappDelivery: st.status,
+              whatsappDeliveryAt: st.timestamp ? new Date(Number(st.timestamp) * 1000) : new Date(),
+              whatsappDeliveryError: err ? String(err.error_data?.details || err.title || err.message || err.code).slice(0, 300) : ''
+            } }
+          ).catch(() => {});
+        }
 
         for (const message of messages) {
           const ownerPhone = message.from || contacts[0]?.wa_id || '';

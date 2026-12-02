@@ -47,6 +47,14 @@ export interface MarketingProject {
   autoWhatsAppLastResult?: string;
 }
 
+// Meta's delivery report, shown instead of "sent" once it arrives.
+const WHATSAPP_DELIVERY: Record<string, { label: string; cls: string }> = {
+  sent: { label: 'WhatsApp sent ✓', cls: 'bg-green-100 text-green-800' },
+  delivered: { label: 'WhatsApp delivered ✓✓', cls: 'bg-green-100 text-green-800' },
+  read: { label: 'WhatsApp read ✓✓', cls: 'bg-sky-100 text-sky-800' },
+  failed: { label: 'WhatsApp not delivered', cls: 'bg-red-100 text-red-700' }
+};
+
 const WHATSAPP_STATUS: Record<string, { label: string; cls: string }> = {
   sent: { label: 'WhatsApp sent', cls: 'bg-green-100 text-green-800' },
   sending: { label: 'WhatsApp sending', cls: 'bg-slate-100 text-slate-600' },
@@ -70,6 +78,8 @@ export interface MarketingLead {
   whatsappStatus?: string;
   whatsappSentAt?: string | null;
   whatsappError?: string;
+  whatsappDelivery?: string;
+  whatsappDeliveryError?: string;
   sheetSyncStatus?: string;
   sheetSyncMessage?: string;
   whatsappReplies?: { text: string; at?: string; messageId?: string }[];
@@ -358,14 +368,19 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           {(lead.campaigns || []).map((c) => (
                             <span key={c} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700">{c}</span>
                           ))}
-                          {lead.whatsappStatus && WHATSAPP_STATUS[lead.whatsappStatus] && (
-                            <span
-                              title={lead.whatsappError || (lead.whatsappSentAt ? new Date(lead.whatsappSentAt).toLocaleString('en-IN') : '')}
-                              className={`rounded-full px-2 py-0.5 text-xs font-bold ${WHATSAPP_STATUS[lead.whatsappStatus].cls}`}
-                            >
-                              {WHATSAPP_STATUS[lead.whatsappStatus].label}
-                            </span>
-                          )}
+                          {lead.whatsappStatus && WHATSAPP_STATUS[lead.whatsappStatus] && (() => {
+                            const tag = (lead.whatsappStatus === 'sent' && lead.whatsappDelivery && WHATSAPP_DELIVERY[lead.whatsappDelivery])
+                              || WHATSAPP_STATUS[lead.whatsappStatus];
+                            const why = lead.whatsappDeliveryError || lead.whatsappError;
+                            return (
+                              <span
+                                title={why || (lead.whatsappSentAt ? new Date(lead.whatsappSentAt).toLocaleString('en-IN') : '')}
+                                className={`rounded-full px-2 py-0.5 text-xs font-bold ${tag.cls}`}
+                              >
+                                {tag.label}{why && (lead.whatsappDelivery === 'failed' || lead.whatsappStatus === 'failed') ? `: ${why}` : ''}
+                              </span>
+                            );
+                          })()}
                           {lead.isRepeated && (
                             <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">
                               Repeated lead{(lead.repeatCount || 1) > 1 ? ` ×${lead.repeatCount}` : ''}

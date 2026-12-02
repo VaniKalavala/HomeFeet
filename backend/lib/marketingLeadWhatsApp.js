@@ -491,7 +491,39 @@ const sendTestMessage = async (property, phone, kind = 'welcome') => {
   }
 };
 
+// Admin "Send welcome to latest lead": the project's newest lead with a
+// phone number gets the real welcome message now (even if auto WhatsApp is
+// off or it was already messaged). The result is saved on the lead.
+const sendWelcomeToLatestLead = async (property) => {
+  const missing = getMissingConfig();
+  if (missing.length) return { ok: false, error: `Not set on the server: ${missing.join(', ')}` };
+  const st = (await getLeadTemplateStatuses({ fresh: true })).welcome;
+  if (st?.status !== 'APPROVED') {
+    return { ok: false, error: `The ${st?.name || templateName('welcome')} template is ${String(st?.status || 'unknown').toLowerCase().replace('_', ' ')} in Meta${st?.reason ? ` (${st.reason})` : ''}. It must be Approved first.` };
+  }
+  const candidates = await MarketingLead.find({ propertyId: String(property._id), phone: { $ne: '' } }).sort({ leadAt: -1 }).limit(5);
+  const lead = candidates.find((l) => toWhatsAppNumber(l.phone));
+  if (!lead) return { ok: false, error: 'This project has no lead with a valid phone number yet.' };
+  const owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+  try {
+    lead.whatsappMessageId = await sendLeadWelcome(toWhatsAppNumber(lead.phone), buildTemplateParams(property, owner, lead), await headerImageUrl(property));
+    lead.whatsappStatus = 'sent';
+    lead.whatsappError = '';
+    lead.whatsappDelivery = '';
+    lead.whatsappDeliveryError = '';
+  } catch (err) {
+    lead.whatsappStatus = 'failed';
+    lead.whatsappError = err.message;
+  }
+  lead.whatsappSentAt = new Date();
+  await lead.save();
+  return lead.whatsappStatus === 'sent'
+    ? { ok: true, lead }
+    : { ok: false, error: `Meta refused the message to ${lead.name || lead.phone}: ${lead.whatsappError}`, lead };
+};
+
 module.exports = {
+  sendWelcomeToLatestLead,
   sendTestMessage,
   LEAD_TEMPLATE_BODY,
   REMINDER_TEMPLATE_BODY,

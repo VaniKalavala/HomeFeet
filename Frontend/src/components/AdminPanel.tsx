@@ -389,6 +389,17 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
         </button>
         <span>Sends this project's real message to that number now (no lead is created). The result shows below.</span>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => call('waLatest', 'POST', 'marketing-whatsapp-latest')}
+          className="rounded-lg bg-green-600 px-3 py-1 font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+        >
+          {busy === 'waLatest' ? 'Sending…' : 'Send welcome to latest lead'}
+        </button>
+        <span>Sends the real welcome message only to this project's newest lead (with their name). The result shows below and on the lead's card.</span>
+      </div>
       {(setup?.created || []).length > 0 && (
         <p className="rounded bg-green-50 px-2 py-1 font-semibold text-green-800">
           Submitted to Meta: {setup!.created!.join(', ')}. Review usually takes minutes, at most about 24 hours.

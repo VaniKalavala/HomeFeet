@@ -61,6 +61,11 @@ const marketingLeadSchema = new mongoose.Schema({
   whatsappSentAt: { type: Date, default: null },
   whatsappError: { type: String, default: '' },
   whatsappMessageId: { type: String, default: '' },
+  // Meta's delivery report for that message (webhook "statuses"):
+  // sent | delivered | read | failed.
+  whatsappDelivery: { type: String, default: '' },
+  whatsappDeliveryAt: { type: Date, default: null },
+  whatsappDeliveryError: { type: String, default: '' },
   // Every other sheet column (form answers, campaign, etc.) as label/value pairs.
   answers: {
     type: [{ _id: false, label: String, value: String }],
