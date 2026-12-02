@@ -1274,20 +1274,23 @@ router.get('/my-marketing-leads', async (req, res) => {
   }
 });
 
-// POST /api/marketing-leads/run-auto-whatsapp - lets an external cron
-// (Render Cron Job, cron-job.org) run the 30-minute cycle when the server
-// may have been asleep. Needs header x-cron-secret = CRON_SECRET.
-router.post('/marketing-leads/run-auto-whatsapp', async (req, res) => {
+// GET or POST /api/marketing-leads/run-auto-whatsapp?key=CRON_SECRET - lets
+// an external timer (cron-job.org, UptimeRobot, Render Cron Job) wake the
+// server and run the lead WhatsApp cycle every 10 minutes, even when nobody
+// is using the site (Render's free plan sleeps after ~15 idle minutes).
+// The secret can be sent as ?key= or the x-cron-secret header. It answers
+// at once and runs in the background, so timer services never time out.
+const runAutoWhatsAppFromCron = (req, res) => {
   const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers['x-cron-secret'] !== secret) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  const given = req.headers['x-cron-secret'] || req.query.key;
+  if (!secret || given !== secret) {
+    return res.status(401).json({ error: secret ? 'Wrong key' : 'CRON_SECRET is not set on the server' });
   }
-  try {
-    res.json({ success: true, summary: await runAutoWhatsAppCycle() });
-  } catch (err) {
-    res.status(500).json({ error: err.message || 'Run failed' });
-  }
-});
+  runAutoWhatsAppCycle().catch((err) => console.error('[cron auto-whatsapp]', err.message));
+  res.json({ success: true, started: true, at: new Date().toISOString() });
+};
+router.get('/marketing-leads/run-auto-whatsapp', runAutoWhatsAppFromCron);
+router.post('/marketing-leads/run-auto-whatsapp', runAutoWhatsAppFromCron);
 
 // Marketing-lead CRM: only the owner of the lead's project can manage it.
 const findOwnedMarketingLead = async (req) => {

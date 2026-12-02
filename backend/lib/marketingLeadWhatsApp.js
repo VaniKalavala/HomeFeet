@@ -1,6 +1,6 @@
 // Auto WhatsApp for new marketing leads.
 //
-// Every 30 minutes: for each project with auto-WhatsApp switched on,
+// Every 10 minutes: for each project with auto-WhatsApp switched on,
 // re-import its leads sheet, then send each NEW lead (one that arrived after
 // auto-WhatsApp was switched on, has a phone, and hasn't been messaged yet)
 // a WhatsApp template with the project's description, price, type, size,
@@ -28,7 +28,8 @@ const {
   resolvePhoneNumberId
 } = require('./leadTemplates');
 
-const INTERVAL_MS = 30 * 60 * 1000;
+// How often the server checks for new leads (MARKETING_AUTO_WHATSAPP_EVERY_MIN, default 10).
+const INTERVAL_MS = Math.max(5, Number(process.env.MARKETING_AUTO_WHATSAPP_EVERY_MIN) || 10) * 60 * 1000;
 // Never message leads older than this, even if they turn up in the sheet late.
 const MAX_LEAD_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -456,7 +457,7 @@ const runAutoWhatsAppCycle = async () => {
 
 const startAutoWhatsAppScheduler = () => {
   if (process.env.MARKETING_AUTO_WHATSAPP_DISABLED === 'true') return;
-  // First run shortly after boot (DB connects asynchronously), then every 30 min.
+  // First run shortly after boot (DB connects asynchronously), then every 10 min.
   setTimeout(() => runAutoWhatsAppCycle().catch(() => {}), 60 * 1000);
   setInterval(() => runAutoWhatsAppCycle().catch(() => {}), INTERVAL_MS);
 };

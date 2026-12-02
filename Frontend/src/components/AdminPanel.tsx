@@ -587,7 +587,7 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
                 onChange={(e) => call('auto', 'PATCH', 'marketing-auto-whatsapp', { enabled: e.target.checked })}
                 className="h-4 w-4 accent-green-600"
               />
-              Auto WhatsApp new leads (every 30 min)
+              Auto WhatsApp new leads (every 10 min)
             </label>
             <span className="text-xs">
               {property.marketingAutoWhatsApp
