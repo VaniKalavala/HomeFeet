@@ -33,7 +33,7 @@ const ConvBubble: React.FC<{ m: ConvMessage; theirLabel: string }> = ({ m, their
     ? m.text.slice(label.length).replace(/^\s*(\([^)]*\))?\s*:\s*/, '') || m.text
     : m.text;
   return (
-    <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+    <div className="flex justify-start">
       <div className={`max-w-[85%] rounded-lg px-2.5 py-1.5 ${mine ? 'bg-teal-50 text-slate-800 ring-1 ring-teal-100' : 'bg-white text-slate-800 ring-1 ring-slate-200'}`}>
         <p className="text-[11px] font-semibold text-slate-500">
           {mine ? 'HomeFeet' : theirLabel} · {label} · {convTime(m.at)}
