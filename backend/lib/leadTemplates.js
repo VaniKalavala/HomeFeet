@@ -10,9 +10,9 @@
 // Panel button, or automatically when a project switches lead WhatsApp on)
 // and only sends a message once Meta has APPROVED its template.
 const {
-  getTemplateStatus,
   getToken,
   WABA_ID,
+  PHONE_NUMBER_ID,
   API_VERSION
 } = require('./whatsappCampaign');
 
@@ -105,6 +105,96 @@ const hasToken = () => Boolean(process.env.WHATSAPP_ACCESS_TOKEN);
 
 // ---------- Status (cached, so sending never waits on Meta every time) ----------
 
+const graph = async (url, opts = {}) => {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    const e = data.error || {};
+    throw new Error(String(e.error_user_msg || e.error_data?.details || e.message || `Meta error ${res.status}`).slice(0, 300));
+  }
+  return data;
+};
+const graphGet = (path) => graph(`https://graph.facebook.com/${API_VERSION}/${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+
+// ---------- Which WhatsApp Business Account (WABA) to use ----------
+//
+// Templates live in a WABA. WHATSAPP_WABA_ID is easy to get wrong (the phone
+// number id, app id or system user id look alike), so HomeFeet checks it and
+// otherwise takes the WABA the access token itself was granted.
+
+const isWaba = async (id) => {
+  if (!/^\d{6,}$/.test(String(id || ''))) return false;
+  try {
+    await graphGet(`${id}/message_templates?limit=1&fields=name`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// WABAs (and their phone numbers) the token was granted, from Meta's token info.
+const tokenInfo = async () => {
+  try {
+    const t = getToken();
+    const d = await graph(`https://graph.facebook.com/${API_VERSION}/debug_token?input_token=${encodeURIComponent(t)}`, {
+      headers: { Authorization: `Bearer ${t}` }
+    });
+    const data = d.data || {};
+    const ids = new Set();
+    (data.granular_scopes || [])
+      .filter((s) => /^whatsapp_business_(management|messaging)$/.test(s.scope))
+      .forEach((s) => (s.target_ids || []).forEach((id) => ids.add(String(id))));
+    return {
+      valid: data.is_valid !== false,
+      scopes: data.scopes || [],
+      expiresAt: data.expires_at ? new Date(data.expires_at * 1000) : null,
+      targetIds: [...ids]
+    };
+  } catch (err) {
+    return { valid: null, scopes: [], expiresAt: null, targetIds: [], error: err.message };
+  }
+};
+
+let wabaCache = { at: 0, id: '', source: '' };
+const resolveWabaId = async ({ fresh = false } = {}) => {
+  if (!fresh && wabaCache.id && Date.now() - wabaCache.at < 30 * 60 * 1000) return wabaCache;
+  let id = '';
+  let source = '';
+  if (await isWaba(WABA_ID)) {
+    id = WABA_ID;
+    source = process.env.WHATSAPP_WABA_ID ? 'WHATSAPP_WABA_ID' : 'built-in default';
+  } else {
+    for (const candidate of (await tokenInfo()).targetIds) {
+      if (await isWaba(candidate)) { id = candidate; source = 'found from the access token'; break; }
+    }
+  }
+  wabaCache = { at: Date.now(), id, source };
+  return wabaCache;
+};
+
+// The number to send from: WHATSAPP_PHONE_NUMBER_ID when it is in the WABA,
+// else the WABA's only real (non +1 555 test) number.
+let phoneCache = { at: 0, id: '' };
+const isTestNumber = (n) => /^\+?1[\s-]?555/.test(String(n || '').trim());
+const resolvePhoneNumberId = async () => {
+  if (phoneCache.id && Date.now() - phoneCache.at < 30 * 60 * 1000) return phoneCache.id;
+  let id = PHONE_NUMBER_ID;
+  try {
+    const waba = await resolveWabaId();
+    if (waba.id) {
+      const numbers = (await graphGet(`${waba.id}/phone_numbers?fields=id,display_phone_number`)).data || [];
+      if (!numbers.some((n) => n.id === PHONE_NUMBER_ID)) {
+        const real = numbers.filter((n) => !isTestNumber(n.display_phone_number));
+        if (real.length === 1) id = real[0].id;
+      }
+    }
+  } catch { /* keep the configured id */ }
+  phoneCache = { at: Date.now(), id };
+  return id;
+};
+
+const NO_WABA = 'Could not find the WhatsApp Business Account: WHATSAPP_WABA_ID on Render is not a WhatsApp Business Account ID, and the access token does not name one. Set WHATSAPP_WABA_ID to the "WhatsApp Business Account ID" shown on the HF app\'s API Setup page.';
+
 const STATUS_TTL_MS = 5 * 60 * 1000;
 let statusCache = { at: 0, value: null };
 
@@ -112,14 +202,20 @@ let statusCache = { at: 0, value: null };
 const getLeadTemplateStatuses = async ({ fresh = false } = {}) => {
   if (!fresh && statusCache.value && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value;
   const value = {};
+  const waba = hasToken() ? await resolveWabaId({ fresh }) : { id: '' };
   for (const key of Object.keys(LEAD_TEMPLATES)) {
     const name = templateName(key);
     if (!hasToken()) {
       value[key] = { name, status: 'NO_TOKEN', reason: 'WHATSAPP_ACCESS_TOKEN is not set on the server' };
       continue;
     }
+    if (!waba.id) {
+      value[key] = { name, status: 'NO_WABA', reason: NO_WABA };
+      continue;
+    }
     try {
-      const t = await getTemplateStatus(name);
+      const data = await graphGet(`${waba.id}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,rejected_reason`);
+      const t = (data.data || []).find((x) => x.name === name);
       value[key] = t
         ? { name, status: t.status, reason: t.rejected_reason && t.rejected_reason !== 'NONE' ? t.rejected_reason : '' }
         : { name, status: 'MISSING', reason: '' };
@@ -133,17 +229,50 @@ const getLeadTemplateStatuses = async ({ fresh = false } = {}) => {
 
 const isTemplateApproved = async (key) => (await getLeadTemplateStatuses())[key]?.status === 'APPROVED';
 
-// ---------- Creating templates in Meta ----------
-
-const graph = async (url, opts = {}) => {
-  const res = await fetch(url, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.error) {
-    const e = data.error || {};
-    throw new Error(String(e.error_user_msg || e.error_data?.details || e.message || `Meta error ${res.status}`).slice(0, 300));
+// Everything an admin needs to see whether WhatsApp is set up right.
+const getWhatsAppDiagnostics = async () => {
+  if (!hasToken()) return { ok: false, problems: ['WHATSAPP_ACCESS_TOKEN is not set on Render.'] };
+  const problems = [];
+  const info = await tokenInfo();
+  if (info.valid === false) problems.push('The access token is not valid (expired or revoked). Generate a new one from System users.');
+  const missingScopes = ['whatsapp_business_management', 'whatsapp_business_messaging'].filter((s) => info.scopes.length && !info.scopes.includes(s));
+  if (missingScopes.length) problems.push(`The access token is missing permission ${missingScopes.join(' and ')}. Generate it again with both ticked.`);
+  if (info.expiresAt && info.expiresAt.getTime() > 0 && info.expiresAt < new Date(Date.now() + 7 * 24 * 3600 * 1000)) {
+    problems.push(`The access token expires on ${info.expiresAt.toDateString()}. Use a System user token with expiry "Never".`);
   }
-  return data;
+  const waba = await resolveWabaId({ fresh: true });
+  if (!waba.id) problems.push(NO_WABA);
+  else if (process.env.WHATSAPP_WABA_ID && waba.id !== process.env.WHATSAPP_WABA_ID) {
+    problems.push(`WHATSAPP_WABA_ID on Render (${process.env.WHATSAPP_WABA_ID}) is not a WhatsApp Business Account ID. HomeFeet is using ${waba.id} (from the token) instead; set WHATSAPP_WABA_ID=${waba.id} on Render.`);
+  }
+  let account = null;
+  let numbers = [];
+  if (waba.id) {
+    account = await graphGet(`${waba.id}?fields=id,name`).catch(() => ({ id: waba.id }));
+    numbers = ((await graphGet(`${waba.id}/phone_numbers?fields=id,display_phone_number,verified_name,status,name_status,quality_rating`).catch(() => ({}))).data || [])
+      .map((n) => ({ id: n.id, number: n.display_phone_number, name: n.verified_name, status: n.status, nameStatus: n.name_status, quality: n.quality_rating }));
+  }
+  const usingId = await resolvePhoneNumberId();
+  const sending = numbers.find((n) => n.id === usingId);
+  if (sending && usingId !== PHONE_NUMBER_ID) {
+    problems.push(`WHATSAPP_PHONE_NUMBER_ID (${PHONE_NUMBER_ID}) is not a number in this WhatsApp account. HomeFeet is sending from ${sending.number} (${usingId}) instead; set WHATSAPP_PHONE_NUMBER_ID=${usingId} on Render.`);
+  }
+  if (waba.id && !sending) {
+    const real = numbers.filter((n) => !isTestNumber(n.number));
+    problems.push(`WHATSAPP_PHONE_NUMBER_ID (${PHONE_NUMBER_ID}) is not a number in this WhatsApp account.${real.length ? ` Set it to ${real.map((n) => `${n.id} for ${n.number}`).join(' or ')}.` : ''}`);
+  } else if (sending && !['CONNECTED', 'VERIFIED'].includes(String(sending.status || '').toUpperCase())) {
+    problems.push(`${sending.number} is "${sending.status}" in Meta, so messages may be refused until it is Connected.`);
+  }
+  return {
+    ok: problems.length === 0,
+    problems,
+    account: account ? { id: account.id, name: account.name || '', source: waba.source } : null,
+    sendingFrom: sending || null,
+    numbers
+  };
 };
+
+// ---------- Creating templates in Meta ----------
 
 // The app behind the access token (needed for the image upload below).
 const getAppId = async () => {
@@ -179,7 +308,9 @@ const createTemplate = async (key) => {
     components.push({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [await uploadSampleImageHandle()] } });
   }
   components.push({ type: 'BODY', text: spec.body, example: { body_text: [spec.examples] } });
-  return graph(`https://graph.facebook.com/${API_VERSION}/${WABA_ID}/message_templates`, {
+  const waba = await resolveWabaId();
+  if (!waba.id) throw new Error(NO_WABA);
+  return graph(`https://graph.facebook.com/${API_VERSION}/${waba.id}/message_templates`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -206,6 +337,8 @@ const ensureLeadTemplates = async ({ auto = false } = {}) => {
   const before = await getLeadTemplateStatuses({ fresh: true });
   const created = [];
   const errors = [];
+  const blocked = Object.values(before).find((s) => ['NO_WABA', 'ERROR', 'NO_TOKEN'].includes(s.status));
+  if (blocked) return { statuses: before, created, errors: [blocked.reason] };
   for (const key of Object.keys(LEAD_TEMPLATES)) {
     if (before[key]?.status !== 'MISSING') continue;
     try {
@@ -228,5 +361,7 @@ module.exports = {
   templateName,
   getLeadTemplateStatuses,
   isTemplateApproved,
-  ensureLeadTemplates
+  ensureLeadTemplates,
+  getWhatsAppDiagnostics,
+  resolvePhoneNumberId
 };

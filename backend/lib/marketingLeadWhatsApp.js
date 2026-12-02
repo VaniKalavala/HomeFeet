@@ -24,7 +24,8 @@ const {
   templateName,
   getLeadTemplateStatuses,
   isTemplateApproved,
-  ensureLeadTemplates
+  ensureLeadTemplates,
+  resolvePhoneNumberId
 } = require('./leadTemplates');
 
 const INTERVAL_MS = 30 * 60 * 1000;
@@ -183,7 +184,7 @@ const sendTemplate = async (to, templateName, params, imageUrl = '') => {
   const components = [];
   if (imageUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: imageUrl } }] });
   components.push({ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) });
-  const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${PHONE_NUMBER_ID}/messages`, {
+  const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${await resolvePhoneNumberId()}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({

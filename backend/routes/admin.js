@@ -17,7 +17,7 @@ const {
   sendTestMessage,
   sendWelcomeToLatestLead
 } = require('../lib/marketingLeadWhatsApp');
-const { LEAD_TEMPLATES, getLeadTemplateStatuses, ensureLeadTemplates } = require('../lib/leadTemplates');
+const { LEAD_TEMPLATES, getLeadTemplateStatuses, ensureLeadTemplates, getWhatsAppDiagnostics } = require('../lib/leadTemplates');
 const { getWriteBackConfig, setPropertySheetScript, writeBackLead } = require('../lib/sheetWriteBack');
 const MarketingLead = require('../models/MarketingLead');
 
@@ -299,7 +299,9 @@ const leadWhatsAppSetup = () => {
 router.get('/marketing-whatsapp-templates', isAdmin, async (req, res) => {
   try {
     const statuses = await getLeadTemplateStatuses({ fresh: req.query.fresh === '1' });
-    res.json(templatesPayload(statuses));
+    // Which WhatsApp account and number are used, and anything set up wrong.
+    const diagnostics = await getWhatsAppDiagnostics().catch((err) => ({ ok: false, problems: [err.message] }));
+    res.json({ ...templatesPayload(statuses), diagnostics });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -342,7 +344,8 @@ router.post('/properties/:id/marketing-whatsapp-latest', isAdmin, async (req, re
 router.post('/marketing-whatsapp-templates/create', isAdmin, async (_req, res) => {
   try {
     const { statuses, created, errors } = await ensureLeadTemplates();
-    res.json({ ...templatesPayload(statuses), created, errors });
+    const diagnostics = await getWhatsAppDiagnostics().catch((err) => ({ ok: false, problems: [err.message] }));
+    res.json({ ...templatesPayload(statuses), created, errors, diagnostics });
   } catch (error) {
     console.error('Error creating lead templates:', error);
     res.status(500).json({ error: error.message });

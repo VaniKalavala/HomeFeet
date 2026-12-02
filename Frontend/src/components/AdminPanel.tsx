@@ -211,7 +211,15 @@ const formatSyncTime = (value?: string | null) =>
 // for every project); HomeFeet creates them in Meta itself and shows Meta's
 // review status. Loaded once and shared by all project cards.
 type LeadTemplate = { key: string; name: string; purpose: string; category: string; header: string; body: string; status: string; reason: string };
-type LeadWhatsAppSetup = { missingConfig: string[]; templates: LeadTemplate[]; created?: string[]; errors?: string[] };
+type WhatsAppNumber = { id: string; number: string; name?: string; status?: string; nameStatus?: string; quality?: string };
+type WhatsAppDiagnostics = {
+  ok: boolean;
+  problems: string[];
+  account?: { id: string; name: string; source: string } | null;
+  sendingFrom?: WhatsAppNumber | null;
+  numbers?: WhatsAppNumber[];
+};
+type LeadWhatsAppSetup = { missingConfig: string[]; templates: LeadTemplate[]; created?: string[]; errors?: string[]; diagnostics?: WhatsAppDiagnostics };
 let leadWhatsAppSetupPromise: Promise<LeadWhatsAppSetup | null> | null = null;
 const leadSetupListeners = new Set<(s: LeadWhatsAppSetup | null) => void>();
 const fetchLeadWhatsAppSetup = (method: 'GET' | 'POST' = 'GET', fresh = false) => {
@@ -245,6 +253,7 @@ const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
   DISABLED: { label: 'Disabled by Meta', cls: 'text-red-600' },
   MISSING: { label: 'Not created yet', cls: 'text-slate-500' },
   NO_TOKEN: { label: 'WhatsApp token not set on the server', cls: 'text-red-600' },
+  NO_WABA: { label: 'WhatsApp account not found', cls: 'text-red-600' },
   ERROR: { label: 'Could not check', cls: 'text-red-600' }
 };
 
@@ -359,6 +368,30 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
           {showTemplates ? 'Hide details' : 'Show details'}
         </button>
       </div>
+      {setup?.diagnostics && (
+        <div className={`rounded px-2 py-1.5 ${setup.diagnostics.ok ? 'bg-green-50 text-green-900' : 'bg-red-50 text-red-800'}`}>
+          {setup.diagnostics.account && (
+            <p>
+              <b>WhatsApp account:</b> {setup.diagnostics.account.name || 'unnamed'} (ID {setup.diagnostics.account.id}
+              {setup.diagnostics.account.source ? `, ${setup.diagnostics.account.source}` : ''})
+              {setup.diagnostics.sendingFrom && (
+                <>
+                  {' · '}<b>Sending from:</b> {setup.diagnostics.sendingFrom.number}
+                  {setup.diagnostics.sendingFrom.name ? ` (${setup.diagnostics.sendingFrom.name})` : ''}
+                  {setup.diagnostics.sendingFrom.status ? ` · ${setup.diagnostics.sendingFrom.status}` : ''}
+                </>
+              )}
+            </p>
+          )}
+          {setup.diagnostics.ok ? (
+            <p className="font-semibold">✓ WhatsApp setup looks right.</p>
+          ) : (
+            <ul className="list-disc space-y-0.5 pl-4 font-semibold">
+              {setup.diagnostics.problems.map((p) => <li key={p}>{p}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
       {(setup?.errors || []).length > 0 && (
         <p className="rounded bg-red-50 px-2 py-1 font-semibold text-red-700">{setup!.errors!.join(' · ')}</p>
       )}
