@@ -265,29 +265,43 @@ const sendForProperty = async (property) => {
   return counts;
 };
 
-// ---------- Follow-up reminders (to the customer, on the follow-up date) ----------
-
-// Reminders go out from this hour (IST) on the follow-up date.
-const REMINDER_HOUR_IST = Number(process.env.MARKETING_REMINDER_HOUR_IST || 9);
+// ---------- Follow-up reminders (to the customer) ----------
+//
+// Two reminders per follow-up date (IST):
+//  - "evening": the evening before, from 6 PM (until 9 PM, so nobody gets a
+//    late-night message when a follow-up is set late in the evening)
+//  - "morning": on the day, from 8 AM - before the 9 AM working start. If
+//    the follow-up is set later that day, it still goes the same day (until
+//    8 PM).
+const EVENING_HOUR_IST = Number(process.env.MARKETING_REMINDER_EVENING_HOUR_IST || 18);
+const EVENING_END_HOUR_IST = 21;
+const MORNING_HOUR_IST = Number(process.env.MARKETING_REMINDER_MORNING_HOUR_IST || 8);
+const MORNING_END_HOUR_IST = 20;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const istDateKey = (date) => new Date(new Date(date).getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 const istHour = (date = new Date()) => new Date(date.getTime() + IST_OFFSET_MS).getUTCHours();
 const formatDay = (date) => new Date(date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
 
-const reminderLine = (lead) => {
+// when: 'today' (morning reminder) or 'tomorrow' (evening-before reminder)
+const reminderLine = (lead, when = 'today') => {
   const day = formatDay(lead.nextFollowUpAt);
-  if (lead.crmStage === 'site_visit') return `Your site visit is planned for today (${day}). We look forward to welcoming you at the site!`;
-  if (lead.crmStage === 'negotiation') return `We will get in touch with you today (${day}) to take your booking discussion forward.`;
-  return `We will get in touch with you today (${day}) about your enquiry. Let us know a good time to talk.`;
+  if (lead.crmStage === 'site_visit') {
+    return when === 'tomorrow'
+      ? `Your site visit is planned for tomorrow (${day}). We look forward to welcoming you at the site!`
+      : `Your site visit is planned for today (${day}). We look forward to welcoming you at the site!`;
+  }
+  if (lead.crmStage === 'negotiation') return `We will get in touch with you ${when} (${day}) to take your booking discussion forward.`;
+  return `We will get in touch with you ${when} (${day}) about your enquiry. Let us know a good time to talk.`;
 };
 
-const buildReminderParams = (property, owner, lead) => {
+const buildReminderParams = (property, owner, lead, when = 'today') => {
   const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
   const contact = contactFor(property, owner);
   return [
     param(lead.name?.split(/\s+/)[0], 'there'),
     param(property.projectName, 'our project'),
-    param(reminderLine(lead)),
+    param(reminderLine(lead, when)),
     param(mapsLink(property) || [property.locality, property.city].filter(Boolean).join(', ')),
     param(`${site}/share/property/${property._id}`),
     param(contact.name),
@@ -295,56 +309,67 @@ const buildReminderParams = (property, owner, lead) => {
   ];
 };
 
-// Send today's follow-up reminders for one project. Returns { sent, failed, skipped }.
+// Send the reminders that are due now for one project.
+// Returns { sent, failed, skipped }.
 const sendRemindersForProperty = async (property, now = new Date()) => {
   const counts = { sent: 0, failed: 0, skipped: 0 };
-  if (istHour(now) < REMINDER_HOUR_IST) return counts;
+  const hour = istHour(now);
   const today = istDateKey(now);
-  const dayStart = new Date(`${today}T00:00:00+05:30`);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-  const due = await MarketingLead.find({
-    propertyId: String(property._id),
-    nextFollowUpAt: { $gte: dayStart, $lt: dayEnd },
-    crmStage: { $nin: ['won', 'lost'] },
-    followUpReminderSentFor: { $ne: today }
-  }).limit(200);
-  if (!due.length) return counts;
-  const owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+  const tomorrow = istDateKey(new Date(now.getTime() + DAY_MS));
+  const slots = [];
+  // Field names: which follow-up date each reminder was last sent for.
+  if (hour >= MORNING_HOUR_IST && hour < MORNING_END_HOUR_IST) slots.push({ when: 'today', day: today, field: 'followUpReminderSentFor' });
+  if (hour >= EVENING_HOUR_IST && hour < EVENING_END_HOUR_IST) slots.push({ when: 'tomorrow', day: tomorrow, field: 'followUpEveReminderSentFor' });
+  if (!slots.length) return counts;
+  let owner;
 
-  for (const lead of due) {
-    // Claim it for today first so an overlapping run can never send twice.
-    const claimed = await MarketingLead.updateOne(
-      { _id: lead._id, followUpReminderSentFor: { $ne: today } },
-      { $set: { followUpReminderSentFor: today } }
-    );
-    if (!claimed.modifiedCount) continue;
-    const to = toWhatsAppNumber(lead.phone);
-    if (!to) {
-      lead.followUpReminderStatus = 'skipped';
-      lead.followUpReminderError = 'No valid phone number';
-      counts.skipped += 1;
-    } else {
-      let reminderId = '';
-      try {
-        reminderId = await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, lead));
-        lead.followUpReminderStatus = 'sent';
-        lead.followUpReminderError = '';
-        counts.sent += 1;
-      } catch (err) {
-        lead.followUpReminderStatus = 'failed';
-        lead.followUpReminderError = err.message;
-        counts.failed += 1;
+  for (const slot of slots) {
+    const dayStart = new Date(`${slot.day}T00:00:00+05:30`);
+    const due = await MarketingLead.find({
+      propertyId: String(property._id),
+      nextFollowUpAt: { $gte: dayStart, $lt: new Date(dayStart.getTime() + DAY_MS) },
+      crmStage: { $nin: ['won', 'lost'] },
+      [slot.field]: { $ne: slot.day }
+    }).limit(200);
+    if (!due.length) continue;
+    if (owner === undefined) owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+
+    for (const lead of due) {
+      // Claim it first so an overlapping run can never send twice.
+      const claimed = await MarketingLead.updateOne(
+        { _id: lead._id, [slot.field]: { $ne: slot.day } },
+        { $set: { [slot.field]: slot.day } }
+      );
+      if (!claimed.modifiedCount) continue;
+      const to = toWhatsAppNumber(lead.phone);
+      if (!to) {
+        lead.followUpReminderStatus = 'skipped';
+        lead.followUpReminderError = 'No valid phone number';
+        counts.skipped += 1;
+      } else {
+        let reminderId = '';
+        try {
+          reminderId = await sendTemplate(to, templateName('reminder'), buildReminderParams(property, owner, lead, slot.when));
+          lead.followUpReminderStatus = 'sent';
+          lead.followUpReminderError = '';
+          counts.sent += 1;
+        } catch (err) {
+          lead.followUpReminderStatus = 'failed';
+          lead.followUpReminderError = err.message;
+          counts.failed += 1;
+        }
+        logMessage({
+          propertyId: String(property._id), leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'reminder',
+          phone: lead.phone, name: lead.name,
+          text: `Follow-up reminder (${slot.when === 'tomorrow' ? 'evening before' : 'morning of the day'}): ${reminderLine(lead, slot.when)}`,
+          messageId: reminderId, status: lead.followUpReminderStatus, error: lead.followUpReminderError
+        });
       }
-      logMessage({
-        propertyId: String(property._id), leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'reminder',
-        phone: lead.phone, name: lead.name, text: `Follow-up reminder: ${reminderLine(lead)}`,
-        messageId: reminderId, status: lead.followUpReminderStatus, error: lead.followUpReminderError
-      });
+      lead[slot.field] = slot.day;
+      lead.followUpReminderAt = new Date();
+      await lead.save();
+      await new Promise((r) => setTimeout(r, 200));
     }
-    lead.followUpReminderSentFor = today;
-    lead.followUpReminderAt = new Date();
-    await lead.save();
-    await new Promise((r) => setTimeout(r, 200));
   }
   return counts;
 };

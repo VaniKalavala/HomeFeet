@@ -44,6 +44,14 @@ const leadThread = async (lead) => {
     if (r.messageId && logged.has(r.messageId)) continue;
     messages.push({ direction: 'in', kind: 'reply', text: r.text, at: r.at, messageId: r.messageId });
   }
+  // The welcome's delivery report is also kept on the lead (it arrived
+  // before reports were copied to the log).
+  for (const m of messages) {
+    if (m.messageId && m.messageId === lead.whatsappMessageId && lead.whatsappDelivery && m.status === 'sent') {
+      m.status = lead.whatsappDelivery;
+      m.error = lead.whatsappDeliveryError || '';
+    }
+  }
   return messages
     .sort((a, b) => new Date(a.at) - new Date(b.at))
     .map((m) => ({ direction: m.direction, kind: m.kind, text: m.text, at: m.at, status: m.status || '', error: m.error || '' }));

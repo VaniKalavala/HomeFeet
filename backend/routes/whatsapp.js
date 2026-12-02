@@ -6,6 +6,7 @@ const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
 const { handleLeadReply, handleOtherInteraction } = require('../lib/marketingLeadWhatsApp');
 const MarketingLead = require('../models/MarketingLead');
+const LeadMessage = require('../models/LeadMessage');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign } = require('../lib/whatsappCampaign');
 
@@ -245,14 +246,22 @@ router.post('/webhook', async (req, res) => {
         for (const st of value.statuses || []) {
           if (!st.id || !st.status) continue;
           const err = (st.errors || [])[0];
+          const errorText = err ? String(err.error_data?.details || err.title || err.message || err.code).slice(0, 300) : '';
           await MarketingLead.updateOne(
             { whatsappMessageId: st.id },
             { $set: {
               whatsappDelivery: st.status,
               whatsappDeliveryAt: st.timestamp ? new Date(Number(st.timestamp) * 1000) : new Date(),
-              whatsappDeliveryError: err ? String(err.error_data?.details || err.title || err.message || err.code).slice(0, 300) : ''
+              whatsappDeliveryError: errorText
             } }
           ).catch(() => {});
+          // The same report on the chat message (welcome, reminder, alert).
+          // Statuses can arrive out of order: never go back from read to delivered.
+          const rank = { sent: 1, delivered: 2, read: 3, failed: 4 };
+          const logged = await LeadMessage.findOne({ messageId: st.id }).select('status').lean().catch(() => null);
+          if (logged && (rank[st.status] || 0) >= (rank[logged.status] || 0)) {
+            await LeadMessage.updateOne({ messageId: st.id }, { $set: { status: st.status, error: errorText } }).catch(() => {});
+          }
         }
 
         for (const message of messages) {

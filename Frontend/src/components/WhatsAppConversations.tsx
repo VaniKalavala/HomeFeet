@@ -15,6 +15,16 @@ const CONV_KIND: Record<string, string> = {
   reply: 'Reply',
   button: 'Tapped a button'
 };
+// Sent = Meta accepted it; delivered/read = reached the phone; failed = Meta
+// accepted it but could not deliver (the reason follows).
+const DELIVERY: Record<string, { text: string; cls: string }> = {
+  sent: { text: '✓ sent', cls: 'text-slate-500' },
+  delivered: { text: '✓✓ delivered', cls: 'text-green-700' },
+  read: { text: '✓✓ read', cls: 'text-sky-700' },
+  failed: { text: 'not delivered', cls: 'text-red-600' },
+  skipped: { text: 'not sent', cls: 'text-amber-700' }
+};
+
 const convTime = (v?: string) =>
   v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }) : '';
 
@@ -37,7 +47,11 @@ const ConvBubble: React.FC<{ m: ConvMessage; theirLabel: string }> = ({ m, their
       <div className={`max-w-[85%] rounded-lg px-2.5 py-1.5 ${mine ? 'bg-teal-50 text-slate-800 ring-1 ring-teal-100' : 'bg-white text-slate-800 ring-1 ring-slate-200'}`}>
         <p className="text-[11px] font-semibold text-slate-500">
           {mine ? 'HomeFeet' : theirLabel} · {label} · {convTime(m.at)}
-          {mine && m.status && m.status !== 'sent' && <span className="text-red-600"> · {m.status}{m.error ? `: ${m.error}` : ''}</span>}
+          {mine && m.status && (() => {
+            // Meta's delivery report for this message.
+            const st = DELIVERY[m.status] || { text: m.status, cls: 'text-red-600' };
+            return <span className={st.cls}> · {st.text}{(m.status === 'failed' || !DELIVERY[m.status]) && m.error ? `: ${m.error}` : ''}</span>;
+          })()}
         </p>
         <p className="whitespace-pre-wrap break-words">{text}</p>
       </div>

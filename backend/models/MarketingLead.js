@@ -39,6 +39,8 @@ const marketingLeadSchema = new mongoose.Schema({
   // Follow-up reminder WhatsApp to the customer: the IST day (YYYY-MM-DD) it
   // was last sent for, so each follow-up date gets one reminder.
   followUpReminderSentFor: { type: String, default: '' },
+  // The follow-up date (YYYY-MM-DD) the evening-before reminder was sent for.
+  followUpEveReminderSentFor: { type: String, default: '' },
   followUpReminderStatus: { type: String, default: '' },
   followUpReminderError: { type: String, default: '' },
   followUpReminderAt: { type: Date, default: null },

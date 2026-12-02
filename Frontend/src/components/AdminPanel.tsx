@@ -304,10 +304,10 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
         </label>
         <span>
           {property.marketingFollowUpReminders
-            ? `On · a WhatsApp reminder goes to the customer at 9 AM on the lead's follow-up date${
+            ? `On · WhatsApp reminders go to the customer at 6 PM the evening before and 8 AM on the lead's follow-up date${
                 property.marketingFollowUpRemindersLastResult ? ` · last: ${property.marketingFollowUpRemindersLastResult}` : ''
               }`
-            : 'Sends the customer a WhatsApp reminder on the follow-up date the owner sets (not for Deal Closed / Not Interested).'}
+            : 'Sends the customer WhatsApp reminders for the follow-up date the owner sets: 6 PM the evening before and 8 AM on the day (not for Deal Closed / Not Interested).'}
         </span>
       </div>
       {waiting(property.marketingFollowUpReminders, 'reminder', 'Reminders')}
