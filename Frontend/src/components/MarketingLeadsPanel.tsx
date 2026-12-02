@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, CalendarDays, Mail, MessageSquareText, Pencil, Phone, Search, StickyNote, Trash2 } from 'lucide-react';
+import { BellRing, CalendarDays, Mail, MessageCircle, MessageSquareText, Pencil, Phone, Search, StickyNote, Trash2 } from 'lucide-react';
 import { API_BASE } from '../lib/api';
-import WhatsAppConversations from './WhatsAppConversations';
+import WhatsAppConversations, { LeadWhatsAppThread } from './WhatsAppConversations';
 
 // Same pipeline stages as the builder "Direct Leads" CRM.
 const CRM_STAGES: { value: string; label: string }[] = [
@@ -91,6 +91,7 @@ export interface MarketingLead {
   followUpReminderAt?: string | null;
   crmStage?: string;
   nextFollowUpAt?: string | null;
+  whatsappMessageCount?: number;
   notes?: { _id?: string; text: string; createdAt: string; createdBy?: string; editedAt?: string | null }[];
 }
 
@@ -147,6 +148,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   const [dueOnly, setDueOnly] = useState(false);
   const [savingId, setSavingId] = useState('');
   const [openNotesId, setOpenNotesId] = useState('');
+  const [openChatId, setOpenChatId] = useState('');
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
 
   const [editingNote, setEditingNote] = useState<{ leadId: string; noteId: string; text: string } | null>(null);
@@ -505,12 +507,21 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                       )}
                       <button
                         type="button"
+                        onClick={() => setOpenChatId(openChatId === lead._id ? '' : lead._id)}
+                        className={`${lead.sheetSyncStatus === 'ok' || lead.sheetSyncStatus === 'failed' || lead.sheetSyncStatus === 'not_shared' ? '' : 'ml-auto '}flex items-center gap-1 text-xs font-semibold text-green-700 hover:underline`}
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" /> WhatsApp ({lead.whatsappMessageCount || 0})
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setOpenNotesId(openNotesId === lead._id ? '' : lead._id)}
-                        className={`${lead.sheetSyncStatus === 'ok' || lead.sheetSyncStatus === 'failed' ? '' : 'ml-auto '}flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline`}
+                        className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
                       >
                         <StickyNote className="h-3.5 w-3.5" /> Notes ({lead.notes?.length || 0})
                       </button>
                     </div>
+
+                    {openChatId === lead._id && <LeadWhatsAppThread leadId={lead._id} leadName={lead.name} />}
 
                     {openNotesId === lead._id && (
                       <div className="mt-2 space-y-2 rounded-md bg-slate-50 p-2">

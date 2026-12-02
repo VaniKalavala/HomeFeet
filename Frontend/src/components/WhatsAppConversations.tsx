@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MessageCircle, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 
@@ -147,6 +147,48 @@ const WhatsAppConversations: React.FC<{ path: string; title?: string }> = ({ pat
           )}
         </div>
       )}
+    </div>
+  );
+};
+
+// One lead's WhatsApp chat, shown inside the lead's card.
+export const LeadWhatsAppThread: React.FC<{ leadId: string; leadName?: string }> = ({ leadId, leadName }) => {
+  const [messages, setMessages] = useState<ConvMessage[] | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/my-marketing-leads/lead/${leadId}/whatsapp`, { headers: { Authorization: `Bearer ${token}` } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setMessages(body.messages || []);
+    } catch (err: any) {
+      setError(err.message || 'Could not load WhatsApp messages');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [leadId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="mt-2 space-y-1.5 rounded-md bg-green-50/60 p-2 text-xs ring-1 ring-green-100">
+      <div className="flex items-center gap-2">
+        <span className="flex items-center gap-1 font-bold text-slate-700"><MessageCircle className="h-3.5 w-3.5 text-green-600" /> WhatsApp chat</span>
+        <button type="button" disabled={loading} onClick={load} className="flex items-center gap-1 font-semibold text-teal-700 hover:underline disabled:opacity-50">
+          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+      {error && <p className="font-semibold text-red-600">{error}</p>}
+      {loading && !messages && <p>Loading…</p>}
+      {messages && messages.length === 0 && (
+        <p className="text-slate-500">No WhatsApp messages with this lead yet. The welcome message, reminders and their replies appear here.</p>
+      )}
+      {messages && messages.map((m, i) => <ConvBubble key={i} m={m} theirLabel={leadName || 'Customer'} />)}
     </div>
   );
 };

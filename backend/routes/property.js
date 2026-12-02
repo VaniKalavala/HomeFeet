@@ -16,7 +16,7 @@ const MarketingLead = require('../models/MarketingLead');
 // only view and work their leads here.
 const { runAutoWhatsAppCycle } = require('../lib/marketingLeadWhatsApp');
 const { writeBackLead } = require('../lib/sheetWriteBack');
-const { buildConversations } = require('../lib/leadConversations');
+const { buildConversations, leadThread, messageCounts } = require('../lib/leadConversations');
 
 const router = express.Router();
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || '9014011885,7416995503')
@@ -1274,6 +1274,9 @@ router.get('/my-marketing-leads', async (req, res) => {
       .sort({ leadAt: -1, createdAt: -1 })
       .select('-rowKey -__v')
       .lean();
+    // How many WhatsApp messages each lead has (for the lead card's chat link).
+    const counts = await messageCounts(leads).catch(() => ({}));
+    for (const l of leads) l.whatsappMessageCount = counts[String(l._id)] || 0;
 
     res.json({
       projects: linked.map((p) => ({
@@ -1319,6 +1322,20 @@ const findOwnedMarketingLead = async (req) => {
   if (!lead || !properties.some((p) => String(p._id) === lead.propertyId)) return { status: 404 };
   return { lead };
 };
+
+// GET /api/my-marketing-leads/lead/:id/whatsapp - this lead's WhatsApp
+// messages with HomeFeet (welcome, reminders, their replies).
+router.get('/my-marketing-leads/lead/:id/whatsapp', async (req, res) => {
+  try {
+    const { status, lead } = await findOwnedMarketingLead(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'Lead not found' });
+    res.json({ messages: await leadThread(lead) });
+  } catch (error) {
+    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') return res.status(401).json({ error: 'Please log in again' });
+    console.error('Error loading lead WhatsApp:', error);
+    res.status(500).json({ error: 'Failed to load WhatsApp messages' });
+  }
+});
 
 // Mirror the lead's stage + notes into its Google Sheet rows (through the
 // project's Apps Script, or the service account). Never fails the request; the outcome
