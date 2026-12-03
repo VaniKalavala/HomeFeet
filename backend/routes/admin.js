@@ -734,6 +734,19 @@ router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
   });
 });
 
+// Checks HomeFeet's own Facebook ad settings against what the token can use.
+router.get('/ad-campaigns/meta-check', isAdmin, async (_req, res) => {
+  try {
+    const { metaManaged, env } = require('../lib/adsConfig');
+    const { metaDiagnostics } = require('../lib/metaAds');
+    const m = metaManaged();
+    const tokenSource = env('META_ADS_ACCESS_TOKEN') ? 'META_ADS_ACCESS_TOKEN' : (env('WHATSAPP_ACCESS_TOKEN') ? 'WHATSAPP_ACCESS_TOKEN (no ads token set)' : 'none');
+    res.json(await metaDiagnostics(m, { appId: env('META_APP_ID'), appSecret: env('META_APP_SECRET'), tokenSource }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/ad-campaigns', isAdmin, async (req, res) => {
   try {
     const q = req.query.status && req.query.status !== 'all' ? { status: String(req.query.status) } : {};

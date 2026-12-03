@@ -395,13 +395,16 @@ const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection;
   return (
     <div className="rounded-xl border border-slate-200 p-3 text-sm">
       <p className="font-bold text-slate-800">{name}</p>
-      {!conn ? (
+      {!conn || conn.status === 'error' ? (
         <>
           <p className="text-xs text-slate-500">Run ads from your own {name} account.</p>
+          {conn?.status === 'error' && (
+            <p className="mt-1 rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Last try did not connect: {conn.error || 'unknown error'}</p>
+          )}
           <button type="button" disabled={busy || !canConnect}
             onClick={() => run(async () => { const { url } = await api(`/connect/${platform}/start`); window.location.href = url; })}
             className="mt-2 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white disabled:opacity-50">
-            {canConnect ? `Connect ${platform === 'meta' ? 'Facebook' : 'Google'}` : 'Not available yet'}
+            {!canConnect ? 'Not available yet' : `${conn?.status === 'error' ? 'Try again: ' : ''}Connect ${platform === 'meta' ? 'Facebook' : 'Google'}`}
           </button>
         </>
       ) : conn.status === 'connected' ? (
@@ -413,6 +416,14 @@ const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection;
       ) : (
         <>
           <p className="text-xs text-amber-700">Signed in{conn.accountName ? ` as ${conn.accountName}` : ''}. Choose what to use:</p>
+          {(accounts.length === 0 || (platform === 'meta' && !(conn.options?.pages || []).length)) && (
+            <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              {platform === 'meta' ? 'Facebook did not share an ad account or a Page with HomeFeet. ' : 'No Google Ads account was found. '}
+              <button type="button" disabled={busy} onClick={() => run(async () => { const { url } = await api(`/connect/${platform}/start`); window.location.href = url; })}
+                className="font-semibold underline">Connect again</button>
+              {platform === 'meta' ? ' and tick your Page and ad account on the Facebook screen.' : '.'}
+            </p>
+          )}
           <select value={account} onChange={(e) => setAccount(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1">
             <option value="">Ad account…</option>
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}

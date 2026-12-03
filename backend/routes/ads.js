@@ -145,12 +145,19 @@ router.get('/connect/:platform/start', requireUser, (req, res) => {
 // Facebook / Google send the browser here after sign-in.
 const finish = (platform) => async (req, res) => {
   const back = (q) => res.redirect(`${SITE()}/dashboard?adsConnect=${platform}&${new URLSearchParams(q)}`);
-  if (req.query.error) return back({ status: 'cancelled' });
+  if (req.query.error) {
+    // Cancel button = user_denied; anything else is a real Facebook/Google error.
+    if (req.query.error_reason === 'user_denied' || (req.query.error === 'access_denied' && !req.query.error_description)) return back({ status: 'cancelled' });
+    const message = String(req.query.error_description || req.query.error_message || req.query.error).replace(/\+/g, ' ').slice(0, 200);
+    await connect.recordConnectError(req.query.state, platform, message);
+    return back({ status: 'error', message });
+  }
   try {
     await (platform === 'meta' ? connect.finishMeta : connect.finishGoogle)(String(req.query.code || ''), req.query.state);
     back({ status: 'ok' });
   } catch (err) {
     console.error(`[ads connect ${platform}]`, err.message);
+    await connect.recordConnectError(req.query.state, platform, err.message);
     back({ status: 'error', message: String(err.message).slice(0, 200) });
   }
 };

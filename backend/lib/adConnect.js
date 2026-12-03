@@ -67,18 +67,23 @@ const getJson = async (url, opts) => {
 const finishMeta = async (code, state) => {
   const userId = readState(state, 'meta');
   const base = META_API();
-  const short = await getJson(`${base}/oauth/access_token?${new URLSearchParams({
+  // Each step names itself in the error, so the builder/admin sees what failed.
+  const step = (label, p) => p.catch((err) => { throw httpError(`${label}: ${err.message}`, err.status || 502); });
+  if (!code) throw httpError('Facebook did not send a sign-in code. Try Connect Facebook again.');
+  const short = await step('Facebook sign-in code', getJson(`${base}/oauth/access_token?${new URLSearchParams({
     client_id: env('META_APP_ID'), client_secret: env('META_APP_SECRET'), redirect_uri: callbackUrl('meta'), code
-  })}`);
+  })}`));
+  // Long-lived token (about 60 days); business-login tokens may already be long-lived.
   const long = await getJson(`${base}/oauth/access_token?${new URLSearchParams({
     grant_type: 'fb_exchange_token', client_id: env('META_APP_ID'), client_secret: env('META_APP_SECRET'), fb_exchange_token: short.access_token
-  })}`);
-  const token = long.access_token;
-  const me = await metaAds.call('GET', 'me', { fields: 'name' }, token);
-  const accounts = (await metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token)).data || [];
-  const pages = (await metaAds.call('GET', 'me/accounts', { fields: 'name,id,instagram_business_account', limit: 100 }, token)).data || [];
+  })}`).catch(() => short);
+  const token = long.access_token || short.access_token;
+  const me = await metaAds.call('GET', 'me', { fields: 'name' }, token).catch(() => ({}));
+  const accounts = (await step('Reading your ad accounts', metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token))).data || [];
+  const pages = (await step('Reading your Facebook Pages', metaAds.call('GET', 'me/accounts', { fields: 'name,id,instagram_business_account', limit: 100 }, token))).data || [];
+  const AD_STATUS = { 1: '', 2: ' (disabled)', 3: ' (payment due)', 7: ' (in review)', 9: ' (grace period)', 101: ' (closed)' };
   const options = {
-    adAccounts: accounts.filter((a) => a.account_status === 1 || a.account_status === undefined).map((a) => ({ id: a.account_id, name: a.name, currency: a.currency })),
+    adAccounts: accounts.map((a) => ({ id: a.account_id, name: `${a.name}${AD_STATUS[a.account_status] ?? ''}`, currency: a.currency, status: a.account_status })),
     pages: pages.map((p) => ({ id: p.id, name: p.name, instagramId: p.instagram_business_account?.id || '' }))
   };
   const conn = await AdConnection.findOneAndUpdate(
@@ -160,4 +165,15 @@ const publicConnection = (c) => c && ({
   options: c.options || null, tokenExpiresAt: c.tokenExpiresAt
 });
 
-module.exports = { connectUrl, finishMeta, finishGoogle, chooseMeta, chooseGoogle, disconnect, publicConnection, callbackUrl };
+// Remember a failed sign-in on the builder's card (so the reason stays visible).
+const recordConnectError = async (state, platform, message) => {
+  let userId;
+  try { userId = readState(state, platform); } catch { return; }
+  await AdConnection.findOneAndUpdate(
+    { userId, platform },
+    { $set: { status: 'error', error: String(message).slice(0, 300) }, $setOnInsert: { userId, platform } },
+    { upsert: true }
+  ).catch(() => {});
+};
+
+module.exports = { recordConnectError, connectUrl, finishMeta, finishGoogle, chooseMeta, chooseGoogle, disconnect, publicConnection, callbackUrl };

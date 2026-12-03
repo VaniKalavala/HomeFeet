@@ -207,4 +207,46 @@ const subscribePageToLeads = async (pageId, token) => {
   return pToken;
 };
 
-module.exports = { call, launchOnMeta, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
+// Admin check of HomeFeet's own ad settings: what the token can see, and
+// whether the configured ad account / Page are among them.
+const NEEDED_SCOPES = ['ads_management', 'ads_read', 'business_management', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'leads_retrieval'];
+const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { appId, appSecret, tokenSource }) => {
+  const out = { tokenSource, configured: { adAccountId, pageId, instagramId }, problems: [] };
+  if (!token) { out.problems.push('No token: set META_ADS_ACCESS_TOKEN on Render.'); return out; }
+  const safe = async (fn) => { try { return { ok: true, data: await fn() }; } catch (err) { return { ok: false, error: err.message }; } };
+
+  if (appId && appSecret) {
+    const dbg = await safe(() => call('GET', 'debug_token', { input_token: token }, `${appId}|${appSecret}`));
+    if (dbg.ok) {
+      const d = dbg.data.data || {};
+      out.token = { valid: Boolean(d.is_valid), app: d.application || '', appId: d.app_id || '', type: d.type || '', expires: d.expires_at ? new Date(d.expires_at * 1000).toISOString() : 'never', scopes: d.scopes || [] };
+      if (!d.is_valid) out.problems.push('The token is not valid any more. Generate a new one.');
+      if (d.app_id && String(d.app_id) !== String(appId)) out.problems.push(`The token belongs to another app (${d.app_id}), not HF (${appId}). Generate it for the HF app.`);
+      const missing = NEEDED_SCOPES.filter((s) => !(d.scopes || []).includes(s));
+      if (missing.length) out.problems.push(`The token is missing permissions: ${missing.join(', ')}. Tick them when generating the token.`);
+    } else out.token = { error: dbg.error };
+  }
+
+  const accounts = await safe(() => call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token));
+  out.adAccounts = accounts.ok ? (accounts.data.data || []).map((a) => ({ id: a.account_id, name: a.name, status: a.account_status, currency: a.currency })) : [];
+  if (!accounts.ok) out.adAccountsError = accounts.error;
+  const pages = await safe(() => call('GET', 'me/accounts', { fields: 'name,id,instagram_business_account', limit: 100 }, token));
+  out.pages = pages.ok ? (pages.data.data || []).map((p) => ({ id: p.id, name: p.name, instagramId: p.instagram_business_account?.id || '' })) : [];
+  if (!pages.ok) out.pagesError = pages.error;
+
+  if (!adAccountId) out.problems.push('META_ADS_ACCOUNT_ID is empty.');
+  else if (!out.adAccounts.some((a) => a.id === adAccountId)) {
+    const isPage = out.pages.some((p) => p.id === adAccountId);
+    out.problems.push(isPage
+      ? `META_ADS_ACCOUNT_ID (${adAccountId}) is a Facebook Page id, not an ad account. Use one of the ad account ids listed below.`
+      : `META_ADS_ACCOUNT_ID (${adAccountId}) is not an ad account this token can use. ${out.adAccounts.length ? 'Use one of the ad account ids listed below' : 'Assign the ad account to the system user (Full control), then generate a new token'}.`);
+  }
+  if (!pageId) out.problems.push('META_ADS_PAGE_ID is empty.');
+  else if (!out.pages.some((p) => p.id === pageId)) {
+    out.problems.push(`META_ADS_PAGE_ID (${pageId}) is not a Page this token can use. ${out.pages.length ? 'Use one of the Page ids listed below' : 'Assign the Page to the system user (Full control), then generate a new token'}.`);
+  }
+  out.ok = out.problems.length === 0;
+  return out;
+};
+
+module.exports = { metaDiagnostics, call, launchOnMeta, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
