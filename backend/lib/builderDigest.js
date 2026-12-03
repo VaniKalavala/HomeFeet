@@ -74,11 +74,12 @@ const formatListingLine = (property, index) => {
 const buildDigestMessage = (properties, city, publicSiteUrl) => {
   const listingsUrl = `${publicSiteUrl.replace(/\/$/, '')}/properties?city=${encodeURIComponent(city || 'Hyderabad')}`;
   const lines = properties.slice(0, 8).map(formatListingLine);
-  const extra = properties.length > 8 ? `\n+${properties.length - 8} more listings available on HomeFeet.` : '';
+  const extra = properties.length > 8 ? ` • +${properties.length - 8} more listings available on HomeFeet.` : '';
 
+  // One line: WhatsApp refuses template values that contain line breaks.
   return {
     listingsUrl,
-    digestText: `${lines.join('\n')}${extra}`
+    digestText: `${lines.join(' • ')}${extra}`
   };
 };
 
@@ -114,12 +115,9 @@ const sendWhatsAppTemplate = async ({ to, city, propertyCount, digestText, listi
         },
         components: [{
           type: 'body',
-          parameters: [
-            { type: 'text', text: city || 'Hyderabad' },
-            { type: 'text', text: String(propertyCount) },
-            { type: 'text', text: digestText.slice(0, 900) },
-            { type: 'text', text: listingsUrl }
-          ]
+          // WhatsApp: no line breaks, tabs or 4+ spaces in a value.
+          parameters: [city || 'Hyderabad', String(propertyCount), digestText.slice(0, 900), listingsUrl]
+            .map((v) => ({ type: 'text', text: String(v).replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim() || '-' }))
         }]
       }
     })
