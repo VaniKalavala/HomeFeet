@@ -197,6 +197,83 @@ const launchCampaign = async (campaign, { manual } = {}) => {
   return { campaign, errors };
 };
 
+// ---------- New banner / video for an existing campaign ----------
+// Before launch the new media is simply used at launch. On a running
+// Facebook/Instagram ad made through the API it is swapped in automatically
+// (in the background: a video can take a minute or two at Meta); an ad made
+// by hand is flagged for HomeFeet to swap in Ads Manager. Google Search ads
+// are text, so they are not affected.
+const MEDIA_EDITABLE = ['awaiting_payment', 'in_review', 'live', 'paused'];
+
+const changeMedia = async (campaign, input = {}) => {
+  if (!MEDIA_EDITABLE.includes(campaign.status)) throw httpError(campaign.status === 'ended' ? 'This campaign has ended. Start a new one with the new banner/video.' : 'This campaign was not approved, so its banner cannot be changed.');
+  if (campaign.mediaChange?.status === 'applying') throw httpError('The last change is still being applied. Try again in a minute.');
+  const mediaType = input.mediaType === 'video' ? 'video' : 'image';
+  const imageUrl = mediaUrl(input.imageUrl) || campaign.imageUrl;
+  const videoUrl = mediaType === 'video' ? mediaUrl(input.videoUrl) : '';
+  if (!imageUrl) throw httpError('Choose or upload a banner image.');
+  if (mediaType === 'video' && !videoUrl) throw httpError('Upload the video first.');
+  if (mediaType === campaign.mediaType && imageUrl === campaign.imageUrl && videoUrl === (campaign.videoUrl || '')) {
+    throw httpError('That is the same banner/video the ad already uses.');
+  }
+
+  const previous = [{ mediaType: campaign.mediaType, imageUrl: campaign.imageUrl, videoUrl: campaign.videoUrl, at: new Date() }, ...(campaign.mediaChange?.previous || [])].slice(0, 10);
+  campaign.mediaType = mediaType;
+  campaign.imageUrl = imageUrl;
+  campaign.videoUrl = videoUrl;
+
+  const onMeta = campaign.platforms.includes('meta');
+  const launchedOnMeta = onMeta && Boolean(campaign.meta?.campaignId || campaign.meta?.adId);
+  const googleNote = campaign.platforms.includes('google') ? ' Google Search ads are text only, so they stay as they are.' : '';
+  let status; let note;
+  let creds = null;
+  if (!launchedOnMeta) {
+    status = 'saved';
+    note = onMeta ? 'Saved. The new banner/video will be used when the ad goes live.' : `Saved.${googleNote}`;
+  } else if (campaign.launchMethod === 'api' && campaign.meta.adId && (creds = await credsFor(campaign, 'meta'))) {
+    status = 'applying';
+    note = `Updating your Facebook & Instagram ad…${googleNote}`;
+  } else {
+    status = 'needs_admin';
+    note = `Saved. HomeFeet will put the new banner/video on your Facebook & Instagram ad shortly.${googleNote}`;
+  }
+  campaign.mediaChange = { status, note, at: new Date(), previous };
+  await campaign.save();
+
+  if (status === 'applying') {
+    const id = campaign._id;
+    metaAds.replaceMetaCreative(creds, campaign)
+      .then(() => AdCampaign.updateOne({ _id: id }, { $set: {
+        'mediaChange.status': 'updated',
+        'mediaChange.note': `Your Facebook & Instagram ad now uses the new ${mediaType === 'video' ? 'video' : 'banner'}. Facebook checks the changed ad again, usually within a few hours.${googleNote}`,
+        'meta.error': ''
+      } }))
+      .catch((err) => {
+        console.error('[ad media]', err.message);
+        return AdCampaign.updateOne({ _id: id }, { $set: {
+          'mediaChange.status': 'failed',
+          'mediaChange.note': `Facebook did not take the new ${mediaType === 'video' ? 'video' : 'banner'} yet (${err.message}). HomeFeet will update the ad for you.`
+        } });
+      });
+  }
+  return campaign;
+};
+
+// Admin: the new media was swapped by hand in Ads Manager, or retry the API.
+const finishMediaChange = async (campaign, { retry } = {}) => {
+  if (!['needs_admin', 'failed'].includes(campaign.mediaChange?.status)) throw httpError('There is no banner change waiting for this campaign.');
+  if (retry) {
+    const creds = campaign.launchMethod === 'api' ? await credsFor(campaign, 'meta') : null;
+    if (!creds) throw httpError('This ad was not created through the API, so update it in Ads Manager and click "Done".');
+    await metaAds.replaceMetaCreative(creds, campaign);
+  }
+  campaign.mediaChange.status = 'updated';
+  campaign.mediaChange.note = `Your Facebook & Instagram ad now uses the new ${campaign.mediaType === 'video' ? 'video' : 'banner'}.`;
+  campaign.markModified('mediaChange');
+  await campaign.save();
+  return campaign;
+};
+
 // ---------- Pause / resume (builder or admin) ----------
 const setActive = async (campaign, active) => {
   if (active && campaign.status !== 'paused') throw httpError('Only a paused campaign can be resumed.');
@@ -277,5 +354,5 @@ const endCampaign = async (campaign) => {
 
 module.exports = {
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange
 };

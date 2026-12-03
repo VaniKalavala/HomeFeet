@@ -14,6 +14,7 @@ type Campaign = {
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string; paymentId?: string };
   status: string; statusNote?: string; launchMethod?: string; leadCount: number; createdAt: string;
+  mediaChange?: { status?: string; note?: string; at?: string | null };
   meta: PlatformResult; google: PlatformResult;
   owner?: { firstName?: string; lastName?: string; phone?: string; email?: string } | null;
 };
@@ -90,6 +91,22 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
         {c.launchMethod ? ` · launched ${c.launchMethod === 'api' ? 'automatically' : 'by hand'}` : ''}
       </p>
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
+      {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
+        <div className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
+          <p className="font-bold">Builder changed the ad {c.mediaType === 'video' ? 'video' : 'banner'} on {day(c.mediaChange?.at || undefined)}. Put it on the Facebook/Instagram ad{c.meta?.adId ? ` (ad ${c.meta.adId})` : ''} in Ads Manager.</p>
+          {c.mediaChange?.status === 'failed' && <p className="mt-1">{c.mediaChange.note}</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <a href={c.imageUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new banner</a>
+            {c.mediaType === 'video' && c.videoUrl && <a href={c.videoUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new video</a>}
+            <button type="button" disabled={Boolean(busy)} onClick={() => run('media', () => call(`/${c._id}/media-done`, 'POST'))} className={`${btn} bg-green-600 text-white`}>Done – updated in Ads Manager</button>
+            {c.launchMethod === 'api' && (
+              <button type="button" disabled={Boolean(busy)} onClick={() => run('media-retry', () => call(`/${c._id}/media-done`, 'POST', { retry: true }))} className={`${btn} border border-slate-300`}>
+                {busy === 'media-retry' ? 'Updating…' : 'Retry automatically'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="mt-2 grid gap-3 md:grid-cols-[160px_1fr]">
         {c.mediaType === 'video' && c.videoUrl

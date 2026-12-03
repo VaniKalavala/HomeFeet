@@ -126,6 +126,10 @@ router.post('/campaigns/:id/pause', requireUser, async (req, res) => {
 router.post('/campaigns/:id/resume', requireUser, async (req, res) => {
   try { res.json(await ads.setActive(await findOwnCampaign(req), true)); } catch (err) { send(res, err); }
 });
+// New banner or video for an existing campaign: { mediaType, imageUrl, videoUrl }
+router.post('/campaigns/:id/media', requireUser, async (req, res) => {
+  try { res.json({ campaign: await ads.changeMedia(await findOwnCampaign(req), req.body || {}) }); } catch (err) { send(res, err); }
+});
 router.post('/campaigns/:id/refresh', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.syncResults(await findOwnCampaign(req)) }); } catch (err) { send(res, err); }
 });

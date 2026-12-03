@@ -765,6 +765,8 @@ router.post('/ad-campaigns/:id/pause', isAdmin, adCampaignAction((c) => adCampai
 router.post('/ad-campaigns/:id/resume', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, true)));
 router.post('/ad-campaigns/:id/end', isAdmin, adCampaignAction(async (c) => ({ campaign: await adCampaigns.endCampaign(c) })));
 router.post('/ad-campaigns/:id/refresh', isAdmin, adCampaignAction(async (c) => ({ campaign: await adCampaigns.syncResults(c) })));
+// Builder changed the banner/video: done by hand in Ads Manager, or retry the API.
+router.post('/ad-campaigns/:id/media-done', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.finishMediaChange(c, { retry: Boolean(b.retry) }) })));
 router.patch('/ad-campaigns/:id/results', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.setManualResults(c, b.platform, b) })));
 router.post('/ad-campaigns/:id/mark-paid', isAdmin, adCampaignAction(async (c) => {
   // Payment received outside the website (bank transfer, cash).

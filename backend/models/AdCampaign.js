@@ -52,6 +52,19 @@ const adCampaignSchema = new mongoose.Schema({
   // Optional video ad (Facebook & Instagram; Google Search ads are text).
   mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
   videoUrl: { type: String, default: '' },
+  // Last time the builder changed the banner/video after creating the campaign.
+  //   saved      - not launched yet; the new media is used at launch
+  //   applying   - being swapped into the running Facebook/Instagram ad
+  //   updated    - swapped (Facebook reviews the new ad again)
+  //   needs_admin- ad was created by hand: HomeFeet swaps it in Ads Manager
+  //   failed     - the automatic swap failed (note says why); admin follows up
+  mediaChange: {
+    _id: false,
+    status: { type: String, default: '' },
+    note: { type: String, default: '' },
+    at: { type: Date, default: null },
+    previous: { type: [{ _id: false, mediaType: String, imageUrl: String, videoUrl: String, at: Date }], default: [] }
+  },
   landingUrl: { type: String, default: '' },
   offer: { type: String, default: '' },
 

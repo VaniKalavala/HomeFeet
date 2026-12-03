@@ -24,6 +24,7 @@ export type AdCampaign = {
   imageUrl: string;
   mediaType?: 'image' | 'video';
   videoUrl?: string;
+  mediaChange?: { status?: string; note?: string; at?: string | null };
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string };
   status: 'awaiting_payment' | 'in_review' | 'live' | 'paused' | 'ended' | 'rejected';
@@ -434,12 +435,153 @@ const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection;
 };
 
 // ---------------- Ad Campaigns tab ----------------
+// Upload a banner (JPG/PNG ≤10 MB) or video (MP4/MOV ≤50 MB) with progress.
+const uploadAdFile = (file: File, onProgress: (percent: number) => void) => new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', `${API_BASE}/ads/upload`);
+  xhr.setRequestHeader('Authorization', `Bearer ${localStorage.getItem('token')}`);
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+  xhr.onload = () => {
+    let data: any = {};
+    try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+    if (xhr.status >= 300) reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+    else resolve(data);
+  };
+  xhr.onerror = () => reject(new Error('Upload failed. Check your internet connection and try again.'));
+  const body = new FormData();
+  body.append('file', file);
+  xhr.send(body);
+});
+
+// ---------------- Change banner / video of an existing campaign ----------------
+const MEDIA_EDITABLE = ['awaiting_payment', 'in_review', 'live', 'paused'];
+const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; onSaved: (c: AdCampaign) => void }> = ({ campaign, onClose, onSaved }) => {
+  const [mediaType, setMediaType] = useState<'image' | 'video'>(campaign.mediaType === 'video' ? 'video' : 'image');
+  const [imageUrl, setImageUrl] = useState(campaign.imageUrl);
+  const [videoUrl, setVideoUrl] = useState(campaign.videoUrl || '');
+  const [images, setImages] = useState<string[]>([campaign.imageUrl].filter(Boolean));
+  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isLive = Boolean(campaign.meta?.campaignId) && campaign.platforms.includes('meta');
+  const unchanged = mediaType === (campaign.mediaType || 'image') && imageUrl === campaign.imageUrl && (mediaType === 'image' || videoUrl === (campaign.videoUrl || ''));
+
+  const upload = async (file: File, kind: 'image' | 'video') => {
+    const limit = kind === 'video' ? 50 : 10;
+    if (file.size > limit * 1024 * 1024) { setError(`That ${kind === 'video' ? 'video' : 'banner'} is larger than ${limit} MB.`); return; }
+    setError('');
+    setUploading({ name: file.name, percent: 0 });
+    try {
+      const data = await uploadAdFile(file, (percent) => setUploading({ name: file.name, percent }));
+      if (data.type === 'video') { setVideoUrl(data.url); setMediaType('video'); } else { setImages((l) => [data.url, ...l]); setImageUrl(data.url); }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const save = async () => {
+    setBusy(true); setError('');
+    try {
+      const data = await api(`/campaigns/${campaign._id}/media`, 'POST', { mediaType, imageUrl, videoUrl: mediaType === 'video' ? videoUrl : '' });
+      onSaved(data.campaign);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 text-sm shadow-xl">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-lg font-bold text-slate-900">Change banner / video</p>
+            <p className="text-xs text-slate-500">{campaign.projectName} · same budget, dates and leads</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        </div>
+
+        <div className="mb-3 flex flex-wrap gap-2">
+          {(['image', 'video'] as const).map((t) => (
+            <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 ${mediaType === t ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
+              <input type="radio" checked={mediaType === t} onChange={() => setMediaType(t)} className="accent-teal-600" />
+              <span className="font-semibold">{t === 'image' ? 'Image / banner' : 'Video'}</span>
+            </label>
+          ))}
+        </div>
+
+        {mediaType === 'video' && (
+          <div className="mb-3 rounded-lg bg-slate-50 p-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white">
+              <Upload className="h-4 w-4" /> {videoUrl ? 'Upload a different video' : 'Upload video'}
+              <input type="file" accept="video/mp4,video/quicktime" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f, 'video'); }} />
+            </label>
+            <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 50 MB. Best: 15–60 seconds, square or vertical.</p>
+            <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video:</p>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          {images.map((src) => (
+            <button key={src} type="button" onClick={() => setImageUrl(src)} className={`h-16 w-24 overflow-hidden rounded-lg ring-2 ${imageUrl === src ? 'ring-teal-500' : 'ring-transparent'}`}>
+              <img src={src} alt="" className="h-full w-full object-cover" />
+            </button>
+          ))}
+          <label className="flex h-16 w-24 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 text-center text-[11px] font-semibold text-slate-600 hover:border-teal-500">
+            <ImagePlus className="h-4 w-4" /> Upload banner
+            <input type="file" accept="image/jpeg,image/png" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f, 'image'); }} />
+          </label>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">JPG or PNG, up to 10 MB. Best 1080 × 1080 or 1200 × 628.</p>
+
+        {uploading && (
+          <div className="mt-2 text-xs">
+            <p className="font-semibold text-slate-700">Uploading {uploading.name}… {uploading.percent}%</p>
+            <div className="mt-1 h-1.5 w-full rounded bg-slate-200"><div className="h-1.5 rounded bg-teal-600" style={{ width: `${uploading.percent}%` }} /></div>
+          </div>
+        )}
+
+        <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
+          <p className="bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-500">New ad preview</p>
+          {mediaType === 'video' && videoUrl
+            ? <video src={videoUrl} poster={imageUrl || undefined} controls muted playsInline className="w-full bg-black" />
+            : imageUrl && <img src={imageUrl} alt="" className="aspect-[1.91/1] w-full object-cover" />}
+        </div>
+
+        <p className="mt-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-900">
+          {isLive
+            ? 'Your Facebook & Instagram ad switches to the new one. Facebook checks a changed ad again (usually a few hours), and it keeps its budget, dates and leads.'
+            : 'The new banner/video will be used when the ad goes live.'}
+          {campaign.platforms.includes('google') ? ' Google Search ads are text only, so they are not changed.' : ''}
+        </p>
+        {error && <p className="mt-2 rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">{error}</p>}
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 font-semibold">Cancel</button>
+          <button type="button" disabled={busy || Boolean(uploading) || unchanged || !imageUrl || (mediaType === 'video' && !videoUrl)} onClick={save}
+            className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Use this in my ad'}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const MEDIA_NOTE_CLS: Record<string, string> = {
+  saved: 'text-slate-600', applying: 'text-blue-700', updated: 'text-green-700', needs_admin: 'text-amber-700', failed: 'text-amber-700'
+};
+
 const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; refreshKey?: number }> = ({ onOpenLeads, refreshKey }) => {
   const [campaigns, setCampaigns] = useState<AdCampaign[] | null>(null);
   const [cfg, setCfg] = useState<AdsConfig | null>(null);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [notice, setNotice] = useState('');
+  const [editing, setEditing] = useState<AdCampaign | null>(null);
 
   const load = async () => {
     try {
@@ -451,6 +593,13 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
     }
   };
   useEffect(() => { load(); }, [refreshKey]);
+  // While a new banner/video is being put on a running ad, check every 15 s.
+  const applying = (campaigns || []).some((c) => c.mediaChange?.status === 'applying');
+  useEffect(() => {
+    if (!applying) return undefined;
+    const t = window.setInterval(() => { api('/campaigns').then((c) => setCampaigns(c.campaigns)).catch(() => {}); }, 15000);
+    return () => window.clearInterval(t);
+  }, [applying]);
   // Back from Facebook / Google sign-in.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -486,6 +635,10 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
   return (
     <div className="space-y-4">
       {notice && <p className="rounded-lg bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-900">{notice}</p>}
+      {editing && (
+        <ChangeMediaModal campaign={editing} onClose={() => setEditing(null)}
+          onSaved={(c) => { setEditing(null); setNotice(c.mediaChange?.note || 'Saved.'); load(); }} />
+      )}
 
       <div className="grid gap-3 sm:grid-cols-4">
         {[['Campaigns', campaigns.length], ['Leads received', totals.leads], ['Spend so far', rupees(totals.spend)], ['Cost per lead', totals.leads ? rupees(totals.spend / totals.leads) : '–']].map(([l, v]) => (
@@ -529,8 +682,20 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
               {c.platforms.some((p) => c[p].error) && (
                 <p className="mt-1 text-xs text-amber-700">{c.platforms.filter((p) => c[p].error).map((p) => `${PLATFORM_LABEL[p]}: ${c[p].error}`).join(' · ')}</p>
               )}
+              {c.mediaChange?.status && c.mediaChange.note && (
+                <p className={`mt-1 text-xs font-semibold ${MEDIA_NOTE_CLS[c.mediaChange.status] || 'text-slate-600'}`}>
+                  {c.mediaChange.status === 'applying' && <RefreshCw className="mr-1 inline h-3 w-3 animate-spin" />}
+                  New {c.mediaType === 'video' ? 'video' : 'banner'} ({day(c.mediaChange.at || undefined)}): {c.mediaChange.note}
+                </p>
+              )}
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                {MEDIA_EDITABLE.includes(c.status) && (
+                  <button type="button" disabled={c.mediaChange?.status === 'applying'} onClick={() => setEditing(c)}
+                    className="flex items-center gap-1 rounded-lg border border-teal-300 px-3 py-1.5 font-semibold text-teal-700 disabled:opacity-50">
+                    <ImagePlus className="h-4 w-4" /> Change banner / video
+                  </button>
+                )}
                 {c.status === 'awaiting_payment' && (
                   <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => payForCampaign(c))}
                     className="rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50">Pay {rupees(c.pricing.total)}</button>

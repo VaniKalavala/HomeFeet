@@ -93,7 +93,7 @@ const createLeadForm = async (pageId, token, campaign, property) => {
 
 // Create and start the whole campaign. budgetShare: INR per day for Meta.
 const launchOnMeta = async (creds, campaign, property, budgetShare) => {
-  const { token, adAccountId, pageId, instagramId } = creds;
+  const { token, adAccountId, pageId } = creds;
   const act = `act_${adAccountId}`;
   const housing = env('META_ADS_HOUSING_CATEGORY') === 'true';
   const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)}`;
@@ -130,14 +130,27 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
     status: 'PAUSED'
   }, token)).id;
 
-  const cta = { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId, link: campaign.landingUrl || SITE() } };
+  const creative = await createCreative(creds, campaign, ids.formId, ids.imageHash, name);
+  if (creative.videoId) ids.videoId = creative.videoId;
+  ids.adId = (await call('POST', `${act}/ads`, { name, adset_id: ids.adSetId, creative: { creative_id: creative.id }, status: 'PAUSED' }, token)).id;
+
+  // All set up: switch on.
+  for (const id of [ids.adId, ids.adSetId, ids.campaignId]) await call('POST', id, { status: 'ACTIVE' }, token);
+  return ids;
+};
+
+// The ad's look: banner (link_data) or video (video_data, banner as cover),
+// both opening the instant form.
+async function createCreative(creds, campaign, formId, imageHash, name) {
+  const { token, adAccountId, pageId, instagramId } = creds;
+  const cta = { type: 'SIGN_UP', value: { lead_gen_form_id: formId, link: campaign.landingUrl || SITE() } };
   let story;
+  let videoId = '';
   if (campaign.mediaType === 'video' && campaign.videoUrl) {
-    // Video ad: the banner is the video's cover image.
-    ids.videoId = await uploadVideo(adAccountId, campaign.videoUrl, token);
+    videoId = await uploadVideo(adAccountId, campaign.videoUrl, token);
     story = { video_data: {
-      video_id: ids.videoId,
-      image_hash: ids.imageHash,
+      video_id: videoId,
+      image_hash: imageHash,
       message: campaign.primaryText,
       title: campaign.headline,
       link_description: campaign.description,
@@ -145,23 +158,31 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
     } };
   } else {
     story = { link_data: {
-      image_hash: ids.imageHash,
+      image_hash: imageHash,
       link: campaign.landingUrl || SITE(),
       message: campaign.primaryText,
       name: campaign.headline,
       description: campaign.description,
-      call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId } }
+      call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: formId } }
     } };
   }
-  const creativeId = (await call('POST', `${act}/adcreatives`, {
+  const id = (await call('POST', `act_${adAccountId}/adcreatives`, {
     name,
     object_story_spec: { page_id: pageId, ...(instagramId ? { instagram_user_id: instagramId } : {}), ...story }
   }, token)).id;
-  ids.adId = (await call('POST', `${act}/ads`, { name, adset_id: ids.adSetId, creative: { creative_id: creativeId }, status: 'PAUSED' }, token)).id;
+  return { id, videoId };
+}
 
-  // All set up: switch on.
-  for (const id of [ids.adId, ids.adSetId, ids.campaignId]) await call('POST', id, { status: 'ACTIVE' }, token);
-  return ids;
+// New banner/video for a running ad: same campaign, ad set and lead form;
+// the ad switches to a new creative (Meta reviews the ad again).
+const replaceMetaCreative = async (creds, campaign) => {
+  const { adId, formId } = campaign.meta || {};
+  if (!adId || !formId) throw new Error('This Facebook ad has no ad / form id yet.');
+  const imageHash = await uploadImage(creds.adAccountId, campaign.imageUrl, creds.token);
+  const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)} | ${new Date().toISOString().slice(0, 10)}`;
+  const creative = await createCreative(creds, campaign, formId, imageHash, name);
+  await call('POST', adId, { creative: { creative_id: creative.id } }, creds.token);
+  return { creativeId: creative.id, videoId: creative.videoId, imageHash };
 };
 
 const setMetaStatus = (creds, campaignId, active) => call('POST', campaignId, { status: active ? 'ACTIVE' : 'PAUSED' }, creds.token);
@@ -184,4 +205,4 @@ const subscribePageToLeads = async (pageId, token) => {
   return pToken;
 };
 
-module.exports = { call, launchOnMeta, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
+module.exports = { call, launchOnMeta, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
