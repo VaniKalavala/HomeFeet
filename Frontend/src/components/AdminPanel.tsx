@@ -1043,10 +1043,12 @@ const AdminPanel: React.FC = () => {
   const [builderDigestSending, setBuilderDigestSending] = useState(false);
   const [builderDigestStatus, setBuilderDigestStatus] = useState('');
   const [invitingContactId, setInvitingContactId] = useState('');
+  // Result of the last "Send invite", shown under that contact's button.
+  const [inviteResult, setInviteResult] = useState<{ id: string; ok: boolean; text: string } | null>(null);
   // "Send invite" on one builder contact: the HomeFeet campaign template.
   const sendBuilderInvite = async (contact: BuilderContact) => {
     setInvitingContactId(contact._id);
-    setBuilderDigestStatus('');
+    setInviteResult(null);
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE}/admin/builder-campaign/contact/${contact._id}`, {
@@ -1054,10 +1056,10 @@ const AdminPanel: React.FC = () => {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json().catch(() => ({}));
-      setBuilderDigestStatus(res.ok ? data.message : data.error || `Could not send (HTTP ${res.status}).`);
+      setInviteResult({ id: contact._id, ok: res.ok, text: res.ok ? data.message : data.error || `Could not send (HTTP ${res.status}).` });
       if (res.ok) void fetchBuilderContacts(builderContactCity);
     } catch (err: any) {
-      setBuilderDigestStatus(err.message || 'Could not send the invite.');
+      setInviteResult({ id: contact._id, ok: false, text: err.message || 'Could not send the invite.' });
     } finally {
       setInvitingContactId('');
     }
@@ -2810,13 +2812,16 @@ const AdminPanel: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => sendBuilderInvite(contact)}
-                          disabled={Boolean(invitingContactId) || contact.campaignOptOut || !contact.mobile}
+                          disabled={invitingContactId === contact._id || contact.campaignOptOut || !contact.mobile}
                           title={contact.campaignOptOut ? 'Opted out of WhatsApp (replied STOP)' : !contact.dailyDigestEnabled ? 'Tick the opt-in first' : 'Send the HomeFeet invite on WhatsApp'}
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                         >
                           <MessageCircle className="h-4 w-4" />
                           {invitingContactId === contact._id ? 'Sending…' : contact.campaignStatus === 'sent' ? 'Send invite again' : 'Send invite'}
                         </button>
+                        {inviteResult?.id === contact._id && (
+                          <p className={`max-w-48 text-xs font-semibold ${inviteResult.ok ? 'text-green-700' : 'text-red-600'}`}>{inviteResult.text}</p>
+                        )}
                         <button
                           type="button"
                           onClick={() => updateBuilderContact(contact, { isGenuineContact: contact.isGenuineContact === false })}
