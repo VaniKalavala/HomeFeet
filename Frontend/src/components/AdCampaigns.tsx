@@ -1,0 +1,505 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { BarChart3, ExternalLink, Megaphone, Pause, Play, RefreshCw, X } from 'lucide-react';
+import { API_BASE } from '../lib/api';
+import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
+
+// Builder/owner side of project ad campaigns: the "Promote project" form and
+// the Ad Campaigns tab (campaigns, results, own ad accounts).
+
+type PlatformResult = { campaignId?: string; formId?: string; status?: string; error?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string | null };
+export type AdCampaign = {
+  _id: string;
+  propertyId: string;
+  projectName: string;
+  platforms: ('meta' | 'google')[];
+  mode: 'managed' | 'own_account';
+  dailyBudget: number;
+  days: number;
+  startDate?: string;
+  endDate?: string;
+  radiusKm: number;
+  headline: string;
+  primaryText: string;
+  description: string;
+  imageUrl: string;
+  pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
+  payment: { status: string };
+  status: 'awaiting_payment' | 'in_review' | 'live' | 'paused' | 'ended' | 'rejected';
+  statusNote?: string;
+  launchMethod?: string;
+  meta: PlatformResult;
+  google: PlatformResult;
+  leadCount: number;
+  createdAt: string;
+};
+type Connection = {
+  platform: 'meta' | 'google'; status: string; accountName?: string; error?: string;
+  adAccountId?: string; adAccountName?: string; pageId?: string; pageName?: string;
+  options?: { adAccounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[]; customers?: { id: string; name: string }[] } | null;
+};
+type AdsConfig = {
+  pricing: { serviceFeePercent: number; gstPercent: number; minDailyBudget: number; minDays: number; maxDays: number; ownAccountFee: number };
+  canPay: boolean;
+  canConnect: { meta: boolean; google: boolean };
+  connections: Partial<Record<'meta' | 'google', Connection>>;
+};
+
+const PLATFORM_LABEL: Record<string, string> = { meta: 'Facebook & Instagram', google: 'Google Search' };
+const STATUS: Record<string, { label: string; cls: string }> = {
+  awaiting_payment: { label: 'Awaiting payment', cls: 'bg-amber-100 text-amber-800' },
+  in_review: { label: 'In review by HomeFeet', cls: 'bg-blue-100 text-blue-800' },
+  live: { label: 'Live', cls: 'bg-green-100 text-green-800' },
+  paused: { label: 'Paused', cls: 'bg-slate-200 text-slate-700' },
+  ended: { label: 'Ended', cls: 'bg-slate-100 text-slate-600' },
+  rejected: { label: 'Not approved', cls: 'bg-red-100 text-red-700' }
+};
+const rupees = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const day = (v?: string) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+
+const api = async (path: string, method = 'GET', body?: object) => {
+  const token = localStorage.getItem('token');
+  const res = await fetch(`${API_BASE}/ads${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 404 ? 'Not available yet.' : `HTTP ${res.status}`));
+  return data;
+};
+
+const quote = (cfg: AdsConfig['pricing'], mode: string, dailyBudget: number, days: number) => {
+  const adBudget = mode === 'own_account' ? 0 : Math.round(dailyBudget * days);
+  const serviceFee = mode === 'own_account' ? cfg.ownAccountFee : Math.round(adBudget * cfg.serviceFeePercent / 100);
+  const gst = Math.round(serviceFee * cfg.gstPercent / 100);
+  return { adBudget, serviceFee, gst, total: adBudget + serviceFee + gst };
+};
+
+const loadRazorpay = () => new Promise<void>((resolve, reject) => {
+  if (window.Razorpay) return resolve();
+  const s = document.createElement('script');
+  s.src = RAZORPAY_CHECKOUT_URL;
+  s.onload = () => resolve();
+  s.onerror = () => reject(new Error('Could not load the payment window'));
+  document.body.appendChild(s);
+});
+
+// Opens Razorpay for a campaign; resolves with the updated campaign once paid.
+const payForCampaign = async (campaign: AdCampaign): Promise<AdCampaign> => {
+  await loadRazorpay();
+  const order = await api(`/campaigns/${campaign._id}/pay`, 'POST');
+  if (!window.Razorpay) throw new Error('Payment window is not available');
+  return new Promise((resolve, reject) => {
+    const checkout = new window.Razorpay!({
+      key: order.keyId || razorpayConfig.keyId,
+      amount: order.order.amount,
+      currency: order.order.currency || 'INR',
+      name: razorpayConfig.businessName,
+      description: `Ads for ${campaign.projectName}`,
+      image: `${window.location.origin}${razorpayConfig.logoPath}`,
+      order_id: order.order.id,
+      prefill: {
+        name: localStorage.getItem('name') || '',
+        email: localStorage.getItem('email') || '',
+        contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : ''
+      },
+      notes: { adCampaignId: campaign._id, address: razorpayConfig.notesAddress },
+      theme: { color: razorpayConfig.themeColor },
+      handler: async (response: any) => {
+        try {
+          const data = await api(`/campaigns/${campaign._id}/verify`, 'POST', response);
+          resolve(data.campaign);
+        } catch (err) {
+          reject(err);
+        }
+      },
+      modal: { ondismiss: () => reject(new Error('Payment was cancelled. You can pay later from the Ad Campaigns tab.')) }
+    } as any);
+    checkout.open();
+  });
+};
+
+// ---------------- Promote project form ----------------
+export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => void; onDone: (c: AdCampaign) => void }> = ({ propertyId, onClose, onDone }) => {
+  const [cfg, setCfg] = useState<AdsConfig | null>(null);
+  const [images, setImages] = useState<string[]>([]);
+  const [projectName, setProjectName] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({
+    platforms: ['meta'] as ('meta' | 'google')[],
+    mode: 'managed' as 'managed' | 'own_account',
+    dailyBudget: 1000,
+    days: 15,
+    startDate: new Date().toISOString().slice(0, 10),
+    radiusKm: 15,
+    headline: '',
+    primaryText: '',
+    description: '',
+    imageUrl: '',
+    offer: ''
+  });
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  useEffect(() => {
+    Promise.all([api('/config'), api(`/draft/${propertyId}`)])
+      .then(([c, d]) => {
+        setCfg(c);
+        setImages([d.draft.imageUrl, ...d.images].filter((v: string, i: number, a: string[]) => v && a.indexOf(v) === i));
+        setProjectName(d.projectName);
+        set({
+          headline: d.draft.headline, primaryText: d.draft.primaryText, description: d.draft.description, imageUrl: d.draft.imageUrl,
+          dailyBudget: Math.max(c.pricing.minDailyBudget, 1000)
+        });
+      })
+      .catch((err) => setError(err.message));
+  }, [propertyId]);
+
+  const ownReady = form.platforms.every((p) => cfg?.connections[p]?.status === 'connected');
+  const price = cfg ? quote(cfg.pricing, form.mode, form.dailyBudget, form.days) : null;
+  const togglePlatform = (p: 'meta' | 'google') =>
+    set({ platforms: form.platforms.includes(p) ? form.platforms.filter((x) => x !== p) : [...form.platforms, p] });
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { campaign } = await api('/campaigns', 'POST', { propertyId, ...form });
+      if (campaign.status === 'awaiting_payment') {
+        try {
+          onDone(await payForCampaign(campaign));
+        } catch (err: any) {
+          onDone(campaign);
+          alert(err.message);
+        }
+      } else {
+        onDone(campaign);
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm';
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
+      <div className="my-6 w-full max-w-3xl rounded-2xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><Megaphone className="h-5 w-5 text-teal-600" /> Promote {projectName || 'project'}</h2>
+            <p className="text-sm text-slate-500">Run lead ads on Facebook, Instagram and Google. Every lead lands in Marketing Leads and gets your project details on WhatsApp.</p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-full p-1 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        </div>
+
+        {!cfg ? (
+          <p className="p-6 text-sm text-slate-500">{error || 'Loading…'}</p>
+        ) : (
+          <div className="grid gap-5 p-5 md:grid-cols-[1fr_260px]">
+            <div className="space-y-4 text-sm">
+              <section>
+                <p className="mb-1.5 font-bold text-slate-800">Where to show the ads</p>
+                <div className="flex flex-wrap gap-2">
+                  {(['meta', 'google'] as const).map((p) => (
+                    <label key={p} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 ${form.platforms.includes(p) ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
+                      <input type="checkbox" checked={form.platforms.includes(p)} onChange={() => togglePlatform(p)} className="accent-teal-600" />
+                      <span className="font-semibold">{PLATFORM_LABEL[p]}</span>
+                    </label>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <p className="mb-1.5 font-bold text-slate-800">Who runs the ads</p>
+                <div className="space-y-1.5">
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" checked={form.mode === 'managed'} onChange={() => set({ mode: 'managed' })} className="mt-1 accent-teal-600" />
+                    <span><b>HomeFeet runs them for you</b> – you pay the ad budget and a {cfg.pricing.serviceFeePercent}% service fee here.</span>
+                  </label>
+                  <label className={`flex items-start gap-2 ${ownReady ? 'cursor-pointer' : 'opacity-60'}`}>
+                    <input type="radio" disabled={!ownReady} checked={form.mode === 'own_account'} onChange={() => set({ mode: 'own_account' })} className="mt-1 accent-teal-600" />
+                    <span>
+                      <b>My own ad account</b> – Facebook/Google bill you directly; HomeFeet charges a flat {rupees(cfg.pricing.ownAccountFee)} + GST.
+                      {!ownReady && <span className="block text-xs text-slate-500">Connect your {form.platforms.map((p) => (p === 'meta' ? 'Facebook' : 'Google Ads')).join(' and ')} account in the Ad Campaigns tab first.</span>}
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <section className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-800">Daily budget (₹, all platforms)</span>
+                  <input id="ad-daily-budget" type="number" min={cfg.pricing.minDailyBudget} step={100} value={form.dailyBudget}
+                    onChange={(e) => set({ dailyBudget: Number(e.target.value) || 0 })} className={input} />
+                  <span className="text-xs text-slate-500">At least {rupees(cfg.pricing.minDailyBudget)}{form.platforms.length > 1 ? ', split between both' : ''}</span>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-800">Number of days</span>
+                  <input id="ad-days" type="number" min={cfg.pricing.minDays} max={cfg.pricing.maxDays} value={form.days}
+                    onChange={(e) => set({ days: Number(e.target.value) || 0 })} className={input} />
+                  <span className="text-xs text-slate-500">{cfg.pricing.minDays}–{cfg.pricing.maxDays} days</span>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-800">Start date</span>
+                  <input id="ad-start" type="date" value={form.startDate} min={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => set({ startDate: e.target.value })} className={input} />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-800">Show to people within (km of the project)</span>
+                  <input id="ad-radius" type="number" min={2} max={80} value={form.radiusKm}
+                    onChange={(e) => set({ radiusKm: Number(e.target.value) || 15 })} className={input} />
+                </label>
+              </section>
+
+              <section className="space-y-2">
+                <p className="font-bold text-slate-800">The ad (prefilled from your listing – edit if you like)</p>
+                <input id="ad-headline" value={form.headline} maxLength={80} onChange={(e) => set({ headline: e.target.value })} placeholder="Headline" className={input} />
+                <textarea id="ad-text" value={form.primaryText} maxLength={600} rows={3} onChange={(e) => set({ primaryText: e.target.value })} placeholder="Main text" className={input} />
+                <input id="ad-desc" value={form.description} maxLength={120} onChange={(e) => set({ description: e.target.value })} placeholder="Short description" className={input} />
+                <input id="ad-offer" value={form.offer} maxLength={60} onChange={(e) => set({ offer: e.target.value })} placeholder="Offer (optional), e.g. Diwali offer: free car parking" className={input} />
+                {images.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {images.map((src) => (
+                      <button key={src} type="button" onClick={() => set({ imageUrl: src })}
+                        className={`h-16 w-24 overflow-hidden rounded-lg ring-2 ${form.imageUrl === src ? 'ring-teal-500' : 'ring-transparent'}`}>
+                        <img src={src} alt="" className="h-full w-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Preview + price */}
+            <aside className="space-y-3">
+              <div className="overflow-hidden rounded-xl border border-slate-200 text-xs">
+                <p className="bg-slate-50 px-3 py-1.5 font-semibold text-slate-500">Ad preview</p>
+                {form.imageUrl && <img src={form.imageUrl} alt="" className="aspect-[1.91/1] w-full object-cover" />}
+                <div className="space-y-1 p-3">
+                  <p className="text-slate-700">{form.primaryText.slice(0, 160)}{form.primaryText.length > 160 ? '…' : ''}</p>
+                  <p className="font-bold text-slate-900">{form.headline}</p>
+                  <p className="text-slate-500">{form.description}</p>
+                  <span className="mt-1 inline-block rounded bg-slate-100 px-2 py-1 font-semibold text-slate-700">Sign up</span>
+                </div>
+              </div>
+              {price && (
+                <div className="rounded-xl bg-slate-50 p-3 text-sm">
+                  {form.mode === 'managed' && <p className="flex justify-between"><span>Ad budget ({form.days} × {rupees(form.dailyBudget)})</span><b>{rupees(price.adBudget)}</b></p>}
+                  <p className="flex justify-between"><span>HomeFeet fee</span><b>{rupees(price.serviceFee)}</b></p>
+                  <p className="flex justify-between"><span>GST ({cfg.pricing.gstPercent}% on fee)</span><b>{rupees(price.gst)}</b></p>
+                  <p className="mt-1 flex justify-between border-t border-slate-200 pt-1 text-base"><span className="font-bold">Total</span><b>{rupees(price.total)}</b></p>
+                  {form.mode === 'own_account' && <p className="mt-1 text-xs text-slate-500">Ad spend ({rupees(form.dailyBudget)}/day) is billed by Facebook/Google to your account.</p>}
+                </div>
+              )}
+              {error && <p className="rounded bg-red-50 px-2 py-1 text-sm font-semibold text-red-700">{error}</p>}
+              <button type="button" disabled={busy || !form.platforms.length || !price} onClick={submit}
+                className="w-full rounded-xl bg-teal-600 px-4 py-3 font-bold text-white hover:bg-teal-700 disabled:opacity-50">
+                {busy ? 'Please wait…' : price && price.total > 0 ? `Pay ${rupees(price.total)} & submit` : 'Submit for review'}
+              </button>
+              <p className="text-xs text-slate-500">HomeFeet reviews the ad (usually within a working day), then it goes live. You'll see results and leads in the Ad Campaigns tab.</p>
+            </aside>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ---------------- Own ad accounts (Phase 3) ----------------
+const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection; canConnect: boolean; onChange: () => void }> = ({ platform, conn, canConnect, onChange }) => {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [account, setAccount] = useState('');
+  const [page, setPage] = useState('');
+  const name = platform === 'meta' ? 'Facebook & Instagram' : 'Google Ads';
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg('');
+    try { await fn(); onChange(); } catch (err: any) { setMsg(err.message); } finally { setBusy(false); }
+  };
+  const accounts = platform === 'meta' ? conn?.options?.adAccounts || [] : conn?.options?.customers || [];
+  return (
+    <div className="rounded-xl border border-slate-200 p-3 text-sm">
+      <p className="font-bold text-slate-800">{name}</p>
+      {!conn ? (
+        <>
+          <p className="text-xs text-slate-500">Run ads from your own {name} account.</p>
+          <button type="button" disabled={busy || !canConnect}
+            onClick={() => run(async () => { const { url } = await api(`/connect/${platform}/start`); window.location.href = url; })}
+            className="mt-2 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white disabled:opacity-50">
+            {canConnect ? `Connect ${platform === 'meta' ? 'Facebook' : 'Google'}` : 'Not available yet'}
+          </button>
+        </>
+      ) : conn.status === 'connected' ? (
+        <>
+          <p className="text-xs font-semibold text-green-700">✓ Connected{conn.accountName ? ` as ${conn.accountName}` : ''}</p>
+          <p className="text-xs text-slate-600">Ad account: {conn.adAccountName || conn.adAccountId}{conn.pageName ? ` · Page: ${conn.pageName}` : ''}</p>
+          <button type="button" disabled={busy} onClick={() => run(() => api(`/connect/${platform}`, 'DELETE'))} className="mt-1 text-xs font-semibold text-red-600 hover:underline">Disconnect</button>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-amber-700">Signed in{conn.accountName ? ` as ${conn.accountName}` : ''}. Choose what to use:</p>
+          <select value={account} onChange={(e) => setAccount(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1">
+            <option value="">Ad account…</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
+          </select>
+          {platform === 'meta' && (
+            <select value={page} onChange={(e) => setPage(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1">
+              <option value="">Facebook Page…</option>
+              {(conn.options?.pages || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          )}
+          <button type="button" disabled={busy || !account || (platform === 'meta' && !page)}
+            onClick={() => run(() => api(`/connect/${platform}/select`, 'POST', { adAccountId: account, pageId: page }))}
+            className="mt-2 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50">Use these</button>
+          {conn.error && <p className="mt-1 text-xs text-red-600">{conn.error}</p>}
+        </>
+      )}
+      {msg && <p className="mt-1 text-xs font-semibold text-red-600">{msg}</p>}
+    </div>
+  );
+};
+
+// ---------------- Ad Campaigns tab ----------------
+const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; refreshKey?: number }> = ({ onOpenLeads, refreshKey }) => {
+  const [campaigns, setCampaigns] = useState<AdCampaign[] | null>(null);
+  const [cfg, setCfg] = useState<AdsConfig | null>(null);
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = async () => {
+    try {
+      const [c, conf] = await Promise.all([api('/campaigns'), api('/config')]);
+      setCampaigns(c.campaigns);
+      setCfg(conf);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+  useEffect(() => { load(); }, [refreshKey]);
+  // Back from Facebook / Google sign-in.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const p = q.get('adsConnect');
+    if (!p) return;
+    const name = p === 'meta' ? 'Facebook' : 'Google Ads';
+    setNotice(q.get('status') === 'ok' ? `${name} connected. Choose the ad account below if asked.` : q.get('status') === 'cancelled' ? `${name} sign-in was cancelled.` : `${name} could not be connected: ${q.get('message') || 'unknown error'}`);
+    window.history.replaceState({}, '', window.location.pathname);
+  }, []);
+
+  const act = async (c: AdCampaign, fn: () => Promise<any>) => {
+    setBusyId(c._id); setNotice('');
+    try {
+      const r = await fn();
+      if (r?.manual) setNotice('Saved. HomeFeet will pause/resume the ads for you shortly.');
+      await load();
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const totals = useMemo(() => (campaigns || []).reduce((t, c) => {
+    for (const p of c.platforms) { t.spend += c[p].spend || 0; t.clicks += c[p].clicks || 0; }
+    t.leads += c.leadCount || 0;
+    return t;
+  }, { spend: 0, clicks: 0, leads: 0 }), [campaigns]);
+
+  if (error) return <p className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{error}</p>;
+  if (!campaigns || !cfg) return <p className="p-4 text-sm text-slate-500">Loading…</p>;
+
+  return (
+    <div className="space-y-4">
+      {notice && <p className="rounded-lg bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-900">{notice}</p>}
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        {[['Campaigns', campaigns.length], ['Leads received', totals.leads], ['Spend so far', rupees(totals.spend)], ['Cost per lead', totals.leads ? rupees(totals.spend / totals.leads) : '–']].map(([l, v]) => (
+          <div key={String(l)} className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
+            <p className="text-xl font-black text-slate-900">{v}</p>
+            <p className="text-xs font-semibold text-slate-500">{l}</p>
+          </div>
+        ))}
+      </div>
+
+      {campaigns.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
+          <Megaphone className="mx-auto mb-2 h-8 w-8 text-teal-600" />
+          No ad campaigns yet. Open <b>Posted Properties</b> and click <b>Promote</b> on a project to run lead ads on Facebook, Instagram and Google.
+        </div>
+      ) : (
+        campaigns.map((c) => {
+          const st = STATUS[c.status] || { label: c.status, cls: 'bg-slate-100' };
+          const spend = c.platforms.reduce((s, p) => s + (c[p].spend || 0), 0);
+          return (
+            <div key={c._id} className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-base font-bold text-slate-900">{c.projectName}</p>
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${st.cls}`}>{st.label}</span>
+                {c.platforms.map((p) => <span key={p} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700">{PLATFORM_LABEL[p]}</span>)}
+                <span className="text-xs text-slate-500">{c.mode === 'own_account' ? 'Your ad account' : 'Run by HomeFeet'}</span>
+                <span className="ml-auto text-xs text-slate-500">{day(c.startDate)} – {day(c.endDate)}</span>
+              </div>
+              {c.statusNote && <p className="mt-1 text-xs font-semibold text-red-700">{c.statusNote}</p>}
+              <p className="mt-1 text-xs text-slate-600">{rupees(c.dailyBudget)}/day × {c.days} days · within {c.radiusKm} km · paid {rupees(c.pricing.total)}{c.payment.status === 'created' ? ' (not yet)' : ''}</p>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-5">
+                {[['Leads in HomeFeet', c.leadCount], ['Spend', rupees(spend)], ['Shown', c.platforms.reduce((s, p) => s + (c[p].impressions || 0), 0).toLocaleString('en-IN')],
+                  ['Clicks', c.platforms.reduce((s, p) => s + (c[p].clicks || 0), 0).toLocaleString('en-IN')], ['Cost per lead', c.leadCount ? rupees(spend / c.leadCount) : '–']].map(([l, v]) => (
+                  <div key={String(l)} className="rounded-lg bg-slate-50 px-2 py-1.5">
+                    <p className="font-bold text-slate-900">{v}</p>
+                    <p className="text-[11px] text-slate-500">{l}</p>
+                  </div>
+                ))}
+              </div>
+              {c.platforms.some((p) => c[p].error) && (
+                <p className="mt-1 text-xs text-amber-700">{c.platforms.filter((p) => c[p].error).map((p) => `${PLATFORM_LABEL[p]}: ${c[p].error}`).join(' · ')}</p>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {c.status === 'awaiting_payment' && (
+                  <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => payForCampaign(c))}
+                    className="rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50">Pay {rupees(c.pricing.total)}</button>
+                )}
+                {c.status === 'live' && (
+                  <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => api(`/campaigns/${c._id}/pause`, 'POST'))}
+                    className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"><Pause className="h-4 w-4" /> Pause</button>
+                )}
+                {c.status === 'paused' && (
+                  <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => api(`/campaigns/${c._id}/resume`, 'POST'))}
+                    className="flex items-center gap-1 rounded-lg border border-green-300 px-3 py-1.5 font-semibold text-green-700"><Play className="h-4 w-4" /> Resume</button>
+                )}
+                {['live', 'paused', 'ended'].includes(c.status) && (
+                  <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => api(`/campaigns/${c._id}/refresh`, 'POST'))}
+                    className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+                    <RefreshCw className={`h-3.5 w-3.5 ${busyId === c._id ? 'animate-spin' : ''}`} /> Refresh results
+                  </button>
+                )}
+                {onOpenLeads && c.leadCount > 0 && (
+                  <button type="button" onClick={() => onOpenLeads(c.propertyId)} className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+                    <BarChart3 className="h-3.5 w-3.5" /> See the leads
+                  </button>
+                )}
+                {c.imageUrl && <a href={c.imageUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-slate-500 hover:underline"><ExternalLink className="h-3 w-3" /> Ad image</a>}
+              </div>
+            </div>
+          );
+        })
+      )}
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <p className="font-bold text-slate-900">Your own ad accounts (optional)</p>
+        <p className="mb-3 text-xs text-slate-500">Connect them to run campaigns from your own Facebook / Google Ads account. Ad spend is then billed to you by Facebook / Google.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(['meta', 'google'] as const).map((p) => (
+            <ConnectionCard key={p} platform={p} conn={cfg.connections[p]} canConnect={cfg.canConnect[p]} onChange={load} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default AdCampaignsPanel;

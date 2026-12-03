@@ -1,0 +1,219 @@
+import React, { useEffect, useState } from 'react';
+import { Megaphone, RefreshCw } from 'lucide-react';
+import { API_BASE } from '../lib/api';
+
+// Admin Panel > Ad Campaigns: review builders' campaign requests, launch them
+// (automatically through Meta/Google, or by hand with their ids), pause,
+// end, and see results. Plus what is set up on the server.
+
+type PlatformResult = { campaignId?: string; formId?: string; adId?: string; status?: string; error?: string; spend?: number; impressions?: number; clicks?: number; leads?: number };
+type Campaign = {
+  _id: string; projectName: string; propertyId: string; platforms: ('meta' | 'google')[]; mode: string;
+  dailyBudget: number; days: number; startDate?: string; endDate?: string; radiusKm: number;
+  headline: string; primaryText: string; description: string; imageUrl: string; offer?: string;
+  pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
+  payment: { status: string; paymentId?: string };
+  status: string; statusNote?: string; launchMethod?: string; leadCount: number; createdAt: string;
+  meta: PlatformResult; google: PlatformResult;
+  owner?: { firstName?: string; lastName?: string; phone?: string; email?: string } | null;
+};
+type Setup = {
+  readiness: Record<string, string[]>;
+  pricing: Record<string, number>;
+  urls: Record<string, string>;
+};
+
+const NAME: Record<string, string> = { meta: 'Facebook/Instagram', google: 'Google' };
+const STATUS_CLS: Record<string, string> = {
+  awaiting_payment: 'bg-amber-100 text-amber-800', in_review: 'bg-blue-100 text-blue-800', live: 'bg-green-100 text-green-800',
+  paused: 'bg-slate-200 text-slate-700', ended: 'bg-slate-100 text-slate-600', rejected: 'bg-red-100 text-red-700'
+};
+const rupees = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const day = (v?: string) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
+
+const call = async (path: string, method = 'GET', body?: object) => {
+  const token = localStorage.getItem('token');
+  const res = await fetch(`${API_BASE}/admin/ad-campaigns${path}`, {
+    method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+};
+
+const SETUP_ROWS: [string, string][] = [
+  ['payments', 'Online payment (Razorpay)'],
+  ['metaLeadWebhook', 'Phase 1 · Instant Facebook/Instagram leads'],
+  ['googleLeadWebhook', 'Phase 1 · Instant Google leads'],
+  ['metaAutomatic', 'Phase 2 · Automatic Facebook/Instagram campaigns'],
+  ['googleAutomatic', 'Phase 2 · Automatic Google campaigns'],
+  ['metaConnect', 'Phase 3 · Builders connect Facebook'],
+  ['googleConnect', 'Phase 3 · Builders connect Google Ads']
+];
+
+const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onChanged }) => {
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [manual, setManual] = useState<Record<string, Record<string, string>>>({
+    meta: { campaignId: c.meta?.campaignId || '', formId: c.meta?.formId || '' },
+    google: { campaignId: c.google?.campaignId || '' }
+  });
+  const [showManual, setShowManual] = useState(false);
+  const [results, setResults] = useState<Record<string, Record<string, string>>>({});
+  const run = async (key: string, fn: () => Promise<any>) => {
+    setBusy(key); setMsg('');
+    try {
+      const r = await fn();
+      if (r?.errors?.length) setMsg(r.errors.join(' · '));
+      else setMsg('Done.');
+      onChanged();
+    } catch (err: any) {
+      setMsg(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const owner = c.owner ? `${[c.owner.firstName, c.owner.lastName].filter(Boolean).join(' ')} · ${c.owner.phone || ''}` : '';
+  const btn = 'rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50';
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-base font-bold text-slate-900">{c.projectName}</p>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_CLS[c.status] || 'bg-slate-100'}`}>{c.status.replace('_', ' ')}</span>
+        {c.platforms.map((p) => <span key={p} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700">{NAME[p]}</span>)}
+        <span className="text-xs text-slate-500">{c.mode === 'own_account' ? "Builder's own account" : 'HomeFeet account'}</span>
+        <span className="ml-auto text-xs text-slate-500">requested {day(c.createdAt)} · {owner}</span>
+      </div>
+      <p className="mt-1 text-xs text-slate-600">
+        {rupees(c.dailyBudget)}/day × {c.days} days ({day(c.startDate)} – {day(c.endDate)}) · {c.radiusKm} km ·
+        {' '}paid {rupees(c.pricing.total)} ({c.payment.status || 'not paid'}{c.payment.paymentId === 'offline' ? ', offline' : ''}) · {c.leadCount} leads in HomeFeet
+        {c.launchMethod ? ` · launched ${c.launchMethod === 'api' ? 'automatically' : 'by hand'}` : ''}
+      </p>
+      {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
+
+      <div className="mt-2 grid gap-3 md:grid-cols-[160px_1fr]">
+        {c.imageUrl ? <img src={c.imageUrl} alt="" className="aspect-[1.91/1] w-full rounded-lg object-cover ring-1 ring-slate-200" /> : <div />}
+        <div className="text-xs">
+          <p className="font-bold text-slate-900">{c.headline}</p>
+          <p className="text-slate-700">{c.primaryText}</p>
+          <p className="text-slate-500">{c.description}{c.offer ? ` · Offer: ${c.offer}` : ''}</p>
+          {c.platforms.map((p) => (
+            <p key={p} className="mt-1">
+              <b>{NAME[p]}:</b> {c[p].campaignId ? `campaign ${c[p].campaignId}` : 'not created'}{c[p].formId ? ` · form ${c[p].formId}` : ''}
+              {' · '}spend {rupees(c[p].spend || 0)} · shown {(c[p].impressions || 0).toLocaleString('en-IN')} · clicks {c[p].clicks || 0} · leads {c[p].leads || 0}
+              {c[p].error && <span className="text-red-600"> · {c[p].error}</span>}
+            </p>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {c.status === 'awaiting_payment' && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => run('paid', () => call(`/${c._id}/mark-paid`, 'POST'))} className={`${btn} border border-slate-300`}>Mark paid (offline)</button>
+        )}
+        {['in_review', 'paused'].includes(c.status) && !c.launchMethod && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => run('launch', () => call(`/${c._id}/launch`, 'POST'))} className={`${btn} bg-green-600 text-white`}>
+            {busy === 'launch' ? 'Launching…' : 'Approve & launch automatically'}
+          </button>
+        )}
+        {['in_review', 'live', 'paused'].includes(c.status) && (
+          <button type="button" onClick={() => setShowManual((v) => !v)} className={`${btn} border border-slate-300`}>{c.status === 'in_review' ? 'Launched by hand – enter ids' : 'Edit ids'}</button>
+        )}
+        {c.status === 'live' && <button type="button" disabled={Boolean(busy)} onClick={() => run('pause', () => call(`/${c._id}/pause`, 'POST'))} className={`${btn} border border-slate-300`}>Pause</button>}
+        {c.status === 'paused' && <button type="button" disabled={Boolean(busy)} onClick={() => run('resume', () => call(`/${c._id}/resume`, 'POST'))} className={`${btn} border border-green-300 text-green-700`}>Resume</button>}
+        {['live', 'paused'].includes(c.status) && <button type="button" disabled={Boolean(busy)} onClick={() => run('end', () => call(`/${c._id}/end`, 'POST'))} className={`${btn} border border-slate-300`}>End campaign</button>}
+        {['live', 'paused', 'ended'].includes(c.status) && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => run('refresh', () => call(`/${c._id}/refresh`, 'POST'))} className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+            <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} /> Sync results
+          </button>
+        )}
+        {['awaiting_payment', 'in_review'].includes(c.status) && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => {
+            const reason = window.prompt('Reason shown to the builder (e.g. image not allowed by ad rules):');
+            if (reason) run('reject', () => call(`/${c._id}/reject`, 'POST', { reason }));
+          }} className={`${btn} text-red-600 hover:bg-red-50`}>Reject</button>
+        )}
+      </div>
+
+      {showManual && (
+        <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-xs">
+          <p className="text-slate-600">Created the ads yourself in Meta Ads Manager / Google Ads? Enter their ids so leads are matched to this campaign instantly.</p>
+          {c.platforms.map((p) => (
+            <div key={p} className="flex flex-wrap items-center gap-2">
+              <b className="w-36">{NAME[p]}</b>
+              <input value={manual[p]?.campaignId || ''} onChange={(e) => setManual((m) => ({ ...m, [p]: { ...m[p], campaignId: e.target.value } }))} placeholder="Campaign id" className="rounded border border-slate-300 px-2 py-1" />
+              {p === 'meta' && <input value={manual.meta?.formId || ''} onChange={(e) => setManual((m) => ({ ...m, meta: { ...m.meta, formId: e.target.value } }))} placeholder="Instant form (lead form) id" className="rounded border border-slate-300 px-2 py-1" />}
+            </div>
+          ))}
+          <button type="button" disabled={Boolean(busy)} onClick={() => run('manual', () => call(`/${c._id}/launch`, 'POST', { manual }))} className={`${btn} bg-teal-600 text-white`}>Save & mark live</button>
+          {c.launchMethod === 'manual' && c.platforms.map((p) => (
+            <div key={`r-${p}`} className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+              <b className="w-36">{NAME[p]} results</b>
+              {['spend', 'impressions', 'clicks', 'leads'].map((k) => (
+                <input key={k} type="number" placeholder={k} value={results[p]?.[k] ?? ''} onChange={(e) => setResults((r) => ({ ...r, [p]: { ...r[p], [k]: e.target.value } }))} className="w-24 rounded border border-slate-300 px-2 py-1" />
+              ))}
+              <button type="button" disabled={Boolean(busy)} onClick={() => run('results', () => call(`/${c._id}/results`, 'PATCH', { platform: p, ...results[p] }))} className={`${btn} border border-slate-300`}>Save results</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {msg && <p className="mt-2 text-xs font-semibold text-slate-800">{msg}</p>}
+    </div>
+  );
+};
+
+const AdminAdCampaigns: React.FC = () => {
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
+  const [filter, setFilter] = useState('all');
+  const [error, setError] = useState('');
+  const [showSetup, setShowSetup] = useState(false);
+  const load = async () => {
+    try {
+      const [s, c] = await Promise.all([call('/setup'), call(`?status=${filter}`)]);
+      setSetup(s); setCampaigns(c.campaigns); setError('');
+    } catch (err: any) { setError(err.message); }
+  };
+  useEffect(() => { load(); }, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const waiting = (campaigns || []).filter((c) => c.status === 'in_review').length;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><Megaphone className="h-5 w-5 text-teal-600" /> Project Ad Campaigns</h2>
+        {waiting > 0 && <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">{waiting} waiting for review</span>}
+        <select value={filter} onChange={(e) => setFilter(e.target.value)} className="ml-auto rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+          {['all', 'in_review', 'awaiting_payment', 'live', 'paused', 'ended', 'rejected'].map((s) => <option key={s} value={s}>{s === 'all' ? 'All' : s.replace('_', ' ')}</option>)}
+        </select>
+        <button type="button" onClick={load} className="flex items-center gap-1 text-sm font-semibold text-teal-700 hover:underline"><RefreshCw className="h-4 w-4" /> Refresh</button>
+        <button type="button" onClick={() => setShowSetup((v) => !v)} className="text-sm font-semibold text-teal-700 hover:underline">{showSetup ? 'Hide setup' : 'Setup & webhooks'}</button>
+      </div>
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+
+      {showSetup && setup && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+          <p className="mb-2 font-bold">What is set up on the server</p>
+          {SETUP_ROWS.map(([k, label]) => (
+            <p key={k} className="flex flex-wrap gap-2">
+              <span className={setup.readiness[k]?.length ? 'text-amber-700' : 'text-green-700'}>{setup.readiness[k]?.length ? '○' : '✓'}</span>
+              <span className="font-semibold">{label}</span>
+              {setup.readiness[k]?.length ? <span className="text-xs text-slate-500">needs {setup.readiness[k].join(', ')}</span> : null}
+            </p>
+          ))}
+          <p className="mb-1 mt-3 font-bold">Paste these into Meta / Google</p>
+          <p className="text-xs">Meta app → Webhooks → <b>Page</b> → field <b>leadgen</b>: <code>{setup.urls.metaLeadWebhook}</code></p>
+          <p className="text-xs">Google lead form → webhook URL: <code>{setup.urls.googleLeadWebhook}</code> (key = GOOGLE_LEAD_WEBHOOK_KEY)</p>
+          <p className="text-xs">Facebook Login redirect URI: <code>{setup.urls.metaConnectCallback}</code></p>
+          <p className="text-xs">Google OAuth redirect URI: <code>{setup.urls.googleConnectCallback}</code></p>
+          <p className="mt-2 text-xs text-slate-500">Pricing: {setup.pricing.serviceFeePercent}% fee + {setup.pricing.gstPercent}% GST on the fee · min ₹{setup.pricing.minDailyBudget}/day · {setup.pricing.minDays}–{setup.pricing.maxDays} days · own-account fee ₹{setup.pricing.ownAccountFee}</p>
+        </div>
+      )}
+
+      {!campaigns ? <p className="text-sm text-slate-500">Loading…</p>
+        : campaigns.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">No campaign requests yet. Builders request them with "Promote" on their projects.</p>
+        : campaigns.map((c) => <CampaignRow key={c._id} c={c} onChanged={load} />)}
+    </div>
+  );
+};
+
+export default AdminAdCampaigns;

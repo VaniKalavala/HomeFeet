@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AlertCircle, Check, KeyRound, Mail, MapPin, Pencil, Phone, Users } from 'lucide-react';
+import { AlertCircle, Check, KeyRound, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
 import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
 import MarketingLeadsPanel, { MarketingLead, MarketingProject } from './MarketingLeadsPanel';
+import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
@@ -99,7 +100,13 @@ const Dashboard: React.FC = () => {
   const paymentInProgressRef = useRef(false);
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads'>('posted');
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns'>(
+    // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
+    () => (new URLSearchParams(window.location.search).get('adsConnect') ? 'adCampaigns' : 'posted')
+  );
+  // "Promote" form for a project, and a counter to reload the campaigns list.
+  const [promotePropertyId, setPromotePropertyId] = useState('');
+  const [adCampaignsKey, setAdCampaignsKey] = useState(0);
   const [defaultTabApplied, setDefaultTabApplied] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [accountType, setAccountType] = useState('owner');
@@ -774,6 +781,17 @@ const Dashboard: React.FC = () => {
                 Marketing Leads{marketingLeads.length > 0 && ` (${marketingLeads.length})`}
               </button>
             )}
+            {accountType !== 'buyer' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('adCampaigns')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'adCampaigns' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Ad Campaigns
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('subscription')}
@@ -1011,6 +1029,16 @@ const Dashboard: React.FC = () => {
                                   >
                                     <Pencil className="h-3.5 w-3.5" /> Edit
                                   </button>
+                                  {property.status === 'approved' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPromotePropertyId(property._id)}
+                                      title="Run lead ads on Facebook, Instagram and Google"
+                                      className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-700"
+                                    >
+                                      <Megaphone className="h-3.5 w-3.5" /> Promote
+                                    </button>
+                                  )}
                                   {property.dealStatus === 'open' ? (
                                     <button
                                       onClick={() => handleCloseDeal(property._id)}
@@ -1262,6 +1290,28 @@ const Dashboard: React.FC = () => {
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === 'adCampaigns' && accountType !== 'buyer' && (
+            <div>
+              <h1 className="text-2xl font-black text-slate-950">Ad Campaigns</h1>
+              <p className="mb-4 mt-1 text-sm text-slate-600">
+                Lead ads for your projects on Facebook, Instagram and Google. Every lead lands in Marketing Leads and gets your project details on WhatsApp.
+              </p>
+              <AdCampaignsPanel refreshKey={adCampaignsKey} onOpenLeads={(id) => openMarketingLeads(id)} />
+            </div>
+          )}
+
+          {promotePropertyId && (
+            <PromoteProjectModal
+              propertyId={promotePropertyId}
+              onClose={() => setPromotePropertyId('')}
+              onDone={() => {
+                setPromotePropertyId('');
+                setAdCampaignsKey((k) => k + 1);
+                setActiveTab('adCampaigns');
+              }}
+            />
           )}
 
           {activeTab === 'marketingLeads' && (

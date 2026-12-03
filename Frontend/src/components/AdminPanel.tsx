@@ -4,6 +4,7 @@ import { Building2, Check, Eye, FileText, Filter, Mail, MapPin, MessageCircle, P
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
+import AdminAdCampaigns from './AdminAdCampaigns';
 import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS } from '../lib/plans';
 
 interface Property {
@@ -1064,7 +1065,7 @@ const AdminPanel: React.FC = () => {
       setInvitingContactId('');
     }
   };
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans'>('properties');
+  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns'>('properties');
   const [activeMembershipTab, setActiveMembershipTab] = useState('all');
   const [activeMembershipTypeTab, setActiveMembershipTypeTab] = useState('all');
   const [adminLoadError, setAdminLoadError] = useState('');
@@ -2174,7 +2175,7 @@ const AdminPanel: React.FC = () => {
           </div>
         </div>
 
-        <div className="mb-6 grid gap-3 rounded-lg bg-white p-3 shadow-sm md:grid-cols-10">
+        <div className="mb-6 grid gap-3 rounded-lg bg-white p-3 shadow-sm md:grid-cols-11">
           {[
             { key: 'properties', label: 'Property Approval' },
             { key: 'builders', label: 'Builder Verification' },
@@ -2185,7 +2186,8 @@ const AdminPanel: React.FC = () => {
             { key: 'inquiries', label: 'Contact Inquiries' },
             { key: 'loginHistory', label: 'Login History' },
             { key: 'ownerContactAccess', label: 'Owner Contact Access' },
-            { key: 'plans', label: 'Subscription Plans' }
+            { key: 'plans', label: 'Subscription Plans' },
+            { key: 'adCampaigns', label: 'Ad Campaigns' }
           ].map((tab) => (
             <button
               key={tab.key}
@@ -4236,6 +4238,10 @@ const AdminPanel: React.FC = () => {
             </div>
           ))}
         </div>
+
+        {activeAdminPage === 'adCampaigns' && (
+          <div className="mb-6"><AdminAdCampaigns /></div>
+        )}
 
         {/* Properties List */}
         <div className={`${activeAdminPage === 'properties' ? 'block' : 'hidden'} bg-white rounded-lg shadow-sm`}>
