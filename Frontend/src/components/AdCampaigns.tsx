@@ -130,7 +130,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
     platforms: ['meta'] as ('meta' | 'google')[],
     mode: 'managed' as 'managed' | 'own_account',
     dailyBudget: 1000,
-    days: 15,
+    days: 2, // default; the builder can choose 1-60 days
     startDate: new Date().toISOString().slice(0, 10),
     radiusKm: 15,
     headline: '',

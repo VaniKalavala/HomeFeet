@@ -16,7 +16,7 @@ const pricing = () => ({
   serviceFeePercent: num('AD_SERVICE_FEE_PERCENT', 15),
   gstPercent: num('AD_GST_PERCENT', 18),
   minDailyBudget: num('AD_MIN_DAILY_BUDGET', 300),
-  minDays: num('AD_MIN_DAYS', 3),
+  minDays: num('AD_MIN_DAYS', 1),
   maxDays: num('AD_MAX_DAYS', 60),
   ownAccountFee: num('AD_OWN_ACCOUNT_FEE', 999)
 });
