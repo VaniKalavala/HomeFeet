@@ -283,13 +283,14 @@ const getAppId = async () => {
 
 // An image template needs a sample image uploaded through Meta's Resumable
 // Upload API; the handle it returns goes in the template's example.
-const uploadSampleImageHandle = async () => {
-  const img = await fetch(SAMPLE_IMAGE);
-  if (!img.ok) throw new Error('Could not load the sample image for the welcome template');
+const uploadSampleImageHandle = async (imageUrl = SAMPLE_IMAGE) => {
+  const img = await fetch(imageUrl);
+  if (!img.ok) throw new Error('Could not load the sample image for the template');
+  const type = /jpe?g/i.test(img.headers.get('content-type') || imageUrl) ? 'image/jpeg' : 'image/png';
   const bytes = Buffer.from(await img.arrayBuffer());
   const appId = await getAppId();
   const session = await graph(
-    `https://graph.facebook.com/${API_VERSION}/${appId}/uploads?file_name=homefeet-sample.png&file_length=${bytes.length}&file_type=image/png`,
+    `https://graph.facebook.com/${API_VERSION}/${appId}/uploads?file_name=homefeet-sample.${type === 'image/jpeg' ? 'jpg' : 'png'}&file_length=${bytes.length}&file_type=${type}`,
     { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` } }
   );
   const uploaded = await graph(`https://graph.facebook.com/${API_VERSION}/${session.id}`, {
@@ -301,20 +302,24 @@ const uploadSampleImageHandle = async () => {
   return uploaded.h;
 };
 
-const createTemplate = async (key) => {
-  const spec = LEAD_TEMPLATES[key];
+// Submit one template to Meta. spec: { name, category, body, examples,
+// headerImageUrl?, footer?, buttons?: [{ type: 'URL', text, url } |
+// { type: 'QUICK_REPLY', text }] }
+const createTemplateFromSpec = async (spec) => {
   const components = [];
-  if (spec.headerImage) {
-    components.push({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [await uploadSampleImageHandle()] } });
+  if (spec.headerImageUrl) {
+    components.push({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [await uploadSampleImageHandle(spec.headerImageUrl)] } });
   }
   components.push({ type: 'BODY', text: spec.body, example: { body_text: [spec.examples] } });
+  if (spec.footer) components.push({ type: 'FOOTER', text: spec.footer });
+  if (spec.buttons?.length) components.push({ type: 'BUTTONS', buttons: spec.buttons });
   const waba = await resolveWabaId();
   if (!waba.id) throw new Error(NO_WABA);
   return graph(`https://graph.facebook.com/${API_VERSION}/${waba.id}/message_templates`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      name: templateName(key),
+      name: spec.name,
       language: 'en',
       category: spec.category,
       // Let Meta move a Utility template to Marketing instead of rejecting it.
@@ -322,6 +327,27 @@ const createTemplate = async (key) => {
       components
     })
   });
+};
+
+const createTemplate = async (key) => {
+  const spec = LEAD_TEMPLATES[key];
+  return createTemplateFromSpec({ ...spec, name: templateName(key), headerImageUrl: spec.headerImage ? SAMPLE_IMAGE : '' });
+};
+
+// Live status of any one template by name: { name, status, reason }.
+const getTemplateStatusByName = async (name) => {
+  if (!hasToken()) return { name, status: 'NO_TOKEN', reason: 'WHATSAPP_ACCESS_TOKEN is not set on the server' };
+  const waba = await resolveWabaId();
+  if (!waba.id) return { name, status: 'NO_WABA', reason: NO_WABA };
+  try {
+    const data = await graphGet(`${waba.id}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,rejected_reason`);
+    const t = (data.data || []).find((x) => x.name === name);
+    return t
+      ? { name, status: t.status, reason: t.rejected_reason && t.rejected_reason !== 'NONE' ? t.rejected_reason : '' }
+      : { name, status: 'MISSING', reason: '' };
+  } catch (err) {
+    return { name, status: 'ERROR', reason: err.message };
+  }
 };
 
 // Submit every template that does not exist in Meta yet. Existing ones
@@ -355,6 +381,8 @@ const ensureLeadTemplates = async ({ auto = false } = {}) => {
 
 module.exports = {
   LEAD_TEMPLATES,
+  createTemplateFromSpec,
+  getTemplateStatusByName,
   LEAD_TEMPLATE_BODY,
   REMINDER_TEMPLATE_BODY,
   REPLY_ALERT_TEMPLATE_BODY,

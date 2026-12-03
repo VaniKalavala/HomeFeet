@@ -185,6 +185,8 @@ const sendTodayBuilderDigest = async ({ city = 'Hyderabad', period = 'manual', f
     city: cityFilter,
     dailyDigestEnabled: true,
     isGenuineContact: { $ne: false },
+    // Builders who replied STOP to a HomeFeet campaign get nothing more.
+    campaignOptOut: { $ne: true },
     mobile: { $nin: ['', null] }
   }).sort({ companyName: 1 });
 

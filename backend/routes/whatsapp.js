@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
 const { handleLeadReply, handleOtherInteraction } = require('../lib/marketingLeadWhatsApp');
+const { handleBuilderCampaignReply, recordCampaignDelivery } = require('../lib/builderCampaign');
 const MarketingLead = require('../models/MarketingLead');
 const LeadMessage = require('../models/LeadMessage');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
@@ -255,6 +256,7 @@ router.post('/webhook', async (req, res) => {
               whatsappDeliveryError: errorText
             } }
           ).catch(() => {});
+          await recordCampaignDelivery(st.id, st.status);
           // The same report on the chat message (welcome, reminder, alert).
           // Statuses can arrive out of order: never go back from read to delivered.
           const rank = { sent: 1, delivered: 2, read: 3, failed: 4 };
@@ -297,6 +299,13 @@ router.post('/webhook', async (req, res) => {
             return false;
           });
           if (isLeadReply) continue;
+
+          // 2a. A builder answering the HomeFeet campaign (interested / STOP).
+          const isCampaignReply = await handleBuilderCampaignReply(interaction).catch((err) => {
+            console.error('Builder campaign reply handling failed:', err.message);
+            return false;
+          });
+          if (isCampaignReply) continue;
 
           // 2. From a project's builder number, or any button tap / reply to
           //    our message: log it in the project's WhatsApp conversations.

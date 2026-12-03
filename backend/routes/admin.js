@@ -9,6 +9,7 @@ const MembershipPayment = require('../models/MembershipPayment');
 const ContactInquiry = require('../models/ContactInquiry');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const BuilderContact = require('../models/BuilderContact');
+const { getCampaignOverview, createBuilderTemplate, sendBuilderTest, startBuilderCampaign } = require('../lib/builderCampaign');
 const Testimonial = require('../models/Testimonial');
 const LoginHistory = require('../models/LoginHistory');
 const { syncPropertyMarketingLeads, setPropertyMarketingSheet } = require('../lib/marketingLeads');
@@ -711,6 +712,47 @@ router.delete('/builders/:id', isAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error deleting builder:', error);
     res.status(500).json({ error: 'Failed to delete builder user' });
+  }
+});
+
+// ---------- HomeFeet portal WhatsApp campaign to builder contacts ----------
+
+// GET overview: template status, eligible count, today's count, progress.
+router.get('/builder-campaign', isAdmin, async (req, res) => {
+  try {
+    res.json(await getCampaignOverview(String(req.query.city || 'all')));
+  } catch (error) {
+    console.error('Error loading builder campaign:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST create the campaign template in Meta (if it does not exist yet).
+router.post('/builder-campaign/template', isAdmin, async (_req, res) => {
+  try {
+    const result = await createBuilderTemplate();
+    res.json({ success: true, message: result.created ? 'Submitted the builder campaign template to Meta. Review usually takes minutes.' : `The template already exists (${result.status.status}).`, ...result });
+  } catch (error) {
+    res.status(422).json({ error: `Meta refused the template: ${error.message}` });
+  }
+});
+
+// POST send a test to one number { phone, city }.
+router.post('/builder-campaign/test', isAdmin, async (req, res) => {
+  const result = await sendBuilderTest(req.body?.phone, req.body?.city || 'Hyderabad');
+  if (!result.ok) return res.status(422).json({ error: result.error });
+  res.json({ success: true, message: result.message });
+});
+
+// POST start sending { city, limit }.
+router.post('/builder-campaign/send', isAdmin, async (req, res) => {
+  try {
+    const result = await startBuilderCampaign({ city: String(req.body?.city || 'all'), limit: req.body?.limit });
+    if (!result.ok) return res.status(422).json({ error: result.error });
+    res.json({ success: true, message: `Sending to ${result.total} builder${result.total === 1 ? '' : 's'} now. Progress updates below.` });
+  } catch (error) {
+    console.error('Error starting builder campaign:', error);
+    res.status(500).json({ error: error.message });
   }
 });
 

@@ -621,6 +621,8 @@ const sendWelcomeToLatestLead = async (property) => {
 };
 
 module.exports = {
+  sendTemplate,
+  toWhatsAppNumber,
   handleOtherInteraction,
   sendWelcomeToLatestLead,
   sendTestMessage,

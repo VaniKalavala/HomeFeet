@@ -67,7 +67,20 @@ const builderContactSchema = new mongoose.Schema({
   loginCreatedAt: {
     type: Date,
     default: null
-  }
+  },
+  // HomeFeet portal WhatsApp campaign (lib/builderCampaign.js).
+  campaignStatus: { type: String, default: '' },        // sent | failed
+  campaignSentAt: { type: Date, default: null },
+  campaignMessageId: { type: String, default: '', index: true },
+  campaignError: { type: String, default: '' },
+  campaignDelivery: { type: String, default: '' },      // sent | delivered | read | failed (Meta's report)
+  campaignInterested: { type: Boolean, default: false },
+  campaignInterestedAt: { type: Date, default: null },
+  campaignLastReply: { type: String, default: '' },
+  campaignLastReplyAt: { type: Date, default: null },
+  // Tapped "Stop updates" / replied STOP: never send campaigns or digests again.
+  campaignOptOut: { type: Boolean, default: false },
+  campaignOptOutAt: { type: Date, default: null }
 }, {
   timestamps: true
 });

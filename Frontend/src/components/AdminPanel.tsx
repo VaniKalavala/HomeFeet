@@ -474,6 +474,172 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
   );
 };
 
+// HomeFeet portal WhatsApp campaign to builder contacts (Builder Contacts page).
+type BuilderCampaignOverview = {
+  template: { name: string; status: string; reason?: string; body: string; footer: string; buttons: string[] };
+  eligible: number;
+  sentToday: number;
+  dailyLimit: number;
+  remainingToday: number;
+  totals: { contacts: number; consented: number; interested: number; optedOut: number; sent: number };
+  job: null | { running: boolean; city: string; total: number; sent: number; failed: number; startedAt: string; finishedAt?: string | null; errors: string[] };
+};
+
+const BuilderCampaignPanel: React.FC<{ city: string; onSent?: () => void }> = ({ city, onSent }) => {
+  const [data, setData] = useState<BuilderCampaignOverview | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState('');
+  const [testPhone, setTestPhone] = useState('');
+  const [limit, setLimit] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [showText, setShowText] = useState(false);
+
+  const request = async (path: string, method: 'GET' | 'POST' = 'GET', body?: object) => {
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/admin/builder-campaign${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || (res.status === 404 ? 'Not available yet (HTTP 404).' : `HTTP ${res.status}`));
+    return json;
+  };
+  const load = async () => {
+    try { setData(await request(`?city=${encodeURIComponent(city)}`)); } catch (err: any) { setMessage(err.message); }
+  };
+  const act = async (key: string, path: string, body?: object) => {
+    setBusy(key);
+    setMessage('');
+    try {
+      const json = await request(path, 'POST', body);
+      setMessage(json.message || 'Done.');
+      await load();
+      if (key === 'send') onSent?.();
+    } catch (err: any) {
+      setMessage(err.message);
+    } finally {
+      setBusy('');
+      setConfirming(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [city]); // eslint-disable-line react-hooks/exhaustive-deps
+  // While sending, refresh progress every 5 seconds.
+  useEffect(() => {
+    if (!data?.job?.running) return undefined;
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [data?.job?.running]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const approved = data?.template.status === 'APPROVED';
+  const willSend = data ? Math.min(data.eligible, data.remainingToday, Number(limit) > 0 ? Number(limit) : Infinity) : 0;
+  const statusLabel: Record<string, string> = {
+    APPROVED: '✓ Approved', PENDING: 'In review at Meta', REJECTED: 'Rejected by Meta', MISSING: 'Not created yet',
+    NO_TOKEN: 'WhatsApp token not set', NO_WABA: 'WhatsApp account not found', ERROR: 'Could not check'
+  };
+
+  return (
+    <div className="mt-5 rounded-xl border border-green-200 bg-green-50/50 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <MessageCircle className="h-5 w-5 text-green-600" />
+        <h3 className="text-base font-bold text-slate-900">HomeFeet campaign on WhatsApp</h3>
+        <span className="text-slate-600">
+          Invite builders to list projects and use the free marketing-lead CRM. Sent only to genuine/consented contacts with the opt-in ticked.
+        </span>
+      </div>
+
+      {data && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            ['Ready to send', data.eligible],
+            ['Sent today', `${data.sentToday} / ${data.dailyLimit}`],
+            ['Consented contacts', data.totals.consented],
+            ['Messaged so far', data.totals.sent],
+            ['Interested', data.totals.interested],
+            ['Opted out', data.totals.optedOut]
+          ].map(([label, value]) => (
+            <div key={String(label)} className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200">
+              <p className="text-lg font-black text-slate-900">{value}</p>
+              <p className="text-xs font-semibold text-slate-500">{label}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-bold text-slate-700">Template:</span>
+        <code className="text-xs">{data?.template.name || 'homefeet_builder_invite'}</code>
+        <span className={`font-semibold ${approved ? 'text-green-700' : 'text-amber-700'}`}>
+          {data ? (statusLabel[data.template.status] || data.template.status) : 'checking…'}{data?.template.reason ? `: ${data.template.reason}` : ''}
+        </span>
+        {data?.template.status === 'MISSING' && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => act('template', '/template')}
+            className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50">
+            {busy === 'template' ? 'Creating in Meta…' : 'Create template in Meta'}
+          </button>
+        )}
+        <button type="button" onClick={load} className="font-semibold text-teal-700 hover:underline">Check status</button>
+        <button type="button" onClick={() => setShowText((v) => !v)} className="font-semibold text-teal-700 hover:underline">
+          {showText ? 'Hide message' : 'Show message'}
+        </button>
+      </div>
+      {showText && data && (
+        <div className="mt-2 rounded-lg bg-white p-3 text-xs ring-1 ring-slate-200">
+          <pre className="whitespace-pre-wrap font-sans text-slate-700">{data.template.body}</pre>
+          <p className="mt-1 text-slate-400">{data.template.footer}</p>
+          <p className="mt-1 font-semibold text-teal-700">Buttons: {data.template.buttons.join(' · ')}</p>
+          <p className="mt-1 text-slate-500">{'{{1}}'} = builder company name, {'{{2}}'} = city. Image: HomeFeet banner.</p>
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="font-bold text-slate-700">Test first:</span>
+        <input id="builder-campaign-test-phone" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="Your WhatsApp number"
+          className="w-48 rounded-lg border border-slate-300 bg-white px-2 py-1" />
+        <button type="button" disabled={Boolean(busy) || !testPhone.trim() || !approved}
+          onClick={() => act('test', '/test', { phone: testPhone, city: city === 'all' ? 'Hyderabad' : city })}
+          className="rounded-lg border border-teal-600 px-3 py-1 font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50">
+          {busy === 'test' ? 'Sending…' : 'Send test'}
+        </button>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-green-200 pt-3">
+        <span className="font-bold text-slate-700">Send to {city === 'all' ? 'all cities' : city}:</span>
+        <input id="builder-campaign-limit" value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, ''))} placeholder="How many (optional)"
+          className="w-40 rounded-lg border border-slate-300 bg-white px-2 py-1" />
+        {!confirming ? (
+          <button type="button" disabled={Boolean(busy) || !approved || !willSend || Boolean(data?.job?.running)} onClick={() => setConfirming(true)}
+            className="rounded-lg bg-green-600 px-4 py-1.5 font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+            Send campaign to {willSend} builder{willSend === 1 ? '' : 's'}
+          </button>
+        ) : (
+          <>
+            <span className="font-semibold text-amber-800">Send the HomeFeet campaign to {willSend} builder{willSend === 1 ? '' : 's'} now?</span>
+            <button type="button" disabled={Boolean(busy)} onClick={() => act('send', '/send', { city, limit: willSend })}
+              className="rounded-lg bg-green-600 px-3 py-1 font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+              {busy === 'send' ? 'Starting…' : 'Yes, send'}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className="font-semibold text-slate-600 hover:underline">Cancel</button>
+          </>
+        )}
+        <span className="text-xs text-slate-500">
+          Max {data?.dailyLimit ?? 200} a day ({data?.remainingToday ?? '…'} left today). Each builder gets it at most once a week. Opted-out builders never get it.
+        </span>
+      </div>
+
+      {data?.job && (
+        <p className={`mt-2 rounded px-2 py-1 font-semibold ${data.job.running ? 'bg-blue-50 text-blue-800' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}>
+          {data.job.running ? 'Sending… ' : 'Last campaign: '}
+          {data.job.sent} sent, {data.job.failed} failed of {data.job.total} ({data.job.city === 'all' ? 'all cities' : data.job.city})
+          {data.job.errors?.length ? ` · ${data.job.errors.join(' · ')}` : ''}
+        </p>
+      )}
+      {message && <p className="mt-2 font-semibold text-slate-800">{message}</p>}
+    </div>
+  );
+};
+
 const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Property) => void }> = ({ property, onUpdated }) => {
   const linked = Boolean(property.marketingSheetUrl);
   const [editing, setEditing] = useState(!linked);
@@ -734,6 +900,13 @@ interface BuilderContact {
   dailyDigestEnabled?: boolean;
   lastDigestSentAt?: string;
   loginUserId?: string;
+  campaignStatus?: string;
+  campaignSentAt?: string | null;
+  campaignDelivery?: string;
+  campaignError?: string;
+  campaignInterested?: boolean;
+  campaignLastReply?: string;
+  campaignOptOut?: boolean;
 }
 
 interface Testimonial {
@@ -2280,6 +2453,8 @@ const AdminPanel: React.FC = () => {
               </div>
             )}
 
+            <BuilderCampaignPanel city={builderContactCity} onSent={() => fetchBuilderContacts(builderContactCity)} />
+
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <select
                 value={builderContactForm.city}
@@ -2544,6 +2719,24 @@ const AdminPanel: React.FC = () => {
                           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
                             Last sent: {contact.lastDigestSentAt ? new Date(contact.lastDigestSentAt).toLocaleDateString() : 'Not sent'}
                           </span>
+                          {contact.campaignOptOut && (
+                            <span className="rounded-full bg-red-50 px-2.5 py-1 text-red-700">Opted out of WhatsApp</span>
+                          )}
+                          {contact.campaignInterested && (
+                            <span className="rounded-full bg-green-100 px-2.5 py-1 text-green-800">★ Interested in HomeFeet</span>
+                          )}
+                          {contact.campaignStatus && (
+                            <span
+                              title={contact.campaignError || ''}
+                              className={`rounded-full px-2.5 py-1 ${contact.campaignStatus === 'failed' || contact.campaignDelivery === 'failed' ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}`}
+                            >
+                              Campaign: {contact.campaignStatus === 'failed' ? 'failed' : (contact.campaignDelivery || 'sent')}
+                              {contact.campaignSentAt ? ` · ${new Date(contact.campaignSentAt).toLocaleDateString()}` : ''}
+                            </span>
+                          )}
+                          {contact.campaignLastReply && (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">Replied: “{contact.campaignLastReply}”</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-col gap-2 sm:min-w-40">
