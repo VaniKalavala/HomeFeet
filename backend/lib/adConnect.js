@@ -79,7 +79,16 @@ const finishMeta = async (code, state) => {
   })}`).catch(() => short);
   const token = long.access_token || short.access_token;
   const me = await metaAds.call('GET', 'me', { fields: 'name' }, token).catch(() => ({}));
-  const accounts = (await step('Reading your ad accounts', metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token))).data || [];
+  // On a permission error, say which permissions Facebook actually granted.
+  const grantedNote = async () => {
+    try {
+      const d = (await metaAds.call('GET', 'debug_token', { input_token: token }, `${env('META_APP_ID')}|${env('META_APP_SECRET')}`)).data || {};
+      const missing = META_SCOPES.filter((s) => !(d.scopes || []).includes(s));
+      return ` Facebook granted: ${(d.scopes || []).join(', ') || 'nothing'}. Missing: ${missing.join(', ') || 'none'}. Add these permissions to the HF app's Facebook Login for Business configuration (META_LOGIN_CONFIG_ID).`;
+    } catch { return ''; }
+  };
+  const accounts = (await step('Reading your ad accounts', metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token)
+    .catch(async (err) => { throw Object.assign(new Error(`${err.message}.${/permission/i.test(err.message) ? await grantedNote() : ''}`), { status: err.status }); }))).data || [];
   const pages = (await step('Reading your Facebook Pages', metaAds.call('GET', 'me/accounts', { fields: 'name,id,instagram_business_account', limit: 100 }, token))).data || [];
   const AD_STATUS = { 1: '', 2: ' (disabled)', 3: ' (payment due)', 7: ' (in review)', 9: ' (grace period)', 101: ' (closed)' };
   const options = {
