@@ -482,7 +482,9 @@ type BuilderCampaignOverview = {
   dailyLimit: number;
   remainingToday: number;
   totals: { contacts: number; consented: number; interested: number; optedOut: number; sent: number };
-  job: null | { running: boolean; city: string; total: number; sent: number; failed: number; startedAt: string; finishedAt?: string | null; errors: string[] };
+  auto?: { enabled: boolean; lastRunDate?: string; lastResult?: string; hour?: number };
+  newContacts?: number;
+  job: null | { running: boolean; source?: string; city: string; total: number; sent: number; failed: number; startedAt: string; finishedAt?: string | null; errors: string[] };
 };
 
 const BuilderCampaignPanel: React.FC<{ city: string; onSent?: () => void }> = ({ city, onSent }) => {
@@ -593,6 +595,42 @@ const BuilderCampaignPanel: React.FC<{ city: string; onSent?: () => void }> = ({
         </div>
       )}
 
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200">
+        <label className="flex cursor-pointer items-center gap-2 font-bold text-slate-800">
+          <input
+            id="builder-auto-invite"
+            type="checkbox"
+            checked={Boolean(data?.auto?.enabled)}
+            disabled={Boolean(busy) || !data}
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              setBusy('auto');
+              setMessage('');
+              try {
+                const token = localStorage.getItem('token');
+                const res = await fetch(`${API_BASE}/admin/builder-campaign/auto`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                  body: JSON.stringify({ enabled })
+                });
+                const json = await res.json().catch(() => ({}));
+                setMessage(res.ok ? json.message : json.error || `HTTP ${res.status}`);
+                await load();
+              } finally {
+                setBusy('');
+              }
+            }}
+            className="h-4 w-4 accent-green-600"
+          />
+          Auto-send invite to new builder contacts
+        </label>
+        <span className="text-xs text-slate-600">
+          {data?.auto?.enabled
+            ? `On · every day from ${data.auto.hour ?? 11}:00, consented builders never invited before get it (all cities, within the daily limit)${data.auto.lastResult ? ` · last: ${data.auto.lastResult}` : ''}`
+            : `Off · ${data?.newContacts ?? 0} consented builder${data?.newContacts === 1 ? '' : 's'} not invited yet`}
+        </span>
+      </div>
+
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <span className="font-bold text-slate-700">Test first:</span>
         <input id="builder-campaign-test-phone" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="Your WhatsApp number"
@@ -630,7 +668,7 @@ const BuilderCampaignPanel: React.FC<{ city: string; onSent?: () => void }> = ({
 
       {data?.job && (
         <p className={`mt-2 rounded px-2 py-1 font-semibold ${data.job.running ? 'bg-blue-50 text-blue-800' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}>
-          {data.job.running ? 'Sending… ' : 'Last campaign: '}
+          {data.job.running ? 'Sending… ' : data.job.source === 'auto' ? 'Last automatic run: ' : 'Last campaign: '}
           {data.job.sent} sent, {data.job.failed} failed of {data.job.total} ({data.job.city === 'all' ? 'all cities' : data.job.city})
           {data.job.errors?.length ? ` · ${data.job.errors.join(' · ')}` : ''}
         </p>
@@ -1004,6 +1042,26 @@ const AdminPanel: React.FC = () => {
   const [builderSeedCity, setBuilderSeedCity] = useState('Hyderabad');
   const [builderDigestSending, setBuilderDigestSending] = useState(false);
   const [builderDigestStatus, setBuilderDigestStatus] = useState('');
+  const [invitingContactId, setInvitingContactId] = useState('');
+  // "Send invite" on one builder contact: the HomeFeet campaign template.
+  const sendBuilderInvite = async (contact: BuilderContact) => {
+    setInvitingContactId(contact._id);
+    setBuilderDigestStatus('');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/admin/builder-campaign/contact/${contact._id}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      setBuilderDigestStatus(res.ok ? data.message : data.error || `Could not send (HTTP ${res.status}).`);
+      if (res.ok) void fetchBuilderContacts(builderContactCity);
+    } catch (err: any) {
+      setBuilderDigestStatus(err.message || 'Could not send the invite.');
+    } finally {
+      setInvitingContactId('');
+    }
+  };
   const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans'>('properties');
   const [activeMembershipTab, setActiveMembershipTab] = useState('all');
   const [activeMembershipTypeTab, setActiveMembershipTypeTab] = useState('all');
@@ -2748,6 +2806,16 @@ const AdminPanel: React.FC = () => {
                         >
                           <UserPlus className="h-4 w-4" />
                           {contact.loginUserId ? 'Login Ready' : 'Create Login'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => sendBuilderInvite(contact)}
+                          disabled={Boolean(invitingContactId) || contact.campaignOptOut || !contact.mobile}
+                          title={contact.campaignOptOut ? 'Opted out of WhatsApp (replied STOP)' : !contact.dailyDigestEnabled ? 'Tick the opt-in first' : 'Send the HomeFeet invite on WhatsApp'}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                          {invitingContactId === contact._id ? 'Sending…' : contact.campaignStatus === 'sent' ? 'Send invite again' : 'Send invite'}
                         </button>
                         <button
                           type="button"

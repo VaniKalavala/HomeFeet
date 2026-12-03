@@ -537,6 +537,11 @@ const runAutoWhatsAppCycle = async () => {
       }
       await property.save().catch(() => {});
     }
+    // Daily automatic HomeFeet invite to new builder contacts (if switched
+    // on). Loaded here because builderCampaign itself uses this file.
+    if (!missing.length) {
+      await require('./builderCampaign').runAutoInvite().catch((err) => summary.errors.push(`builder auto invite: ${err.message}`));
+    }
   } catch (err) {
     summary.errors.push(err.message);
   } finally {

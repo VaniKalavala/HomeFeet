@@ -9,7 +9,7 @@ const MembershipPayment = require('../models/MembershipPayment');
 const ContactInquiry = require('../models/ContactInquiry');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
 const BuilderContact = require('../models/BuilderContact');
-const { getCampaignOverview, createBuilderTemplate, sendBuilderTest, startBuilderCampaign } = require('../lib/builderCampaign');
+const { getCampaignOverview, createBuilderTemplate, sendBuilderTest, startBuilderCampaign, sendInviteToContact, setAutoInvite } = require('../lib/builderCampaign');
 const Testimonial = require('../models/Testimonial');
 const LoginHistory = require('../models/LoginHistory');
 const { syncPropertyMarketingLeads, setPropertyMarketingSheet } = require('../lib/marketingLeads');
@@ -742,6 +742,28 @@ router.post('/builder-campaign/test', isAdmin, async (req, res) => {
   const result = await sendBuilderTest(req.body?.phone, req.body?.city || 'Hyderabad');
   if (!result.ok) return res.status(422).json({ error: result.error });
   res.json({ success: true, message: result.message });
+});
+
+// POST send the invite to one builder contact (the button on the contact).
+router.post('/builder-campaign/contact/:id', isAdmin, async (req, res) => {
+  try {
+    const result = await sendInviteToContact(req.params.id);
+    if (!result.ok) return res.status(422).json({ error: result.error });
+    res.json({ success: true, message: result.message });
+  } catch (error) {
+    console.error('Error sending builder invite:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH switch the automatic daily invite to new builder contacts { enabled }.
+router.patch('/builder-campaign/auto', isAdmin, async (req, res) => {
+  try {
+    const auto = await setAutoInvite(Boolean(req.body?.enabled));
+    res.json({ success: true, auto, message: auto.enabled ? `Automatic invites are on: new builder contacts get the invite daily from ${auto.hour}:00.` : 'Automatic invites are off.' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 // POST start sending { city, limit }.
