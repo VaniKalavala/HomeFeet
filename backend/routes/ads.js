@@ -1,0 +1,171 @@
+// /api/ads - project ad campaigns for builders/owners, lead webhooks from
+// Meta and Google, and connecting the builder's own ad accounts.
+const express = require('express');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const Property = require('../models/Property');
+const AdCampaign = require('../models/AdCampaign');
+const AdConnection = require('../models/AdConnection');
+const ads = require('../lib/adCampaigns');
+const connect = require('../lib/adConnect');
+const { ingestMetaLead, ingestGoogleLead } = require('../lib/adLeads');
+const { pricing, readiness, env, SITE, API_ORIGIN } = require('../lib/adsConfig');
+
+const router = express.Router();
+
+// ---------- Logged-in builder/owner ----------
+const requireUser = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Please log in' });
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+    const user = await User.findById(decoded.id);
+    if (!user) return res.status(401).json({ error: 'Please log in again' });
+    req.user = user;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Please log in again' });
+  }
+};
+const send = (res, err) => {
+  if (!err.status) console.error('[ads]', err);
+  res.status(err.status || 500).json({ error: err.message || 'Something went wrong' });
+};
+const ownsProperty = (user, property) => property && (String(property.userId) === String(user._id) || (user.phone && property.phone === user.phone));
+const findOwnCampaign = async (req) => {
+  const c = await AdCampaign.findById(req.params.id).catch(() => null);
+  if (!c || c.ownerUserId !== String(req.user._id)) throw Object.assign(new Error('Campaign not found'), { status: 404 });
+  return c;
+};
+
+// What the "Promote" form needs: prices, what can run, connected accounts.
+router.get('/config', requireUser, async (req, res) => {
+  try {
+    const r = readiness();
+    const conns = await AdConnection.find({ userId: String(req.user._id) });
+    res.json({
+      pricing: pricing(),
+      canPay: !r.payments.length,
+      canConnect: { meta: !r.metaConnect.length, google: !r.googleConnect.length },
+      connections: Object.fromEntries(conns.map((c) => [c.platform, connect.publicConnection(c)]))
+    });
+  } catch (err) { send(res, err); }
+});
+
+// The ad prefilled from a project (headline, text, image, location).
+router.get('/draft/:propertyId', requireUser, async (req, res) => {
+  try {
+    const property = await Property.findById(req.params.propertyId).catch(() => null);
+    if (!ownsProperty(req.user, property)) return res.status(404).json({ error: 'Project not found' });
+    const images = [property.imageUrl, ...(property.images || [])].filter(Boolean).slice(0, 8)
+      .map((u) => (/^https?:\/\//.test(u) ? u : `${API_ORIGIN()}${u.startsWith('/') ? '' : '/'}${u}`));
+    res.json({ draft: await ads.adDraft(property), images, projectName: property.projectName });
+  } catch (err) { send(res, err); }
+});
+
+router.get('/campaigns', requireUser, async (req, res) => {
+  try {
+    res.json({ campaigns: await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean() });
+  } catch (err) { send(res, err); }
+});
+
+router.post('/campaigns', requireUser, async (req, res) => {
+  try {
+    const property = await Property.findById(req.body?.propertyId).catch(() => null);
+    if (!ownsProperty(req.user, property)) return res.status(404).json({ error: 'Project not found' });
+    const campaign = await ads.createCampaign({ userId: String(property.userId || req.user._id), propertyId: property._id, input: req.body || {} });
+    res.json({ campaign });
+  } catch (err) { send(res, err); }
+});
+
+router.post('/campaigns/:id/pay', requireUser, async (req, res) => {
+  try { res.json(await ads.createPaymentOrder(await findOwnCampaign(req))); } catch (err) { send(res, err); }
+});
+router.post('/campaigns/:id/verify', requireUser, async (req, res) => {
+  try { res.json({ campaign: await ads.verifyPayment(await findOwnCampaign(req), req.body || {}) }); } catch (err) { send(res, err); }
+});
+router.post('/campaigns/:id/pause', requireUser, async (req, res) => {
+  try { res.json(await ads.setActive(await findOwnCampaign(req), false)); } catch (err) { send(res, err); }
+});
+router.post('/campaigns/:id/resume', requireUser, async (req, res) => {
+  try { res.json(await ads.setActive(await findOwnCampaign(req), true)); } catch (err) { send(res, err); }
+});
+router.post('/campaigns/:id/refresh', requireUser, async (req, res) => {
+  try { res.json({ campaign: await ads.syncResults(await findOwnCampaign(req)) }); } catch (err) { send(res, err); }
+});
+
+// ---------- Phase 3: connect own Facebook / Google Ads account ----------
+router.get('/connect/:platform/start', requireUser, (req, res) => {
+  try {
+    if (!['meta', 'google'].includes(req.params.platform)) return res.status(404).json({ error: 'Unknown platform' });
+    res.json({ url: connect.connectUrl(req.user._id, req.params.platform) });
+  } catch (err) { send(res, err); }
+});
+
+// Facebook / Google send the browser here after sign-in.
+const finish = (platform) => async (req, res) => {
+  const back = (q) => res.redirect(`${SITE()}/dashboard?adsConnect=${platform}&${new URLSearchParams(q)}`);
+  if (req.query.error) return back({ status: 'cancelled' });
+  try {
+    await (platform === 'meta' ? connect.finishMeta : connect.finishGoogle)(String(req.query.code || ''), req.query.state);
+    back({ status: 'ok' });
+  } catch (err) {
+    console.error(`[ads connect ${platform}]`, err.message);
+    back({ status: 'error', message: String(err.message).slice(0, 200) });
+  }
+};
+router.get('/connect/meta/callback', finish('meta'));
+router.get('/connect/google/callback', finish('google'));
+
+router.post('/connect/:platform/select', requireUser, async (req, res) => {
+  try {
+    const conn = req.params.platform === 'meta'
+      ? await connect.chooseMeta(req.user._id, req.body || {})
+      : await connect.chooseGoogle(req.user._id, req.body || {});
+    res.json({ connection: connect.publicConnection(conn) });
+  } catch (err) { send(res, err); }
+});
+router.delete('/connect/:platform', requireUser, async (req, res) => {
+  try { await connect.disconnect(req.user._id, req.params.platform); res.json({ success: true }); } catch (err) { send(res, err); }
+});
+
+// ---------- Lead webhooks ----------
+// Meta: subscribe the app's "page" object to the "leadgen" field with this
+// URL. Verify token: META_ADS_WEBHOOK_VERIFY_TOKEN (default below).
+const metaVerifyToken = () => env('META_ADS_WEBHOOK_VERIFY_TOKEN') || env('WHATSAPP_VERIFY_TOKEN', 'homefeet_whatsapp_verify');
+router.get('/meta/webhook', (req, res) => {
+  if (req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === metaVerifyToken()) {
+    return res.status(200).send(req.query['hub.challenge']);
+  }
+  res.sendStatus(403);
+});
+router.post('/meta/webhook', (req, res) => {
+  // With META_APP_SECRET set, only accept requests signed by Meta.
+  const appSecret = env('META_APP_SECRET');
+  if (appSecret) {
+    const sig = String(req.headers['x-hub-signature-256'] || '');
+    const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(req.rawBody || '').digest('hex')}`;
+    if (!sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+      return res.sendStatus(401);
+    }
+  }
+  res.sendStatus(200); // answer Meta at once; process after
+  const changes = (req.body?.entry || []).flatMap((e) => e.changes || []).filter((c) => c.field === 'leadgen');
+  for (const change of changes) {
+    ingestMetaLead(change.value || {}).catch((err) => console.error('[meta lead]', err.message));
+  }
+});
+
+// Google: lead form webhook URL + key (GOOGLE_LEAD_WEBHOOK_KEY).
+router.post('/google/leads', async (req, res) => {
+  try {
+    const r = await ingestGoogleLead(req.body || {});
+    res.status(r.status || 200).json({ success: r.status ? false : true, ...r });
+  } catch (err) {
+    console.error('[google lead]', err.message);
+    res.status(500).json({ error: 'Could not save the lead' });
+  }
+});
+
+module.exports = router;

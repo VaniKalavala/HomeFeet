@@ -1,0 +1,155 @@
+// Phase 3: builders connect their own Facebook (Meta) and Google Ads accounts.
+//
+// Flow: dashboard asks for a sign-in URL -> builder signs in at Facebook /
+// Google -> the platform redirects to our callback with a code -> we
+// exchange it for a long-lived token (Meta) / refresh token (Google), store
+// it encrypted, list their ad accounts and pages, and the builder picks one.
+const jwt = require('jsonwebtoken');
+const AdConnection = require('../models/AdConnection');
+const { encrypt, decrypt } = require('./adCrypto');
+const { env, API_ORIGIN, META_API, googleManaged } = require('./adsConfig');
+const metaAds = require('./metaAds');
+const googleAds = require('./googleAds');
+
+const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
+const secret = () => process.env.JWT_SECRET || 'secret';
+const callbackUrl = (platform) => `${API_ORIGIN()}/api/ads/connect/${platform}/callback`;
+
+const META_SCOPES = ['ads_management', 'ads_read', 'leads_retrieval', 'pages_show_list', 'pages_manage_ads', 'pages_read_engagement', 'pages_manage_metadata', 'business_management'];
+
+// Signed, short-lived state so a callback can only complete the right user's sign-in.
+const makeState = (userId, platform) => jwt.sign({ uid: String(userId), p: platform }, secret(), { expiresIn: '20m' });
+const readState = (state, platform) => {
+  const data = jwt.verify(String(state || ''), secret());
+  if (data.p !== platform) throw httpError('Sign-in link mismatch');
+  return data.uid;
+};
+
+const connectUrl = (userId, platform) => {
+  if (platform === 'meta') {
+    if (!env('META_APP_ID') || !env('META_APP_SECRET')) throw httpError('Facebook sign-in is not set up on the server (META_APP_ID, META_APP_SECRET).', 503);
+    const u = new URL(`https://www.facebook.com/${env('META_GRAPH_VERSION', 'v20.0')}/dialog/oauth`);
+    u.searchParams.set('client_id', env('META_APP_ID'));
+    u.searchParams.set('redirect_uri', callbackUrl('meta'));
+    u.searchParams.set('state', makeState(userId, 'meta'));
+    u.searchParams.set('scope', META_SCOPES.join(','));
+    return u.toString();
+  }
+  const g = googleManaged();
+  if (!g.clientId || !g.clientSecret || !g.developerToken) throw httpError('Google sign-in is not set up on the server (GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_DEVELOPER_TOKEN).', 503);
+  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  u.searchParams.set('client_id', g.clientId);
+  u.searchParams.set('redirect_uri', callbackUrl('google'));
+  u.searchParams.set('response_type', 'code');
+  u.searchParams.set('scope', 'https://www.googleapis.com/auth/adwords openid email');
+  u.searchParams.set('access_type', 'offline');
+  u.searchParams.set('prompt', 'consent');
+  u.searchParams.set('state', makeState(userId, 'google'));
+  return u.toString();
+};
+
+const getJson = async (url, opts) => {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) throw httpError(String(data.error?.message || data.error_description || data.error || `HTTP ${res.status}`).slice(0, 300), 502);
+  return data;
+};
+
+// ---------- Meta ----------
+const finishMeta = async (code, state) => {
+  const userId = readState(state, 'meta');
+  const base = META_API();
+  const short = await getJson(`${base}/oauth/access_token?${new URLSearchParams({
+    client_id: env('META_APP_ID'), client_secret: env('META_APP_SECRET'), redirect_uri: callbackUrl('meta'), code
+  })}`);
+  const long = await getJson(`${base}/oauth/access_token?${new URLSearchParams({
+    grant_type: 'fb_exchange_token', client_id: env('META_APP_ID'), client_secret: env('META_APP_SECRET'), fb_exchange_token: short.access_token
+  })}`);
+  const token = long.access_token;
+  const me = await metaAds.call('GET', 'me', { fields: 'name' }, token);
+  const accounts = (await metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token)).data || [];
+  const pages = (await metaAds.call('GET', 'me/accounts', { fields: 'name,id,instagram_business_account', limit: 100 }, token)).data || [];
+  const options = {
+    adAccounts: accounts.filter((a) => a.account_status === 1 || a.account_status === undefined).map((a) => ({ id: a.account_id, name: a.name, currency: a.currency })),
+    pages: pages.map((p) => ({ id: p.id, name: p.name, instagramId: p.instagram_business_account?.id || '' }))
+  };
+  const conn = await AdConnection.findOneAndUpdate(
+    { userId, platform: 'meta' },
+    { $set: {
+      accountName: me.name || '', tokenEnc: encrypt(token),
+      tokenExpiresAt: long.expires_in ? new Date(Date.now() + long.expires_in * 1000) : null,
+      options, status: 'needs_setup', error: '', adAccountId: '', pageId: '', pageTokenEnc: ''
+    } },
+    { upsert: true, new: true }
+  );
+  // One ad account and one page: pick them straight away.
+  if (options.adAccounts.length === 1 && options.pages.length === 1) {
+    await chooseMeta(userId, { adAccountId: options.adAccounts[0].id, pageId: options.pages[0].id }).catch((err) => {
+      conn.error = err.message;
+      return conn.save();
+    });
+  }
+  return userId;
+};
+
+const chooseMeta = async (userId, { adAccountId, pageId }) => {
+  const conn = await AdConnection.findOne({ userId: String(userId), platform: 'meta' });
+  if (!conn) throw httpError('Connect Facebook first.', 404);
+  const account = (conn.options?.adAccounts || []).find((a) => a.id === String(adAccountId).replace(/^act_/, ''));
+  const page = (conn.options?.pages || []).find((p) => p.id === String(pageId));
+  if (!account || !page) throw httpError('Pick an ad account and a Facebook Page from your list.');
+  // Let HomeFeet receive this Page's lead form submissions.
+  const pageToken = await metaAds.subscribePageToLeads(page.id, decrypt(conn.tokenEnc));
+  Object.assign(conn, {
+    adAccountId: account.id, adAccountName: account.name, pageId: page.id, pageName: page.name,
+    pageTokenEnc: encrypt(pageToken), instagramId: page.instagramId || '', status: 'connected', error: ''
+  });
+  await conn.save();
+  return conn;
+};
+
+// ---------- Google ----------
+const finishGoogle = async (code, state) => {
+  const userId = readState(state, 'google');
+  const g = googleManaged();
+  const tokens = await getJson('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: g.clientId, client_secret: g.clientSecret, redirect_uri: callbackUrl('google'), grant_type: 'authorization_code' })
+  });
+  if (!tokens.refresh_token) throw httpError('Google did not grant offline access. Remove HomeFeet from your Google account permissions and connect again.', 502);
+  let email = '';
+  try { email = JSON.parse(Buffer.from(String(tokens.id_token || '').split('.')[1] || '', 'base64').toString()).email || ''; } catch { /* no id token */ }
+  const customers = await googleAds.listAccessibleCustomers({ ...g, refreshToken: tokens.refresh_token, loginCustomerId: '' });
+  const conn = await AdConnection.findOneAndUpdate(
+    { userId, platform: 'google' },
+    { $set: { accountName: email, tokenEnc: encrypt(tokens.refresh_token), options: { customers: customers.map((id) => ({ id, name: id.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') })) }, status: 'needs_setup', error: '', adAccountId: '' } },
+    { upsert: true, new: true }
+  );
+  if (customers.length === 1) {
+    Object.assign(conn, { adAccountId: customers[0], adAccountName: conn.options.customers[0].name, status: 'connected' });
+    await conn.save();
+  }
+  return userId;
+};
+
+const chooseGoogle = async (userId, { adAccountId }) => {
+  const conn = await AdConnection.findOne({ userId: String(userId), platform: 'google' });
+  if (!conn) throw httpError('Connect Google first.', 404);
+  const c = (conn.options?.customers || []).find((x) => x.id === String(adAccountId).replace(/\D/g, ''));
+  if (!c) throw httpError('Pick a Google Ads account from your list.');
+  Object.assign(conn, { adAccountId: c.id, adAccountName: c.name, status: 'connected', error: '' });
+  await conn.save();
+  return conn;
+};
+
+const disconnect = (userId, platform) => AdConnection.deleteOne({ userId: String(userId), platform });
+
+// Safe for the browser: no tokens.
+const publicConnection = (c) => c && ({
+  platform: c.platform, status: c.status, accountName: c.accountName, error: c.error,
+  adAccountId: c.adAccountId, adAccountName: c.adAccountName, pageId: c.pageId, pageName: c.pageName,
+  options: c.options || null, tokenExpiresAt: c.tokenExpiresAt
+});
+
+module.exports = { connectUrl, finishMeta, finishGoogle, chooseMeta, chooseGoogle, disconnect, publicConnection, callbackUrl };

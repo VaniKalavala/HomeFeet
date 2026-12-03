@@ -501,7 +501,8 @@ const syncPropertyMarketingLeads = async (propertyOrId) => {
       updateOne: { filter: { propertyId, rowKey: doc.rowKey }, update: { $set: doc }, upsert: true }
     })), { ordered: false });
     // Rows deleted from the sheet disappear from the dashboard too.
-    await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) } });
+    // (Leads that came straight from ads are not in the sheet - keep them.)
+    await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) }, source: { $nin: ['meta_ads', 'google_ads'] } });
 
     property.marketingSheetColumnMap = usedMaps;
     property.marketingSheetHeaderSig = '';
@@ -535,7 +536,7 @@ const setPropertyMarketingSheet = async (property, rawUrl) => {
       ...NO_SCRIPT
     });
     await property.save();
-    await MarketingLead.deleteMany({ propertyId: String(property._id) });
+    await MarketingLead.deleteMany({ propertyId: String(property._id), source: { $nin: ['meta_ads', 'google_ads'] } });
     return { unlinked: true };
   }
   if (!getSheetId(url)) {

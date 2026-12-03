@@ -1,0 +1,92 @@
+// A builder/owner's ad campaign for one project on Facebook/Instagram and/or
+// Google, from request to results. Leads it brings in become MarketingLeads.
+//
+// Status flow:
+//   awaiting_payment -> in_review (paid, or nothing to pay) -> live -> ended
+//                                \-> rejected            live <-> paused
+const mongoose = require('mongoose');
+
+const platformResult = {
+  _id: false,
+  // External ids (filled by the API in Phase 2, or typed by admin in Phase 1)
+  campaignId: { type: String, default: '' },
+  adSetId: { type: String, default: '' },
+  adId: { type: String, default: '' },
+  formId: { type: String, default: '' },
+  extra: { type: mongoose.Schema.Types.Mixed, default: null },
+  status: { type: String, default: '' },        // the platform's own status
+  error: { type: String, default: '' },
+  spend: { type: Number, default: 0 },
+  impressions: { type: Number, default: 0 },
+  clicks: { type: Number, default: 0 },
+  leads: { type: Number, default: 0 },
+  syncedAt: { type: Date, default: null }
+};
+
+const adCampaignSchema = new mongoose.Schema({
+  propertyId: { type: String, required: true, index: true },
+  ownerUserId: { type: String, required: true, index: true },
+  projectName: { type: String, default: '' },
+  platforms: { type: [String], enum: ['meta', 'google'], default: [] },
+  // managed = runs in HomeFeet's ad accounts (budget paid to HomeFeet);
+  // own_account = runs in the builder's connected accounts (Phase 3).
+  mode: { type: String, enum: ['managed', 'own_account'], default: 'managed' },
+
+  dailyBudget: { type: Number, required: true },   // INR per day, all platforms together
+  days: { type: Number, required: true },
+  startDate: { type: Date, default: null },
+  endDate: { type: Date, default: null },
+  radiusKm: { type: Number, default: 15 },
+  location: {
+    _id: false,
+    lat: { type: Number, default: null },
+    lng: { type: Number, default: null },
+    label: { type: String, default: '' }
+  },
+
+  // The ad itself (prefilled from the listing, editable by the builder)
+  headline: { type: String, default: '' },
+  primaryText: { type: String, default: '' },
+  description: { type: String, default: '' },
+  imageUrl: { type: String, default: '' },
+  landingUrl: { type: String, default: '' },
+  offer: { type: String, default: '' },
+
+  // Money (INR)
+  pricing: {
+    _id: false,
+    adBudget: { type: Number, default: 0 },      // dailyBudget x days (managed only)
+    serviceFee: { type: Number, default: 0 },
+    gst: { type: Number, default: 0 },
+    total: { type: Number, default: 0 }
+  },
+  payment: {
+    _id: false,
+    status: { type: String, default: '' },        // created | paid | not_required
+    orderId: { type: String, default: '' },
+    paymentId: { type: String, default: '' },
+    paidAt: { type: Date, default: null }
+  },
+
+  status: {
+    type: String,
+    enum: ['awaiting_payment', 'in_review', 'live', 'paused', 'ended', 'rejected'],
+    default: 'awaiting_payment',
+    index: true
+  },
+  statusNote: { type: String, default: '' },     // e.g. rejection reason, shown to the builder
+  launchedAt: { type: Date, default: null },
+  launchMethod: { type: String, default: '' },   // api | manual
+
+  meta: { type: platformResult, default: () => ({}) },
+  google: { type: platformResult, default: () => ({}) },
+
+  leadCount: { type: Number, default: 0 },        // leads received in HomeFeet
+  lastLeadAt: { type: Date, default: null }
+}, { timestamps: true });
+
+adCampaignSchema.index({ 'meta.formId': 1 });
+adCampaignSchema.index({ 'meta.campaignId': 1 });
+adCampaignSchema.index({ 'google.campaignId': 1 });
+
+module.exports = mongoose.models.AdCampaign || mongoose.model('AdCampaign', adCampaignSchema);

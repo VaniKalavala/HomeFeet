@@ -1269,7 +1269,12 @@ router.get('/my-marketing-leads', async (req, res) => {
     const { status, properties } = await findOwnedProperties(req);
     if (status) return res.status(status).json({ error: 'Unauthorized' });
 
-    const linked = properties.filter((p) => p.marketingSheetUrl);
+    // Projects with a leads sheet, or with leads from HomeFeet ad campaigns.
+    const withAdLeads = new Set(await MarketingLead.distinct('propertyId', {
+      propertyId: { $in: properties.map((p) => String(p._id)) },
+      source: { $in: ['meta_ads', 'google_ads'] }
+    }));
+    const linked = properties.filter((p) => p.marketingSheetUrl || withAdLeads.has(String(p._id)));
     const leads = await MarketingLead.find({ propertyId: { $in: linked.map((p) => String(p._id)) } })
       .sort({ leadAt: -1, createdAt: -1 })
       .select('-rowKey -__v')

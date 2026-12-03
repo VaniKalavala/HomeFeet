@@ -715,6 +715,68 @@ router.delete('/builders/:id', isAdmin, async (req, res) => {
   }
 });
 
+// ---------- Project ad campaigns (Facebook / Instagram / Google) ----------
+const adCampaigns = require('../lib/adCampaigns');
+const AdCampaign = require('../models/AdCampaign');
+const { readiness: adsReadiness, pricing: adsPricing, API_ORIGIN: adsApiOrigin } = require('../lib/adsConfig');
+
+// What is set up on the server + the webhook URLs to paste into Meta/Google.
+router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
+  res.json({
+    readiness: adsReadiness(),
+    pricing: adsPricing(),
+    urls: {
+      metaLeadWebhook: `${adsApiOrigin()}/api/ads/meta/webhook`,
+      googleLeadWebhook: `${adsApiOrigin()}/api/ads/google/leads`,
+      metaConnectCallback: `${adsApiOrigin()}/api/ads/connect/meta/callback`,
+      googleConnectCallback: `${adsApiOrigin()}/api/ads/connect/google/callback`
+    }
+  });
+});
+
+router.get('/ad-campaigns', isAdmin, async (req, res) => {
+  try {
+    const q = req.query.status && req.query.status !== 'all' ? { status: String(req.query.status) } : {};
+    const campaigns = await AdCampaign.find(q).sort({ createdAt: -1 }).limit(300).lean();
+    const owners = await User.find({ _id: { $in: [...new Set(campaigns.map((c) => c.ownerUserId))] } }).select('firstName lastName phone email').lean().catch(() => []);
+    const byId = Object.fromEntries(owners.map((u) => [String(u._id), u]));
+    res.json({ campaigns: campaigns.map((c) => ({ ...c, owner: byId[c.ownerUserId] || null })) });
+  } catch (error) {
+    console.error('Error loading ad campaigns:', error);
+    res.status(500).json({ error: 'Failed to load ad campaigns' });
+  }
+});
+
+const adCampaignAction = (fn) => async (req, res) => {
+  try {
+    const campaign = await AdCampaign.findById(req.params.id).catch(() => null);
+    if (!campaign) return res.status(404).json({ error: 'Campaign not found' });
+    res.json(await fn(campaign, req.body || {}));
+  } catch (error) {
+    if (!error.status) console.error('Ad campaign action failed:', error);
+    res.status(error.status || 500).json({ error: error.message });
+  }
+};
+// body.manual = { meta: { campaignId, formId, adId }, google: { campaignId } } to
+// launch by hand; without it HomeFeet creates the ads through the APIs.
+router.post('/ad-campaigns/:id/launch', isAdmin, adCampaignAction((c, b) => adCampaigns.launchCampaign(c, { manual: b.manual })));
+router.post('/ad-campaigns/:id/reject', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.rejectCampaign(c, b.reason) })));
+router.post('/ad-campaigns/:id/pause', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, false)));
+router.post('/ad-campaigns/:id/resume', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, true)));
+router.post('/ad-campaigns/:id/end', isAdmin, adCampaignAction(async (c) => ({ campaign: await adCampaigns.endCampaign(c) })));
+router.post('/ad-campaigns/:id/refresh', isAdmin, adCampaignAction(async (c) => ({ campaign: await adCampaigns.syncResults(c) })));
+router.patch('/ad-campaigns/:id/results', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.setManualResults(c, b.platform, b) })));
+router.post('/ad-campaigns/:id/mark-paid', isAdmin, adCampaignAction(async (c) => {
+  // Payment received outside the website (bank transfer, cash).
+  if (c.status !== 'awaiting_payment') throw Object.assign(new Error('This campaign is not waiting for payment.'), { status: 400 });
+  c.payment.status = 'paid';
+  c.payment.paidAt = new Date();
+  c.payment.paymentId = 'offline';
+  c.status = 'in_review';
+  await c.save();
+  return { campaign: c };
+}));
+
 // ---------- HomeFeet portal WhatsApp campaign to builder contacts ----------
 
 // GET overview: template status, eligible count, today's count, progress.

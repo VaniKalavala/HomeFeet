@@ -1,0 +1,276 @@
+// Project ad campaigns: request -> payment -> review -> launch -> results.
+//
+// Phase 1: admin launches by hand in Meta Ads Manager / Google Ads and types
+//          the campaign / lead form ids, so leads arrive instantly.
+// Phase 2: "Approve & launch" creates everything through the APIs (if the
+//          server has the keys), and results sync automatically.
+// Phase 3: campaigns can run in the builder's own connected accounts.
+const crypto = require('crypto');
+const AdCampaign = require('../models/AdCampaign');
+const AdConnection = require('../models/AdConnection');
+const Property = require('../models/Property');
+const { keySecret, razorpayApi, isRazorpayConfigured, keyId } = require('../config/razorpay.config');
+const { quote, pricing, metaManaged, googleManaged, readiness, SITE } = require('./adsConfig');
+const { decrypt } = require('./adCrypto');
+const metaAds = require('./metaAds');
+const googleAds = require('./googleAds');
+
+const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
+
+// ---------- Prefill the ad from the listing ----------
+const locationOf = (property) => {
+  let lat = null; let lng = null;
+  try {
+    const c = JSON.parse(property.coordinates || '');
+    if (c?.lat && c?.lng) { lat = Number(c.lat); lng = Number(c.lng); }
+  } catch { /* not JSON */ }
+  if (lat === null) {
+    const m = String(property.map || '').match(/(-?\d{1,3}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+    if (m) { lat = Number(m[1]); lng = Number(m[2]); }
+  }
+  return { lat, lng, label: [property.locality, property.city].filter(Boolean).join(', ') };
+};
+
+const adDraft = async (property) => {
+  const { headerImageUrl } = require('./marketingLeadWhatsApp');
+  const place = [property.locality, property.city].filter(Boolean).join(', ');
+  const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
+  const type = bhks.length ? `${bhks.join(', ')} homes` : 'Homes';
+  return {
+    headline: `${property.projectName || 'New project'} - ${property.locality || property.city || ''}`.replace(/ - $/, '').slice(0, 40),
+    primaryText: `${type} at ${property.projectName || 'our new project'}${place ? ` in ${place}` : ''}. ${String(property.description || property.projectHighlights || '').replace(/\s+/g, ' ').slice(0, 220)}`.trim(),
+    description: 'Get the price list, brochure and a site visit slot.',
+    imageUrl: await headerImageUrl(property),
+    landingUrl: `${SITE()}/share/property/${property._id}`,
+    location: locationOf(property)
+  };
+};
+
+// ---------- Credentials for a campaign ----------
+const connectionFor = (userId, platform) => AdConnection.findOne({ userId: String(userId), platform });
+
+const credsFor = async (campaign, platform) => {
+  if (campaign.mode === 'own_account') {
+    const conn = await connectionFor(campaign.ownerUserId, platform);
+    if (!conn || conn.status !== 'connected') return null;
+    if (platform === 'meta') return { token: decrypt(conn.tokenEnc), adAccountId: conn.adAccountId.replace(/^act_/, ''), pageId: conn.pageId, instagramId: conn.instagramId };
+    const g = googleManaged();
+    return { ...g, refreshToken: decrypt(conn.tokenEnc), customerId: conn.adAccountId, loginCustomerId: '' };
+  }
+  const r = readiness();
+  if (platform === 'meta') return r.metaAutomatic.length ? null : metaManaged();
+  return r.googleAutomatic.length ? null : googleManaged();
+};
+
+// ---------- Create a request ----------
+const createCampaign = async ({ userId, propertyId, input }) => {
+  const property = await Property.findById(propertyId);
+  if (!property || (String(property.userId) !== String(userId) && !input.isAdmin)) throw httpError('Project not found', 404);
+  if (property.status && property.status !== 'approved') throw httpError('Only approved projects can be promoted.');
+  const p = pricing();
+  const platforms = [...new Set((input.platforms || []).filter((x) => ['meta', 'google'].includes(x)))];
+  if (!platforms.length) throw httpError('Choose Facebook/Instagram, Google or both.');
+  const mode = input.mode === 'own_account' ? 'own_account' : 'managed';
+  if (mode === 'own_account') {
+    for (const platform of platforms) {
+      const conn = await connectionFor(userId, platform);
+      if (!conn || conn.status !== 'connected') throw httpError(`Connect your ${platform === 'meta' ? 'Facebook' : 'Google Ads'} account first (Ad Campaigns tab).`);
+    }
+  }
+  const dailyBudget = Math.round(Number(input.dailyBudget) || 0);
+  const days = Math.round(Number(input.days) || 0);
+  if (dailyBudget < p.minDailyBudget) throw httpError(`Daily budget must be at least Rs ${p.minDailyBudget}.`);
+  if (days < p.minDays || days > p.maxDays) throw httpError(`Run the campaign for ${p.minDays} to ${p.maxDays} days.`);
+  const draft = await adDraft(property);
+  const startDate = input.startDate ? new Date(input.startDate) : new Date();
+  const price = quote({ mode, dailyBudget, days });
+  const campaign = await AdCampaign.create({
+    propertyId: String(property._id),
+    ownerUserId: String(property.userId || userId),
+    projectName: property.projectName || 'Project',
+    platforms,
+    mode,
+    dailyBudget,
+    days,
+    startDate,
+    endDate: new Date(startDate.getTime() + days * 86400000),
+    radiusKm: Math.min(80, Math.max(2, Number(input.radiusKm) || 15)),
+    location: draft.location,
+    headline: String(input.headline || draft.headline).slice(0, 80),
+    primaryText: String(input.primaryText || draft.primaryText).slice(0, 600),
+    description: String(input.description || draft.description).slice(0, 120),
+    imageUrl: input.imageUrl || draft.imageUrl,
+    landingUrl: draft.landingUrl,
+    offer: String(input.offer || '').slice(0, 60),
+    pricing: price,
+    payment: { status: price.total > 0 ? 'created' : 'not_required' },
+    status: price.total > 0 ? 'awaiting_payment' : 'in_review'
+  });
+  return campaign;
+};
+
+// ---------- Payment (Razorpay) ----------
+const createPaymentOrder = async (campaign) => {
+  if (campaign.status !== 'awaiting_payment') throw httpError('This campaign does not need a payment now.');
+  if (!isRazorpayConfigured()) throw httpError('Online payment is not set up on the server. Contact HomeFeet.', 503);
+  const res = await razorpayApi.post('/orders', {
+    amount: Math.round(campaign.pricing.total * 100),
+    currency: 'INR',
+    receipt: `ad_${String(campaign._id).slice(-12)}`,
+    notes: { adCampaignId: String(campaign._id), project: campaign.projectName }
+  });
+  campaign.payment.orderId = res.data.id;
+  await campaign.save();
+  return { keyId, order: res.data };
+};
+
+const verifyPayment = async (campaign, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) => {
+  if (!orderId || !paymentId || !signature) throw httpError('Missing payment details.');
+  if (orderId !== campaign.payment.orderId) throw httpError('This payment is for a different order.');
+  const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
+  if (expected !== signature) throw httpError('Payment verification failed.');
+  campaign.payment.status = 'paid';
+  campaign.payment.paymentId = paymentId;
+  campaign.payment.paidAt = new Date();
+  campaign.status = 'in_review';
+  await campaign.save();
+  return campaign;
+};
+
+// ---------- Launch ----------
+// manual: { meta: { campaignId, formId, adId }, google: { campaignId } } typed
+// by admin after creating the ads by hand (Phase 1).
+const launchCampaign = async (campaign, { manual } = {}) => {
+  if (!['in_review', 'paused'].includes(campaign.status) && !(manual && campaign.status === 'live')) {
+    throw httpError(`A ${campaign.status.replace('_', ' ')} campaign cannot be launched.`);
+  }
+  if (manual) {
+    for (const platform of campaign.platforms) {
+      const ids = manual[platform] || {};
+      for (const k of ['campaignId', 'formId', 'adId', 'adSetId']) if (ids[k] !== undefined) campaign[platform][k] = String(ids[k]).trim();
+      campaign[platform].status = 'ACTIVE';
+      campaign[platform].error = '';
+    }
+    campaign.launchMethod = 'manual';
+    campaign.status = 'live';
+    campaign.launchedAt = campaign.launchedAt || new Date();
+    campaign.statusNote = '';
+    await campaign.save();
+    return { campaign, errors: [] };
+  }
+
+  const property = await Property.findById(campaign.propertyId);
+  if (!property) throw httpError('Project not found', 404);
+  const share = campaign.platforms.length > 1 ? campaign.dailyBudget / campaign.platforms.length : campaign.dailyBudget;
+  const errors = [];
+  let launched = 0;
+  for (const platform of campaign.platforms) {
+    if (campaign[platform].campaignId) { launched += 1; continue; } // already created
+    const creds = await credsFor(campaign, platform);
+    if (!creds) {
+      errors.push(`${platform === 'meta' ? 'Facebook/Instagram' : 'Google'}: automatic launch is not set up (${(campaign.mode === 'own_account' ? 'builder account not connected' : readiness()[platform === 'meta' ? 'metaAutomatic' : 'googleAutomatic'].join(', '))}). Create it by hand and enter its ids.`);
+      continue;
+    }
+    try {
+      const ids = platform === 'meta'
+        ? await metaAds.launchOnMeta(creds, campaign, property, share)
+        : await googleAds.launchOnGoogle(creds, campaign, property, share);
+      Object.assign(campaign[platform], { campaignId: ids.campaignId || '', adSetId: ids.adSetId || '', adId: ids.adId || '', formId: ids.formId || '', extra: ids.extra || null, status: 'ACTIVE', error: '' });
+      launched += 1;
+    } catch (err) {
+      campaign[platform].error = err.message;
+      errors.push(`${platform === 'meta' ? 'Facebook/Instagram' : 'Google'}: ${err.message}`);
+    }
+  }
+  if (launched) {
+    campaign.status = 'live';
+    campaign.launchMethod = 'api';
+    campaign.launchedAt = campaign.launchedAt || new Date();
+    campaign.statusNote = '';
+  }
+  await campaign.save();
+  return { campaign, errors };
+};
+
+// ---------- Pause / resume (builder or admin) ----------
+const setActive = async (campaign, active) => {
+  if (active && campaign.status !== 'paused') throw httpError('Only a paused campaign can be resumed.');
+  if (!active && campaign.status !== 'live') throw httpError('Only a live campaign can be paused.');
+  const errors = [];
+  for (const platform of campaign.platforms) {
+    const id = campaign[platform].campaignId;
+    const creds = id && campaign.launchMethod === 'api' ? await credsFor(campaign, platform) : null;
+    if (!creds) continue; // launched by hand: admin pauses it in the ad tool
+    try {
+      if (platform === 'meta') await metaAds.setMetaStatus(creds, id, active);
+      else await googleAds.setGoogleStatus(creds, id, active);
+      campaign[platform].status = active ? 'ACTIVE' : 'PAUSED';
+    } catch (err) {
+      errors.push(`${platform}: ${err.message}`);
+    }
+  }
+  if (errors.length && errors.length === campaign.platforms.length) throw httpError(errors.join(' · '), 502);
+  campaign.status = active ? 'live' : 'paused';
+  await campaign.save();
+  return { campaign, errors, manual: campaign.launchMethod !== 'api' };
+};
+
+// ---------- Results ----------
+const syncResults = async (campaign) => {
+  for (const platform of campaign.platforms) {
+    const id = campaign[platform].campaignId;
+    if (!id) continue;
+    const creds = await credsFor(campaign, platform);
+    if (!creds) continue;
+    try {
+      const r = platform === 'meta' ? await metaAds.metaResults(creds, id) : await googleAds.googleResults(creds, id);
+      Object.assign(campaign[platform], r, { syncedAt: new Date(), error: '' });
+    } catch (err) {
+      campaign[platform].error = err.message;
+    }
+  }
+  if (['live', 'paused'].includes(campaign.status) && campaign.endDate && campaign.endDate < new Date()) campaign.status = 'ended';
+  await campaign.save();
+  return campaign;
+};
+
+// Called by the 10-minute cycle: refresh live campaigns' results hourly and
+// close campaigns whose end date has passed.
+const syncAllCampaigns = async () => {
+  const hourAgo = new Date(Date.now() - 3600000);
+  const list = await AdCampaign.find({
+    status: { $in: ['live', 'paused'] },
+    $or: [{ 'meta.syncedAt': null }, { 'meta.syncedAt': { $lt: hourAgo } }, { endDate: { $lt: new Date() } }]
+  }).limit(50);
+  for (const c of list) await syncResults(c).catch((err) => console.error('[ad sync]', err.message));
+  return list.length;
+};
+
+// Admin types results for a campaign launched by hand.
+const setManualResults = async (campaign, platform, values) => {
+  if (!campaign.platforms.includes(platform)) throw httpError('That platform is not in this campaign.');
+  for (const k of ['spend', 'impressions', 'clicks', 'leads']) if (values[k] !== undefined) campaign[platform][k] = Math.max(0, Number(values[k]) || 0);
+  campaign[platform].syncedAt = new Date();
+  await campaign.save();
+  return campaign;
+};
+
+const rejectCampaign = async (campaign, reason) => {
+  if (['live', 'ended'].includes(campaign.status)) throw httpError('Pause or end a live campaign instead of rejecting it.');
+  campaign.status = 'rejected';
+  campaign.statusNote = String(reason || 'Not approved').slice(0, 300);
+  await campaign.save();
+  return campaign;
+};
+
+const endCampaign = async (campaign) => {
+  if (campaign.status === 'live') await setActive(campaign, false).catch(() => {});
+  campaign.status = 'ended';
+  await campaign.save();
+  return campaign;
+};
+
+module.exports = {
+  adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor
+};

@@ -542,6 +542,8 @@ const runAutoWhatsAppCycle = async () => {
     if (!missing.length) {
       await require('./builderCampaign').runAutoInvite().catch((err) => summary.errors.push(`builder auto invite: ${err.message}`));
     }
+    // Project ad campaigns: refresh results hourly, end finished ones.
+    await require('./adCampaigns').syncAllCampaigns().catch((err) => summary.errors.push(`ad campaigns: ${err.message}`));
   } catch (err) {
     summary.errors.push(err.message);
   } finally {
@@ -625,7 +627,46 @@ const sendWelcomeToLatestLead = async (property) => {
     : { ok: false, error: `Meta refused the message to ${lead.name || lead.phone}: ${lead.whatsappError}`, lead };
 };
 
+// Welcome WhatsApp for one lead right away (leads arriving from ads). Claims
+// the lead first so the 10-minute cycle never sends it a second time.
+// Returns the lead's whatsappStatus ('' when nothing was tried).
+const sendWelcomeForLead = async (leadId) => {
+  if (getMissingConfig().length || !(await isTemplateApproved('welcome').catch(() => false))) return '';
+  const claimed = await MarketingLead.findOneAndUpdate(
+    { _id: leadId, whatsappStatus: { $in: [null, ''] } },
+    { $set: { whatsappStatus: 'sending' } },
+    { new: true }
+  );
+  if (!claimed) return '';
+  const property = await Property.findById(claimed.propertyId).catch(() => null);
+  const to = toWhatsAppNumber(claimed.phone);
+  if (!property || !to) {
+    claimed.whatsappStatus = 'skipped';
+    claimed.whatsappError = to ? 'Project not found' : 'No valid phone number';
+    await claimed.save();
+    return claimed.whatsappStatus;
+  }
+  const owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;
+  try {
+    claimed.whatsappMessageId = await sendLeadWelcome(to, buildTemplateParams(property, owner, claimed), await headerImageUrl(property));
+    claimed.whatsappStatus = 'sent';
+    claimed.whatsappError = '';
+  } catch (err) {
+    claimed.whatsappStatus = 'failed';
+    claimed.whatsappError = err.message;
+  }
+  claimed.whatsappSentAt = new Date();
+  await claimed.save();
+  logMessage({
+    propertyId: claimed.propertyId, leadId: String(claimed._id), party: 'customer', direction: 'out', kind: 'welcome',
+    phone: claimed.phone, name: claimed.name, text: `Welcome message: ${property.projectName} details, brochure & location`,
+    messageId: claimed.whatsappMessageId || '', status: claimed.whatsappStatus, error: claimed.whatsappError
+  });
+  return claimed.whatsappStatus;
+};
+
 module.exports = {
+  sendWelcomeForLead,
   sendTemplate,
   toWhatsAppNumber,
   handleOtherInteraction,

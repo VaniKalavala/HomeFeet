@@ -8,6 +8,11 @@ const marketingLeadSchema = new mongoose.Schema({
   propertyId: { type: String, required: true, index: true },
   ownerUserId: { type: String, default: '', index: true },
   rowKey: { type: String, required: true },
+  // Where the lead came from: the Google Sheet import, or straight from an
+  // ad platform (lib/adLeads.js). Only sheet leads are removed when they
+  // disappear from the sheet.
+  source: { type: String, enum: ['sheet', 'meta_ads', 'google_ads'], default: 'sheet' },
+  adCampaignId: { type: String, default: '' },
   leadAt: { type: Date, default: null, index: true },
   name: { type: String, default: '' },
   phone: { type: String, default: '' },

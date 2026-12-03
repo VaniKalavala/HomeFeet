@@ -32,11 +32,13 @@ app.use((req, res, next) => {
   console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
   next();
 });
-app.use(express.json({ limit: '2mb' }));
+// rawBody: kept so webhooks can check Meta's signature.
+app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 app.set('trust proxy', true);
 app.use('/uploads', express.static('uploads'));
 app.use('/api/admin', adminRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/ads', require('./routes/ads'));
 app.use('/api/builder-logos', builderLogoRoutes);
 
 // Apply routes

@@ -1,0 +1,157 @@
+// Facebook / Instagram lead ads through the Meta Marketing API.
+//
+// creds = { token, adAccountId, pageId, instagramId } - HomeFeet's own
+// accounts (adsConfig.metaManaged) or a builder's connected account (Phase 3).
+// Everything is created PAUSED first and switched on at the end, so a
+// half-finished setup never spends money.
+const { META_API, env, privacyUrl, SITE } = require('./adsConfig');
+
+const TIMEOUT_MS = 30000;
+
+// Graph API call. Objects in params are sent as JSON strings (Graph's form
+// format). Throws Meta's own error text.
+const call = async (method, path, params = {}, token) => {
+  const url = new URL(`${META_API()}/${path.replace(/^\//, '')}`);
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null) continue;
+    const value = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (method === 'GET') url.searchParams.set(k, value); else body.set(k, value);
+  }
+  if (method === 'GET') url.searchParams.set('access_token', token); else body.set('access_token', token);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method, body: method === 'GET' ? undefined : body, signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      const e = data.error || {};
+      throw Object.assign(new Error(String(e.error_user_msg || e.error_user_title || e.message || `Meta error ${res.status}`).slice(0, 400)), { code: e.code });
+    }
+    return data;
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('Meta did not answer in time');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const pageToken = async (pageId, token) => (await call('GET', pageId, { fields: 'access_token' }, token)).access_token || token;
+
+const uploadImage = async (adAccountId, imageUrl, token) => {
+  const res = await fetch(imageUrl);
+  if (!res.ok) throw new Error('Could not load the ad image');
+  const bytes = Buffer.from(await res.arrayBuffer()).toString('base64');
+  const data = await call('POST', `act_${adAccountId}/adimages`, { bytes }, token);
+  const first = Object.values(data.images || {})[0];
+  if (!first?.hash) throw new Error('Meta did not accept the ad image');
+  return first.hash;
+};
+
+// Instant form: name, phone, email + the same questions as today's leads.
+const leadFormQuestions = (property) => {
+  const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
+  const configs = (bhks.length ? bhks : ['2 BHK', '3 BHK']).slice(0, 6).map((b, i) => ({ key: `c${i}`, value: /bhk/i.test(b) ? b : `${b} BHK` }));
+  return [
+    { type: 'FULL_NAME' },
+    { type: 'PHONE' },
+    { type: 'EMAIL' },
+    { type: 'CUSTOM', key: 'configuration', label: 'Which configuration are you interested in?', options: [...configs, { key: 'other', value: 'Other' }] },
+    { type: 'CUSTOM', key: 'visit', label: 'When would you like to visit the site?', options: [
+      { key: 'this_week', value: 'This week' }, { key: 'next_week', value: 'Next week' }, { key: 'later', value: 'Later' }
+    ] }
+  ];
+};
+
+const createLeadForm = async (pageId, token, campaign, property) => {
+  const pToken = await pageToken(pageId, token);
+  const form = await call('POST', `${pageId}/leadgen_forms`, {
+    name: `HomeFeet - ${campaign.projectName} - ${String(campaign._id).slice(-6)}`,
+    questions: leadFormQuestions(property),
+    privacy_policy: { url: privacyUrl(), link_text: 'Privacy policy' },
+    follow_up_action_url: campaign.landingUrl || SITE(),
+    locale: 'en_US'
+  }, pToken);
+  return form.id;
+};
+
+// Create and start the whole campaign. budgetShare: INR per day for Meta.
+const launchOnMeta = async (creds, campaign, property, budgetShare) => {
+  const { token, adAccountId, pageId, instagramId } = creds;
+  const act = `act_${adAccountId}`;
+  const housing = env('META_ADS_HOUSING_CATEGORY') === 'true';
+  const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)}`;
+  const ids = {};
+  ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
+  ids.formId = await createLeadForm(pageId, token, campaign, property);
+  ids.campaignId = (await call('POST', `${act}/campaigns`, {
+    name,
+    objective: 'OUTCOME_LEADS',
+    status: 'PAUSED',
+    buying_type: 'AUCTION',
+    special_ad_categories: housing ? ['HOUSING'] : [],
+    special_ad_category_country: housing ? ['IN'] : undefined
+  }, token)).id;
+
+  const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
+  const end = campaign.endDate ? new Date(campaign.endDate) : new Date(start.getTime() + campaign.days * 86400000);
+  const loc = campaign.location || {};
+  const geo = loc.lat && loc.lng
+    ? { custom_locations: [{ latitude: loc.lat, longitude: loc.lng, radius: Math.max(housing ? 25 : 1, campaign.radiusKm || 15), distance_unit: 'kilometer' }] }
+    : { countries: ['IN'] };
+  ids.adSetId = (await call('POST', `${act}/adsets`, {
+    name,
+    campaign_id: ids.campaignId,
+    daily_budget: Math.round(budgetShare * 100), // paise
+    billing_event: 'IMPRESSIONS',
+    optimization_goal: 'LEAD_GENERATION',
+    bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+    destination_type: 'ON_AD',
+    promoted_object: { page_id: pageId },
+    targeting: { geo_locations: geo, age_min: housing ? 18 : 23, publisher_platforms: ['facebook', 'instagram'] },
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    status: 'PAUSED'
+  }, token)).id;
+
+  const linkData = {
+    image_hash: ids.imageHash,
+    link: campaign.landingUrl || SITE(),
+    message: campaign.primaryText,
+    name: campaign.headline,
+    description: campaign.description,
+    call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId } }
+  };
+  const creativeId = (await call('POST', `${act}/adcreatives`, {
+    name,
+    object_story_spec: { page_id: pageId, ...(instagramId ? { instagram_user_id: instagramId } : {}), link_data: linkData }
+  }, token)).id;
+  ids.adId = (await call('POST', `${act}/ads`, { name, adset_id: ids.adSetId, creative: { creative_id: creativeId }, status: 'PAUSED' }, token)).id;
+
+  // All set up: switch on.
+  for (const id of [ids.adId, ids.adSetId, ids.campaignId]) await call('POST', id, { status: 'ACTIVE' }, token);
+  return ids;
+};
+
+const setMetaStatus = (creds, campaignId, active) => call('POST', campaignId, { status: active ? 'ACTIVE' : 'PAUSED' }, creds.token);
+
+const metaResults = async (creds, campaignId) => {
+  const data = await call('GET', `${campaignId}/insights`, { fields: 'spend,impressions,clicks,actions', date_preset: 'maximum' }, creds.token);
+  const row = (data.data || [])[0] || {};
+  const leads = (row.actions || []).filter((a) => /lead/.test(a.action_type)).reduce((m, a) => Math.max(m, Number(a.value) || 0), 0);
+  return { spend: Number(row.spend) || 0, impressions: Number(row.impressions) || 0, clicks: Number(row.clicks) || 0, leads };
+};
+
+// One lead's answers (webhook gives only its id).
+const fetchMetaLead = (leadgenId, token) =>
+  call('GET', leadgenId, { fields: 'created_time,field_data,ad_id,form_id,campaign_id,platform' }, token);
+
+// Phase 3: let HomeFeet receive the leads of a builder's own Page.
+const subscribePageToLeads = async (pageId, token) => {
+  const pToken = await pageToken(pageId, token);
+  await call('POST', `${pageId}/subscribed_apps`, { subscribed_fields: 'leadgen' }, pToken);
+  return pToken;
+};
+
+module.exports = { call, launchOnMeta, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
