@@ -17,6 +17,9 @@ const googleAds = require('./googleAds');
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
 
+// Only https links (uploads are served from HomeFeet's /api/files).
+const mediaUrl = (v) => (/^https:\/\/\S+$/i.test(String(v || '').trim()) ? String(v).trim() : '');
+
 // ---------- Prefill the ad from the listing ----------
 const locationOf = (property) => {
   let lat = null; let lng = null;
@@ -28,12 +31,12 @@ const locationOf = (property) => {
     const m = String(property.map || '').match(/(-?\d{1,3}\.\d+),\s*(-?\d{1,3}\.\d+)/);
     if (m) { lat = Number(m[1]); lng = Number(m[2]); }
   }
-  return { lat, lng, label: [property.locality, property.city].filter(Boolean).join(', ') };
+  return { lat, lng, label: [...new Set([property.locality, property.city].filter(Boolean))].join(', ') };
 };
 
 const adDraft = async (property) => {
   const { headerImageUrl } = require('./marketingLeadWhatsApp');
-  const place = [property.locality, property.city].filter(Boolean).join(', ');
+  const place = [...new Set([property.locality, property.city].filter(Boolean).map((v) => String(v).trim()))].join(', ');
   const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
   const type = bhks.length ? `${bhks.join(', ')} homes` : 'Homes';
   return {
@@ -99,7 +102,9 @@ const createCampaign = async ({ userId, propertyId, input }) => {
     headline: String(input.headline || draft.headline).slice(0, 80),
     primaryText: String(input.primaryText || draft.primaryText).slice(0, 600),
     description: String(input.description || draft.description).slice(0, 120),
-    imageUrl: input.imageUrl || draft.imageUrl,
+    imageUrl: mediaUrl(input.imageUrl) || draft.imageUrl,
+    mediaType: input.mediaType === 'video' && mediaUrl(input.videoUrl) ? 'video' : 'image',
+    videoUrl: input.mediaType === 'video' ? mediaUrl(input.videoUrl) : '',
     landingUrl: draft.landingUrl,
     offer: String(input.offer || '').slice(0, 60),
     pricing: price,

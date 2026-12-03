@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ExternalLink, Megaphone, Pause, Play, RefreshCw, X } from 'lucide-react';
+import { BarChart3, ExternalLink, ImagePlus, Megaphone, Pause, Play, RefreshCw, Upload, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
@@ -22,6 +22,8 @@ export type AdCampaign = {
   primaryText: string;
   description: string;
   imageUrl: string;
+  mediaType?: 'image' | 'video';
+  videoUrl?: string;
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string };
   status: 'awaiting_payment' | 'in_review' | 'live' | 'paused' | 'ended' | 'rejected';
@@ -137,9 +139,39 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
     primaryText: '',
     description: '',
     imageUrl: '',
+    mediaType: 'image' as 'image' | 'video',
+    videoUrl: '',
     offer: ''
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+
+  // Upload a new banner or video (with progress), then use it in the ad.
+  const uploadMedia = (file: File, kind: 'image' | 'video') => {
+    const limit = kind === 'video' ? 50 : 10;
+    if (file.size > limit * 1024 * 1024) { setError(`That ${kind === 'video' ? 'video' : 'banner'} is larger than ${limit} MB.`); return; }
+    setError('');
+    setUploading({ name: file.name, percent: 0 });
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/ads/upload`);
+    xhr.setRequestHeader('Authorization', `Bearer ${localStorage.getItem('token')}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploading({ name: file.name, percent: Math.round((e.loaded / e.total) * 100) }); };
+    xhr.onload = () => {
+      setUploading(null);
+      let data: any = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 300) { setError(data.error || `Upload failed (HTTP ${xhr.status})`); return; }
+      if (data.type === 'video') set({ videoUrl: data.url, mediaType: 'video' });
+      else {
+        setImages((list) => [data.url, ...list]);
+        set({ imageUrl: data.url });
+      }
+    };
+    xhr.onerror = () => { setUploading(null); setError('Upload failed. Check your internet connection and try again.'); };
+    const body = new FormData();
+    body.append('file', file);
+    xhr.send(body);
+  };
 
   useEffect(() => {
     Promise.all([api('/config'), api(`/draft/${propertyId}`)])
@@ -259,14 +291,50 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                 <textarea id="ad-text" value={form.primaryText} maxLength={600} rows={3} onChange={(e) => set({ primaryText: e.target.value })} placeholder="Main text" className={input} />
                 <input id="ad-desc" value={form.description} maxLength={120} onChange={(e) => set({ description: e.target.value })} placeholder="Short description" className={input} />
                 <input id="ad-offer" value={form.offer} maxLength={60} onChange={(e) => set({ offer: e.target.value })} placeholder="Offer (optional), e.g. Diwali offer: free car parking" className={input} />
-                {images.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {images.map((src) => (
-                      <button key={src} type="button" onClick={() => set({ imageUrl: src })}
-                        className={`h-16 w-24 overflow-hidden rounded-lg ring-2 ${form.imageUrl === src ? 'ring-teal-500' : 'ring-transparent'}`}>
-                        <img src={src} alt="" className="h-full w-full object-cover" />
-                      </button>
-                    ))}
+              </section>
+
+              <section className="space-y-2">
+                <p className="font-bold text-slate-800">Banner or video</p>
+                <div className="flex flex-wrap gap-2">
+                  {(['image', 'video'] as const).map((t) => (
+                    <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 ${form.mediaType === t ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
+                      <input type="radio" checked={form.mediaType === t} onChange={() => set({ mediaType: t })} className="accent-teal-600" />
+                      <span className="font-semibold">{t === 'image' ? 'Image / banner' : 'Video'}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {form.mediaType === 'video' && (
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white">
+                      <Upload className="h-4 w-4" /> {form.videoUrl ? 'Replace video' : 'Upload video'}
+                      <input id="ad-video-file" type="file" accept="video/mp4,video/quicktime" className="hidden"
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadMedia(f, 'video'); }} />
+                    </label>
+                    <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 50 MB. Best: 15–60 seconds, square (1:1) or vertical (4:5 / 9:16). Shown on Facebook & Instagram; Google Search ads are text only.</p>
+                    {form.videoUrl && <p className="mt-1 text-xs font-semibold text-green-700">✓ Video uploaded</p>}
+                    <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video:</p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {images.map((src) => (
+                    <button key={src} type="button" onClick={() => set({ imageUrl: src })}
+                      className={`h-16 w-24 overflow-hidden rounded-lg ring-2 ${form.imageUrl === src ? 'ring-teal-500' : 'ring-transparent'}`}>
+                      <img src={src} alt="" className="h-full w-full object-cover" />
+                    </button>
+                  ))}
+                  <label className="flex h-16 w-24 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 text-center text-[11px] font-semibold text-slate-600 hover:border-teal-500">
+                    <ImagePlus className="h-4 w-4" /> Upload banner
+                    <input id="ad-image-file" type="file" accept="image/jpeg,image/png" className="hidden"
+                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadMedia(f, 'image'); }} />
+                  </label>
+                </div>
+                <p className="text-xs text-slate-500">Banner: JPG or PNG, up to 10 MB. Best 1080 × 1080 (square) or 1200 × 628; keep text small, Facebook shows ads with little text more.</p>
+                {uploading && (
+                  <div className="text-xs">
+                    <p className="font-semibold text-slate-700">Uploading {uploading.name}… {uploading.percent}%</p>
+                    <div className="mt-1 h-1.5 w-full rounded bg-slate-200"><div className="h-1.5 rounded bg-teal-600" style={{ width: `${uploading.percent}%` }} /></div>
                   </div>
                 )}
               </section>
@@ -276,7 +344,11 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
             <aside className="space-y-3">
               <div className="overflow-hidden rounded-xl border border-slate-200 text-xs">
                 <p className="bg-slate-50 px-3 py-1.5 font-semibold text-slate-500">Ad preview</p>
-                {form.imageUrl && <img src={form.imageUrl} alt="" className="aspect-[1.91/1] w-full object-cover" />}
+                {form.mediaType === 'video' && form.videoUrl ? (
+                  <video src={form.videoUrl} poster={form.imageUrl || undefined} controls muted playsInline className="w-full bg-black" />
+                ) : (
+                  form.imageUrl && <img src={form.imageUrl} alt="" className="aspect-[1.91/1] w-full object-cover" />
+                )}
                 <div className="space-y-1 p-3">
                   <p className="text-slate-700">{form.primaryText.slice(0, 160)}{form.primaryText.length > 160 ? '…' : ''}</p>
                   <p className="font-bold text-slate-900">{form.headline}</p>
@@ -294,7 +366,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                 </div>
               )}
               {error && <p className="rounded bg-red-50 px-2 py-1 text-sm font-semibold text-red-700">{error}</p>}
-              <button type="button" disabled={busy || !form.platforms.length || !price} onClick={submit}
+              <button type="button" disabled={busy || Boolean(uploading) || !form.platforms.length || !price || (form.mediaType === 'video' && !form.videoUrl)} onClick={submit}
                 className="w-full rounded-xl bg-teal-600 px-4 py-3 font-bold text-white hover:bg-teal-700 disabled:opacity-50">
                 {busy ? 'Please wait…' : price && price.total > 0 ? `Pay ${rupees(price.total)} & submit` : 'Submit for review'}
               </button>
@@ -483,6 +555,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                   </button>
                 )}
                 {c.imageUrl && <a href={c.imageUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-slate-500 hover:underline"><ExternalLink className="h-3 w-3" /> Ad image</a>}
+                {c.videoUrl && <a href={c.videoUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-slate-500 hover:underline"><ExternalLink className="h-3 w-3" /> Ad video</a>}
               </div>
             </div>
           );

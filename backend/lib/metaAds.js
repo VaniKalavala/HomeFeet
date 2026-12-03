@@ -49,6 +49,21 @@ const uploadImage = async (adAccountId, imageUrl, token) => {
   return first.hash;
 };
 
+// Meta downloads the video from its link, then processes it; an ad can only
+// use it once it is ready (usually well under a minute).
+const uploadVideo = async (adAccountId, videoUrl, token, waitMs = 180000) => {
+  const { id } = await call('POST', `act_${adAccountId}/advideos`, { file_url: videoUrl, name: 'HomeFeet ad video' }, token);
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    const v = await call('GET', id, { fields: 'status' }, token);
+    const st = v.status?.video_status;
+    if (st === 'ready') return id;
+    if (st === 'error') throw new Error('Meta could not process the video. Use an MP4 (H.264), under 50 MB.');
+    await new Promise((r) => setTimeout(r, Number(process.env.META_VIDEO_POLL_MS) || 5000));
+  }
+  throw new Error('Meta is still processing the video. Try launching again in a few minutes.');
+};
+
 // Instant form: name, phone, email + the same questions as today's leads.
 const leadFormQuestions = (property) => {
   const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
@@ -115,17 +130,32 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
     status: 'PAUSED'
   }, token)).id;
 
-  const linkData = {
-    image_hash: ids.imageHash,
-    link: campaign.landingUrl || SITE(),
-    message: campaign.primaryText,
-    name: campaign.headline,
-    description: campaign.description,
-    call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId } }
-  };
+  const cta = { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId, link: campaign.landingUrl || SITE() } };
+  let story;
+  if (campaign.mediaType === 'video' && campaign.videoUrl) {
+    // Video ad: the banner is the video's cover image.
+    ids.videoId = await uploadVideo(adAccountId, campaign.videoUrl, token);
+    story = { video_data: {
+      video_id: ids.videoId,
+      image_hash: ids.imageHash,
+      message: campaign.primaryText,
+      title: campaign.headline,
+      link_description: campaign.description,
+      call_to_action: cta
+    } };
+  } else {
+    story = { link_data: {
+      image_hash: ids.imageHash,
+      link: campaign.landingUrl || SITE(),
+      message: campaign.primaryText,
+      name: campaign.headline,
+      description: campaign.description,
+      call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: ids.formId } }
+    } };
+  }
   const creativeId = (await call('POST', `${act}/adcreatives`, {
     name,
-    object_story_spec: { page_id: pageId, ...(instagramId ? { instagram_user_id: instagramId } : {}), link_data: linkData }
+    object_story_spec: { page_id: pageId, ...(instagramId ? { instagram_user_id: instagramId } : {}), ...story }
   }, token)).id;
   ids.adId = (await call('POST', `${act}/ads`, { name, adset_id: ids.adSetId, creative: { creative_id: creativeId }, status: 'PAUSED' }, token)).id;
 

@@ -1,6 +1,8 @@
 // /api/ads - project ad campaigns for builders/owners, lead webhooks from
 // Meta and Google, and connecting the builder's own ad accounts.
 const express = require('express');
+const multer = require('multer');
+const mongoose = require('mongoose');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
@@ -62,6 +64,39 @@ router.get('/draft/:propertyId', requireUser, async (req, res) => {
       .map((u) => (/^https?:\/\//.test(u) ? u : `${API_ORIGIN()}${u.startsWith('/') ? '' : '/'}${u}`));
     res.json({ draft: await ads.adDraft(property), images, projectName: property.projectName });
   } catch (err) { send(res, err); }
+});
+
+// Upload a new ad banner (JPG/PNG, up to 10 MB) or video (MP4/MOV, up to
+// 50 MB). Stored with the other uploads; returns its public link.
+const AD_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+const AD_VIDEO_TYPES = ['video/mp4', 'video/quicktime'];
+const adUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } }).single('file');
+router.post('/upload', requireUser, (req, res) => {
+  adUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The file is larger than 50 MB.' : err.message });
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: 'Choose a file to upload.' });
+      const isImage = AD_IMAGE_TYPES.includes(file.mimetype);
+      const isVideo = AD_VIDEO_TYPES.includes(file.mimetype);
+      if (!isImage && !isVideo) return res.status(400).json({ error: 'Use a JPG or PNG banner, or an MP4/MOV video.' });
+      if (isImage && file.size > 10 * 1024 * 1024) return res.status(400).json({ error: 'The banner is larger than 10 MB.' });
+      const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'video/mp4': '.mp4', 'video/quicktime': '.mov' }[file.mimetype];
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      const id = await new Promise((resolve, reject) => {
+        const stream = bucket.openUploadStream(`ad_${req.user._id}_${Date.now()}${ext}`, {
+          contentType: file.mimetype,
+          metadata: { originalName: file.originalname, adMedia: true, userId: String(req.user._id) }
+        });
+        stream.on('error', reject);
+        stream.on('finish', () => resolve(stream.id.toString()));
+        stream.end(file.buffer);
+      });
+      res.json({ url: `${API_ORIGIN()}/api/files/${id}`, type: isVideo ? 'video' : 'image', size: file.size });
+    } catch (e) {
+      send(res, e);
+    }
+  });
 });
 
 router.get('/campaigns', requireUser, async (req, res) => {

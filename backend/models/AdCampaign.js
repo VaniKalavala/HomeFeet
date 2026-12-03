@@ -48,7 +48,10 @@ const adCampaignSchema = new mongoose.Schema({
   headline: { type: String, default: '' },
   primaryText: { type: String, default: '' },
   description: { type: String, default: '' },
-  imageUrl: { type: String, default: '' },
+  imageUrl: { type: String, default: '' },        // banner (and the video's thumbnail)
+  // Optional video ad (Facebook & Instagram; Google Search ads are text).
+  mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
+  videoUrl: { type: String, default: '' },
   landingUrl: { type: String, default: '' },
   offer: { type: String, default: '' },
 

@@ -10,7 +10,7 @@ type PlatformResult = { campaignId?: string; formId?: string; adId?: string; sta
 type Campaign = {
   _id: string; projectName: string; propertyId: string; platforms: ('meta' | 'google')[]; mode: string;
   dailyBudget: number; days: number; startDate?: string; endDate?: string; radiusKm: number;
-  headline: string; primaryText: string; description: string; imageUrl: string; offer?: string;
+  headline: string; primaryText: string; description: string; imageUrl: string; offer?: string; mediaType?: string; videoUrl?: string;
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string; paymentId?: string };
   status: string; statusNote?: string; launchMethod?: string; leadCount: number; createdAt: string;
@@ -92,7 +92,9 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
 
       <div className="mt-2 grid gap-3 md:grid-cols-[160px_1fr]">
-        {c.imageUrl ? <img src={c.imageUrl} alt="" className="aspect-[1.91/1] w-full rounded-lg object-cover ring-1 ring-slate-200" /> : <div />}
+        {c.mediaType === 'video' && c.videoUrl
+          ? <video src={c.videoUrl} poster={c.imageUrl || undefined} controls muted playsInline className="w-full rounded-lg bg-black" />
+          : c.imageUrl ? <img src={c.imageUrl} alt="" className="aspect-[1.91/1] w-full rounded-lg object-cover ring-1 ring-slate-200" /> : <div />}
         <div className="text-xs">
           <p className="font-bold text-slate-900">{c.headline}</p>
           <p className="text-slate-700">{c.primaryText}</p>
