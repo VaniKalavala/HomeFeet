@@ -100,6 +100,8 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
   const ids = {};
   ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
   ids.formId = await createLeadForm(pageId, token, campaign, property);
+  // Make sure this Page sends its form entries to HomeFeet (instant leads).
+  await subscribePageToLeads(pageId, token).catch((err) => console.error('[meta] page leads subscribe:', err.message));
   ids.campaignId = (await call('POST', `${act}/campaigns`, {
     name,
     objective: 'OUTCOME_LEADS',

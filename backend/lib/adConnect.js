@@ -32,7 +32,15 @@ const connectUrl = (userId, platform) => {
     u.searchParams.set('client_id', env('META_APP_ID'));
     u.searchParams.set('redirect_uri', callbackUrl('meta'));
     u.searchParams.set('state', makeState(userId, 'meta'));
-    u.searchParams.set('scope', META_SCOPES.join(','));
+    // Business apps: Facebook Login for Business configuration (its id sets
+    // the permissions). Without one, ask for the permissions directly.
+    if (env('META_LOGIN_CONFIG_ID')) {
+      u.searchParams.set('config_id', env('META_LOGIN_CONFIG_ID'));
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('override_default_response_type', 'true');
+    } else {
+      u.searchParams.set('scope', META_SCOPES.join(','));
+    }
     return u.toString();
   }
   const g = googleManaged();

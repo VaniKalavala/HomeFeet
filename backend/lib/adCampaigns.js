@@ -142,6 +142,25 @@ const verifyPayment = async (campaign, { razorpay_order_id: orderId, razorpay_pa
   return campaign;
 };
 
+// Meta's "object does not exist" errors name an id but not what to fix.
+const explainLaunchError = (platform, message, creds, mode) => {
+  if (platform !== 'meta') return message;
+  const m = String(message).match(/'(act_)?(\d+)' does not exist/);
+  if (!m) return message;
+  const own = mode === 'own_account';
+  if (m[1] || m[2] === String(creds?.adAccountId)) {
+    return own
+      ? `The builder's ad account ${m[2]} cannot be used. Ask them to reconnect Facebook and pick an ad account they manage.`
+      : `Ad account ${m[2]} cannot be used: either META_ADS_ACCOUNT_ID is not the ad account id (copy the number after act= in Ads Manager), or the system user behind META_ADS_ACCESS_TOKEN was not given this ad account (Business settings > System users > Assign assets, then generate a new token).`;
+  }
+  if (m[2] === String(creds?.pageId)) {
+    return own
+      ? `The builder's Facebook Page ${m[2]} cannot be used. Ask them to reconnect Facebook and pick their Page.`
+      : `Facebook Page ${m[2]} cannot be used: check META_ADS_PAGE_ID and give the system user full control of this Page, then generate a new token.`;
+  }
+  return message;
+};
+
 // ---------- Launch ----------
 // manual: { meta: { campaignId, formId, adId }, google: { campaignId } } typed
 // by admin after creating the ads by hand (Phase 1).
@@ -183,8 +202,9 @@ const launchCampaign = async (campaign, { manual } = {}) => {
       Object.assign(campaign[platform], { campaignId: ids.campaignId || '', adSetId: ids.adSetId || '', adId: ids.adId || '', formId: ids.formId || '', extra: ids.extra || null, status: 'ACTIVE', error: '' });
       launched += 1;
     } catch (err) {
-      campaign[platform].error = err.message;
-      errors.push(`${platform === 'meta' ? 'Facebook/Instagram' : 'Google'}: ${err.message}`);
+      const message = explainLaunchError(platform, err.message, creds, campaign.mode);
+      campaign[platform].error = message;
+      errors.push(`${platform === 'meta' ? 'Facebook/Instagram' : 'Google'}: ${message}`);
     }
   }
   if (launched) {
