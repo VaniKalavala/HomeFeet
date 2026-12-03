@@ -16,7 +16,8 @@ const { sendTemplate, toWhatsAppNumber } = require('./marketingLeadWhatsApp');
 const { createTemplateFromSpec, getTemplateStatusByName, templateName } = require('./leadTemplates');
 
 const SITE = () => (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
-const BANNER = 'https://www.homefeet.in/banners/hero-high-rise-construction-1920x900.jpg';
+// HomeFeet logo on white, 1200 x 628 (WhatsApp's 1.91:1 header shape), JPG.
+const BANNER = 'https://www.homefeet.in/banners/homefeet-whatsapp-1200x628.jpg';
 
 const BUILDER_TEMPLATE = {
   name: process.env.WHATSAPP_BUILDER_CAMPAIGN_TEMPLATE || 'homefeet_builder_invite',
