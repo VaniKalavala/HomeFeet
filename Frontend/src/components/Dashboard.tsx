@@ -8,7 +8,7 @@ import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
-import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS } from '../lib/plans';
+import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
 
 const COMMERCIAL_TYPES = ['office-space', 'retail', 'hospitality', 'industrial', 'commercial-plot'];
 
@@ -114,6 +114,9 @@ const Dashboard: React.FC = () => {
   const [currentExpiresAt, setCurrentExpiresAt] = useState('');
   const [loadingTier, setLoadingTier] = useState('');
   const [message, setMessage] = useState('');
+  // Social media marketing (campaign) plan requests go to the HomeFeet team as an inquiry.
+  const [campaignPlanSending, setCampaignPlanSending] = useState('');
+  const [campaignPlanMessage, setCampaignPlanMessage] = useState('');
 
   const [properties, setProperties] = useState<any[]>([]);
   const [interestCounts, setInterestCounts] = useState<Record<string, number>>({});
@@ -529,6 +532,35 @@ const Dashboard: React.FC = () => {
       script.onerror = () => reject(new Error('Unable to load Razorpay Checkout'));
       document.body.appendChild(script);
     });
+
+  const requestCampaignPlan = async (plan: CampaignPlan) => {
+    if (!localStorage.getItem('token')) {
+      setShowLoginModal(true);
+      return;
+    }
+    setCampaignPlanSending(plan.value);
+    setCampaignPlanMessage('');
+    const phone = localStorage.getItem('phone') || '';
+    try {
+      const res = await fetch(`${API_BASE}/contact-inquiries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: localStorage.getItem('name') || phone || 'HomeFeet user',
+          email: localStorage.getItem('email') || 'not given',
+          phone,
+          subject: `Social Media Marketing Plan: ${plan.label}`,
+          message: `${accountType} account ${phone} wants the ${plan.label} social media marketing plan (Rs. ${plan.price.toLocaleString('en-IN')}, ${plan.months * 30} days). Ad budget is additional.`
+        })
+      });
+      if (!res.ok) throw new Error();
+      setCampaignPlanMessage(`Thanks! We've received your request for the ${plan.label} plan. Our team will call you shortly.`);
+    } catch {
+      setCampaignPlanMessage('Could not send your request. Please try again in a minute.');
+    } finally {
+      setCampaignPlanSending('');
+    }
+  };
 
   const handleUpgrade = async (tier: PlanTier) => {
     if (paymentInProgressRef.current) return;
@@ -1554,6 +1586,58 @@ const Dashboard: React.FC = () => {
                         }`}
                       >
                         {isActiveTier(tier.value) ? 'Current Plan' : loadingTier === tier.value ? 'Processing...' : 'Upgrade'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <h2 className="mt-10 text-2xl font-black text-slate-950">Social Media Marketing Plans</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
+              </p>
+              {campaignPlanMessage && (
+                <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm font-semibold text-teal-800">{campaignPlanMessage}</div>
+              )}
+              <div className="mt-6 overflow-x-auto">
+                <div className="grid min-w-[800px] grid-cols-[220px_repeat(3,1fr)] gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200">
+                  <div className="bg-white p-4" />
+                  {CAMPAIGN_PLANS.map((plan) => (
+                    <div key={plan.value} className={`relative bg-white p-4 text-center ${plan.mostPopular ? 'ring-2 ring-[#0AA6A6]' : ''}`}>
+                      {plan.mostPopular && (
+                        <span className="absolute left-1/2 top-2 -translate-x-1/2 rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">
+                          Most Popular
+                        </span>
+                      )}
+                      <p className="mt-3 text-lg font-black text-slate-950">{plan.label}</p>
+                      <p className="mt-1 text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
+                    </div>
+                  ))}
+
+                  {CAMPAIGN_FEATURE_ROWS.map((row) => (
+                    <React.Fragment key={row.label}>
+                      <div className="bg-white p-4 text-sm font-semibold text-slate-700">{row.label}</div>
+                      {CAMPAIGN_PLANS.map((plan) => (
+                        <div key={`${row.label}-${plan.value}`} className="bg-white p-4 text-center text-sm text-slate-700">
+                          {row.render(plan)}
+                        </div>
+                      ))}
+                    </React.Fragment>
+                  ))}
+
+                  <div className="bg-white p-4" />
+                  {CAMPAIGN_PLANS.map((plan) => (
+                    <div key={`${plan.value}-price`} className="bg-white p-4 text-center">
+                      <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
+                      <button
+                        type="button"
+                        disabled={Boolean(campaignPlanSending)}
+                        onClick={() => requestCampaignPlan(plan)}
+                        className={`mt-3 w-full rounded-lg px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                          plan.mostPopular ? 'bg-[#0AA6A6] text-white hover:bg-[#088f8f]' : 'border border-[#0AA6A6] text-[#0AA6A6] hover:bg-teal-50'
+                        }`}
+                      >
+                        {campaignPlanSending === plan.value ? 'Sending...' : 'Request this plan'}
                       </button>
                     </div>
                   ))}
