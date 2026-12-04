@@ -588,7 +588,7 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
 // Shared by the builder's tab and the admin list: save / loadDraft decide
 // which API is used. Dates and area: only before the ad starts. Budget and
 // days: only before paying. Ad text: any time (a running ad is updated).
-type EditCampaignShape = Pick<AdCampaign, '_id' | 'projectName' | 'platforms' | 'status' | 'dailyBudget' | 'days' | 'startDate' | 'radiusKm' | 'headline' | 'primaryText' | 'description' | 'offer' | 'meta' | 'google'>;
+type EditCampaignShape = Pick<AdCampaign, '_id' | 'projectName' | 'platforms' | 'status' | 'mode' | 'pricing' | 'dailyBudget' | 'days' | 'startDate' | 'radiusKm' | 'headline' | 'primaryText' | 'description' | 'offer' | 'meta' | 'google'>;
 export const EditCampaignModal: React.FC<{
   campaign: EditCampaignShape;
   minDailyBudget?: number; minDays?: number; maxDays?: number;
@@ -609,7 +609,16 @@ export const EditCampaignModal: React.FC<{
   const [error, setError] = useState('');
   const [info, setInfo] = useState(!launched && startIso < today ? 'The old start date has passed, so it is set to today. Change it if you like.' : '');
   const set = (o: Partial<typeof form>) => setForm((f) => ({ ...f, ...o }));
-  const end = new Date(new Date(form.startDate).getTime() + form.days * 86400000);
+  const DAY = 86400000;
+  const addDays = (iso: string, n: number) => new Date(new Date(iso).getTime() + n * DAY).toISOString().slice(0, 10);
+  const endIso = addDays(form.startDate, form.days);
+  // After payment the paid ad budget is spread over the chosen days.
+  const paidBudget = !canBudget && campaign.mode === 'managed' ? campaign.pricing?.adBudget || 0 : 0;
+  const dailyShown = paidBudget ? Math.floor(paidBudget / Math.max(1, form.days)) : form.dailyBudget;
+  const setEnd = (iso: string) => {
+    const days = Math.round((new Date(iso).getTime() - new Date(form.startDate).getTime()) / DAY);
+    if (days >= 1) set({ days });
+  };
   const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
 
   const refill = async () => {
@@ -624,8 +633,8 @@ export const EditCampaignModal: React.FC<{
   const submit = async () => {
     setBusy(true); setError('');
     const body: Record<string, unknown> = { headline: form.headline, primaryText: form.primaryText, description: form.description, offer: form.offer };
-    if (!launched) { body.startDate = form.startDate; body.radiusKm = form.radiusKm; }
-    if (canBudget) { body.days = form.days; body.dailyBudget = form.dailyBudget; }
+    if (!launched) { body.startDate = form.startDate; body.endDate = endIso; body.radiusKm = form.radiusKm; }
+    if (canBudget) { body.dailyBudget = form.dailyBudget; }
     try {
       const data = await save(body);
       onSaved(data.campaign);
@@ -650,8 +659,13 @@ export const EditCampaignModal: React.FC<{
         <section className="grid gap-3 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1 block font-bold text-slate-800">Start date</span>
-            <input type="date" value={form.startDate} min={today} disabled={launched} onChange={(e) => set({ startDate: e.target.value })} className={input} />
-            <span className="text-xs text-slate-500">Ends {end.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+            <input type="date" value={form.startDate} min={today} disabled={launched} onChange={(e) => e.target.value && set({ startDate: e.target.value })} className={input} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-bold text-slate-800">End date</span>
+            <input type="date" value={endIso} min={addDays(form.startDate, minDays)} max={addDays(form.startDate, maxDays)} disabled={launched}
+              onChange={(e) => e.target.value && setEnd(e.target.value)} className={input} />
+            <span className="text-xs text-slate-500">{form.days} day{form.days === 1 ? '' : 's'}</span>
           </label>
           <label className="block">
             <span className="mb-1 block font-bold text-slate-800">Show within (km)</span>
@@ -659,7 +673,7 @@ export const EditCampaignModal: React.FC<{
           </label>
           <label className="block">
             <span className="mb-1 block font-bold text-slate-800">Daily budget (₹)</span>
-            <input type="number" min={minDailyBudget} value={form.dailyBudget} disabled={!canBudget} onChange={(e) => set({ dailyBudget: Number(e.target.value) || 0 })} className={input} />
+            <input type="number" min={minDailyBudget} value={canBudget ? form.dailyBudget : dailyShown} disabled={!canBudget} onChange={(e) => set({ dailyBudget: Number(e.target.value) || 0 })} className={input} />
           </label>
           <label className="block">
             <span className="mb-1 block font-bold text-slate-800">Number of days</span>
@@ -668,7 +682,11 @@ export const EditCampaignModal: React.FC<{
         </section>
         <p className="mt-1 text-xs text-slate-500">
           {launched ? 'The ad has started, so dates and area are fixed. ' : ''}
-          {canBudget ? 'Changing budget or days changes the amount to pay.' : 'Budget and days are fixed after payment.'}
+          {canBudget
+            ? 'Changing budget, days or end date changes the amount to pay.'
+            : paidBudget
+              ? `Paid ad budget ₹${paidBudget.toLocaleString('en-IN')} is spread over the dates: ₹${dailyShown.toLocaleString('en-IN')}/day.${dailyShown < minDailyBudget ? ` Minimum is ₹${minDailyBudget}/day – choose an earlier end date.` : ''}`
+              : 'Daily budget is fixed after payment.'}
         </p>
 
         <section className="mt-4 space-y-2">

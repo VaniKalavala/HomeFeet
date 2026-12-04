@@ -55,7 +55,7 @@ const SETUP_ROWS: [string, string][] = [
   ['googleConnect', 'Phase 3 · Builders connect Google Ads']
 ];
 
-const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onChanged }) => {
+const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Record<string, number> }> = ({ c, onChanged, pricing }) => {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [manual, setManual] = useState<Record<string, Record<string, string>>>({
@@ -209,7 +209,7 @@ Reason (for the record):`,
       </div>
 
       {editing && (
-        <EditCampaignModal campaign={c as any}
+        <EditCampaignModal campaign={c as any} minDailyBudget={pricing?.minDailyBudget} minDays={pricing?.minDays} maxDays={pricing?.maxDays}
           save={(body) => call(`/${c._id}/edit`, 'POST', body)}
           loadDraft={async () => (await call(`/${c._id}/draft`)).draft}
           onClose={() => setEditing(false)}
@@ -349,7 +349,7 @@ const AdminAdCampaigns: React.FC = () => {
 
       {!campaigns ? <p className="text-sm text-slate-500">Loading…</p>
         : campaigns.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">No campaign requests yet. Builders request them with "Promote" on their projects.</p>
-        : campaigns.map((c) => <CampaignRow key={c._id} c={c} onChanged={load} />)}
+        : campaigns.map((c) => <CampaignRow key={c._id} c={c} onChanged={load} pricing={setup?.pricing} />)}
     </div>
   );
 };

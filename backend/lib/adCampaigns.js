@@ -406,19 +406,39 @@ const editCampaign = async (campaign, input = {}) => {
     }
   }
 
-  // Budget and days: only before paying (the price changes).
+  // Budget and days (or end date). Before paying: the price changes. After
+  // paying: the paid ad budget is spread over the new number of days.
   const p = pricing();
-  if (has('dailyBudget') || has('days')) {
-    const dailyBudget = has('dailyBudget') ? Math.round(Number(input.dailyBudget) || 0) : campaign.dailyBudget;
-    const days = has('days') ? Math.round(Number(input.days) || 0) : campaign.days;
+  if (has('dailyBudget') || has('days') || (has('endDate') && input.endDate)) {
+    let days = has('days') ? Math.round(Number(input.days) || 0) : campaign.days;
+    if (has('endDate') && input.endDate) {
+      const end = new Date(input.endDate);
+      if (Number.isNaN(end.getTime())) throw httpError('Choose a valid end date.');
+      const start = new Date(new Date(campaign.startDate || Date.now()).toISOString().slice(0, 10));
+      days = Math.round((new Date(end.toISOString().slice(0, 10)) - start) / DAY_MS);
+      if (days < 1) throw httpError('The end date must be after the start date.');
+    }
+    let dailyBudget = has('dailyBudget') ? Math.round(Number(input.dailyBudget) || 0) : campaign.dailyBudget;
     if (dailyBudget !== campaign.dailyBudget || days !== campaign.days) {
-      if (campaign.status !== 'awaiting_payment') throw httpError('Budget and days cannot change after payment. Start a new campaign to add more.');
-      if (dailyBudget < p.minDailyBudget) throw httpError(`Daily budget must be at least Rs ${p.minDailyBudget}.`);
+      if (launched) throw httpError('The dates cannot change after the ad has started. Pause it, or start a new campaign.');
       if (days < p.minDays || days > p.maxDays) throw httpError(`Run the campaign for ${p.minDays} to ${p.maxDays} days.`);
-      Object.assign(campaign, { dailyBudget, days, pricing: quote({ mode: campaign.mode, dailyBudget, days }) });
-      campaign.payment = { status: campaign.pricing.total > 0 ? 'created' : 'not_required', orderId: '', paymentId: '', paidAt: null };
-      if (campaign.pricing.total === 0) campaign.status = 'in_review';
-      changed.push('budget');
+      if (campaign.status === 'awaiting_payment') {
+        if (dailyBudget < p.minDailyBudget) throw httpError(`Daily budget must be at least Rs ${p.minDailyBudget}.`);
+        Object.assign(campaign, { dailyBudget, days, pricing: quote({ mode: campaign.mode, dailyBudget, days }) });
+        campaign.payment = { status: campaign.pricing.total > 0 ? 'created' : 'not_required', orderId: '', paymentId: '', paidAt: null };
+        if (campaign.pricing.total === 0) campaign.status = 'in_review';
+        changed.push('budget');
+      } else {
+        if (dailyBudget !== campaign.dailyBudget) throw httpError('The daily budget cannot change after payment. Change the end date to spread the same budget over more or fewer days.');
+        if (campaign.mode === 'managed' && campaign.pricing?.adBudget) {
+          dailyBudget = Math.floor(campaign.pricing.adBudget / days);
+          if (dailyBudget < p.minDailyBudget) {
+            throw httpError(`The paid ad budget (Rs ${campaign.pricing.adBudget}) over ${days} days is only Rs ${dailyBudget}/day; the minimum is Rs ${p.minDailyBudget}/day. Choose an earlier end date.`);
+          }
+        }
+        Object.assign(campaign, { dailyBudget, days });
+        changed.push('dates');
+      }
     }
   }
   if (!changed.length) throw httpError('Nothing was changed.');
