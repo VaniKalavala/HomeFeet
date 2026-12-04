@@ -82,7 +82,8 @@ const leadFormQuestions = (property) => {
 const createLeadForm = async (pageId, token, campaign, property) => {
   const pToken = await pageToken(pageId, token);
   const form = await call('POST', `${pageId}/leadgen_forms`, {
-    name: `HomeFeet - ${campaign.projectName} - ${String(campaign._id).slice(-6)}`,
+    // Form names must be unique per Page; a retried launch gets a new one.
+    name: `HomeFeet - ${campaign.projectName} - ${String(campaign._id).slice(-6)} - ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
     questions: leadFormQuestions(property),
     privacy_policy: { url: privacyUrl(), link_text: 'Privacy policy' },
     follow_up_action_url: campaign.landingUrl || SITE(),
