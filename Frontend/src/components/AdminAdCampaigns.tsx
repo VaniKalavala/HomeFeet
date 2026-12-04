@@ -167,7 +167,17 @@ A new Facebook/Instagram campaign is created for ${rupees(c.dailyBudget)}/day ×
 Reason (for the record):`,
               'Deleted in Ads Manager by mistake'
             );
-            if (reason !== null) run('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason }));
+            if (reason === null) return;
+            const lastForm = c.meta?.formId || '';
+            const formId = c.platforms.includes('meta') ? window.prompt(
+              'Lead form for the new Facebook/Instagram ad:\n\n'
+              + (lastForm ? `• Keep ${lastForm} to reuse the previous form\n` : '')
+              + '• Or paste another form ID (Meta Business Suite → Instant forms → the form → its ID)\n'
+              + '• Or clear the box to create a new form',
+              lastForm
+            ) : '';
+            if (formId === null) return;
+            run('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason, formId: formId.trim() }));
           }} className={`${btn} bg-green-600 text-white`}>{busy === 'relaunch' ? 'Launching…' : 'Launch again'}</button>
         )}
         {c.links?.meta && (

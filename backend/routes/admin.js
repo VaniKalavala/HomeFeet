@@ -773,7 +773,7 @@ const adCampaignAction = (fn) => async (req, res) => {
 // body.manual = { meta: { campaignId, formId, adId }, google: { campaignId } } to
 // launch by hand; without it HomeFeet creates the ads through the APIs.
 router.post('/ad-campaigns/:id/launch', isAdmin, adCampaignAction((c, b) => adCampaigns.launchCampaign(c, { manual: b.manual })));
-router.post('/ad-campaigns/:id/relaunch', isAdmin, adCampaignAction((c, b) => adCampaigns.relaunchCampaign(c, { reason: b.reason })));
+router.post('/ad-campaigns/:id/relaunch', isAdmin, adCampaignAction((c, b) => adCampaigns.relaunchCampaign(c, { reason: b.reason, formId: b.formId })));
 router.post('/ad-campaigns/:id/reject', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.rejectCampaign(c, b.reason) })));
 router.post('/ad-campaigns/:id/pause', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, false)));
 router.post('/ad-campaigns/:id/resume', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, true)));

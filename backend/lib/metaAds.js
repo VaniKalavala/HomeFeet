@@ -92,6 +92,19 @@ const createLeadForm = async (pageId, token, campaign, property) => {
   return form.id;
 };
 
+// An existing instant form can be reused if it belongs to this Page and is active.
+const checkLeadForm = async (formId, pageId, token) => {
+  let form;
+  try {
+    form = await call('GET', String(formId).trim(), { fields: 'id,name,status,page{id}' }, await pageToken(pageId, token));
+  } catch (err) {
+    throw new Error(`Lead form ${formId} cannot be used (${err.message}). Check the form ID in Instant forms, or leave it empty to create a new form.`);
+  }
+  if (form.page?.id && String(form.page.id) !== String(pageId)) throw new Error(`Lead form ${formId} belongs to another Facebook Page. Use a form of the Page the ad runs on.`);
+  if (form.status && form.status !== 'ACTIVE') throw new Error(`Lead form "${form.name || formId}" is ${String(form.status).toLowerCase()}. Restore it in Instant forms, or use another form.`);
+  return form.id || String(formId).trim();
+};
+
 // Create and start the whole campaign. budgetShare: INR per day for Meta.
 const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) => {
   const { token, adAccountId, pageId } = creds;
@@ -100,7 +113,8 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
   const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)}`;
   const ids = {};
   ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
-  ids.formId = await createLeadForm(pageId, token, campaign, property);
+  // Launched again with an existing form: use it; otherwise make a new one.
+  ids.formId = campaign.meta?.formId ? await checkLeadForm(campaign.meta.formId, pageId, token) : await createLeadForm(pageId, token, campaign, property);
   // Make sure this Page sends its form entries to HomeFeet (instant leads).
   await subscribePageToLeads(pageId, token).catch((err) => console.error('[meta] page leads subscribe:', err.message));
   ids.campaignId = (await call('POST', `${act}/campaigns`, {

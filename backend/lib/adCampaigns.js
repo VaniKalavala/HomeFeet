@@ -257,7 +257,8 @@ const launchCampaign = async (campaign, { manual } = {}) => {
 // keep the old ids in history, switch the old campaign off (if it still
 // exists), and launch a new one for the same budget and number of days.
 const RELAUNCHABLE = ['live', 'paused', 'ended'];
-const relaunchCampaign = async (campaign, { reason } = {}) => {
+// formId: reuse this lead form ('' = create a new one).
+const relaunchCampaign = async (campaign, { reason, formId } = {}) => {
   if (!RELAUNCHABLE.includes(campaign.status)) throw httpError('Only a launched campaign can be launched again.');
   if (!campaign.platforms.some((p) => campaign[p]?.campaignId)) throw httpError('This campaign was never created on Facebook/Google. Use "Approve & launch" instead.');
   for (const platform of campaign.platforms) {
@@ -272,7 +273,8 @@ const relaunchCampaign = async (campaign, { reason } = {}) => {
     at: new Date(), startDate: campaign.startDate, endDate: campaign.endDate, reason: String(reason || '').slice(0, 200),
     meta: plain(campaign.meta), google: plain(campaign.google)
   }];
-  campaign.meta = {};
+  const reuseForm = String(formId || '').replace(/\D/g, '');
+  campaign.meta = reuseForm ? { formId: reuseForm } : {};
   campaign.google = {};
   campaign.startDate = null; // freshDates: starts now, same number of days
   campaign.status = 'in_review';
