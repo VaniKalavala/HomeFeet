@@ -108,7 +108,9 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
     status: 'PAUSED',
     buying_type: 'AUCTION',
     special_ad_categories: housing ? ['HOUSING'] : [],
-    special_ad_category_country: housing ? ['IN'] : undefined
+    special_ad_category_country: housing ? ['IN'] : undefined,
+    // Budget is set on the ad set (not the campaign); Meta now requires this flag.
+    is_adset_budget_sharing_enabled: false
   }, token)).id;
 
   const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
