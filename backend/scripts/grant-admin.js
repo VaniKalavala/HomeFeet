@@ -9,12 +9,17 @@ const TARGETS = [
   { email: 'vanikalavala@inventorheads.com', firstName: 'Vani', lastName: 'Kalavala' },
   { email: 'ashokreddy@inventorheads.com', firstName: 'Ashok', lastName: 'Reddy' }
 ];
-const NEW_PASSWORD = 'HomeFeet@2026';
+// Run: ADMIN_NEW_PASSWORD='<a strong password>' node scripts/grant-admin.js
+// (MONGODB_URI from backend/.env). Nothing secret is kept in this file.
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+const NEW_PASSWORD = process.env.ADMIN_NEW_PASSWORD;
+if (!NEW_PASSWORD || NEW_PASSWORD.length < 12) {
+  console.error('Set ADMIN_NEW_PASSWORD (12+ characters) to run this script.');
+  process.exit(1);
+}
 
 const run = async () => {
-  await mongoose.connect(
-    'mongodb+srv://HomeFeet_db:J7N6VOFOspRrcBEL@cluster0.ztld8k3.mongodb.net/homefeet?retryWrites=true&w=majority&appName=Cluster0'
-  );
+  await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI);
 
   const passwordHash = await bcrypt.hash(NEW_PASSWORD, 10);
 
