@@ -100,7 +100,7 @@ const Dashboard: React.FC = () => {
   const paymentInProgressRef = useRef(false);
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => (new URLSearchParams(window.location.search).get('adsConnect') ? 'adCampaigns' : 'posted')
   );
@@ -133,7 +133,7 @@ const Dashboard: React.FC = () => {
   const canPromote = (propertyId: string) =>
     isAdmin || campaignPlan.admin || (campaignPlan.active && (campaignPlan.projectIds.includes(String(propertyId)) || campaignPlan.projectIds.length < Number(campaignPlan.limit || 0)));
   const showCampaignPlans = (note: string) => {
-    setActiveTab('subscription');
+    setActiveTab('socialMedia');
     setCampaignPlanMessage(note);
     setTimeout(() => document.getElementById('social-media-plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
   };
@@ -883,6 +883,17 @@ const Dashboard: React.FC = () => {
             >
               Subscription Plans
             </button>
+            {(isAdmin || ['owner', 'mediator', 'builder'].includes(accountType)) && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('socialMedia')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'socialMedia' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Social Media Marketing Plans
+              </button>
+            )}
             {activeTab === 'posted' && (
               <button
                 type="button"
@@ -1653,8 +1664,12 @@ const Dashboard: React.FC = () => {
                   ))}
                 </div>
               </div>
+            </div>
+          )}
 
-              <h2 id="social-media-plans" className="mt-10 scroll-mt-24 text-2xl font-black text-slate-950">Social Media Marketing Plans</h2>
+          {activeTab === 'socialMedia' && (isAdmin || ['owner', 'mediator', 'builder'].includes(accountType)) && (
+            <div>
+              <h1 id="social-media-plans" className="scroll-mt-24 text-2xl font-black text-slate-950">Social Media Marketing Plans</h1>
               <p className="mt-1 text-sm text-slate-600">
                 We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
               </p>
