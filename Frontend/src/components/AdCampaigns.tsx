@@ -33,6 +33,7 @@ export type AdCampaign = {
   launchMethod?: string;
   meta: PlatformResult;
   google: PlatformResult;
+  links?: { meta?: string; metaAd?: string; google?: string };
   leadCount: number;
   createdAt: string;
 };
@@ -864,6 +865,8 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                     <BarChart3 className="h-3.5 w-3.5" /> See the leads
                   </button>
                 )}
+                {c.links?.meta && <a href={c.links.meta} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><ExternalLink className="h-3 w-3" /> Open in Facebook Ads Manager</a>}
+                {c.links?.google && <a href={c.links.google} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><ExternalLink className="h-3 w-3" /> Open in Google Ads</a>}
                 {c.imageUrl && <a href={c.imageUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-slate-500 hover:underline"><ExternalLink className="h-3 w-3" /> Ad image</a>}
                 {c.videoUrl && <a href={c.videoUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-slate-500 hover:underline"><ExternalLink className="h-3 w-3" /> Ad video</a>}
               </div>

@@ -101,7 +101,8 @@ router.post('/upload', requireUser, (req, res) => {
 
 router.get('/campaigns', requireUser, async (req, res) => {
   try {
-    res.json({ campaigns: await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean() });
+    const list = await ads.withAdLinks(await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean());
+    res.json({ campaigns: list.map((c) => (c.mode === 'own_account' ? c : { ...c, links: {} })) });
   } catch (err) { send(res, err); }
 });
 

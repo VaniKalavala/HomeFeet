@@ -753,7 +753,7 @@ router.get('/ad-campaigns', isAdmin, async (req, res) => {
     const campaigns = await AdCampaign.find(q).sort({ createdAt: -1 }).limit(300).lean();
     const owners = await User.find({ _id: { $in: [...new Set(campaigns.map((c) => c.ownerUserId))] } }).select('firstName lastName phone email').lean().catch(() => []);
     const byId = Object.fromEntries(owners.map((u) => [String(u._id), u]));
-    res.json({ campaigns: campaigns.map((c) => ({ ...c, owner: byId[c.ownerUserId] || null })) });
+    res.json({ campaigns: (await adCampaigns.withAdLinks(campaigns)).map((c) => ({ ...c, owner: byId[c.ownerUserId] || null })) });
   } catch (error) {
     console.error('Error loading ad campaigns:', error);
     res.status(500).json({ error: 'Failed to load ad campaigns' });

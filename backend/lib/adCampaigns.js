@@ -65,6 +65,28 @@ const credsFor = async (campaign, platform) => {
   return r.googleAutomatic.length ? null : googleManaged();
 };
 
+// Links to open each created campaign in Ads Manager / Google Ads.
+// campaigns: plain objects (lean). Returns them with a links field.
+const withAdLinks = async (campaigns) => {
+  const own = campaigns.filter((c) => c.mode === 'own_account');
+  const conns = own.length ? await AdConnection.find({ userId: { $in: [...new Set(own.map((c) => c.ownerUserId))] } }).lean() : [];
+  const connOf = (c, platform) => conns.find((x) => x.userId === c.ownerUserId && x.platform === platform);
+  return campaigns.map((c) => {
+    const links = {};
+    if (c.meta?.campaignId) {
+      const act = (c.mode === 'own_account' ? connOf(c, 'meta')?.adAccountId : metaManaged().adAccountId) || '';
+      const q = new URLSearchParams({ ...(act ? { act: act.replace(/^act_/, '') } : {}), selected_campaign_ids: c.meta.campaignId });
+      links.meta = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?${q}`;
+      if (c.meta.adId) links.metaAd = `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ ...(act ? { act: act.replace(/^act_/, '') } : {}), selected_ad_ids: c.meta.adId })}`;
+    }
+    if (c.google?.campaignId) {
+      const cid = (c.mode === 'own_account' ? connOf(c, 'google')?.adAccountId : googleManaged().customerId) || '';
+      links.google = `https://ads.google.com/aw/adgroups?${new URLSearchParams({ campaignId: c.google.campaignId, ...(cid ? { __c: cid } : {}) })}`;
+    }
+    return { ...c, links };
+  });
+};
+
 // ---------- Create a request ----------
 const createCampaign = async ({ userId, propertyId, input }) => {
   const property = await Property.findById(propertyId);
@@ -473,5 +495,5 @@ const endCampaign = async (campaign) => {
 
 module.exports = {
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks
 };
