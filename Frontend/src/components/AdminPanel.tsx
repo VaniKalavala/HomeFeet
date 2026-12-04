@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Check, Eye, FileText, Filter, Mail, MapPin, MessageCircle, Pencil, Phone, RefreshCw, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, RefreshCw, Search, Star, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
@@ -1066,6 +1066,14 @@ const AdminPanel: React.FC = () => {
     }
   };
   const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns'>('properties');
+  // Ad campaigns waiting for review, for the count on the Ad Campaigns tab.
+  const [adReviewCount, setAdReviewCount] = useState(0);
+  useEffect(() => {
+    fetch(`${API_BASE}/admin/ad-campaigns?status=in_review`, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } })
+      .then((r) => (r.ok ? r.json() : { campaigns: [] }))
+      .then((d) => setAdReviewCount((d.campaigns || []).length))
+      .catch(() => {});
+  }, [activeAdminPage === 'adCampaigns']); // eslint-disable-line react-hooks/exhaustive-deps
   const [activeMembershipTab, setActiveMembershipTab] = useState('all');
   const [activeMembershipTypeTab, setActiveMembershipTypeTab] = useState('all');
   const [adminLoadError, setAdminLoadError] = useState('');
@@ -2175,34 +2183,40 @@ const AdminPanel: React.FC = () => {
           </div>
         </div>
 
-        <div className="mb-6 grid gap-3 rounded-lg bg-white p-3 shadow-sm md:grid-cols-11">
-          {[
-            { key: 'properties', label: 'Property Approval' },
-            { key: 'builders', label: 'Builder Verification' },
-            { key: 'builderContacts', label: 'Builder Contacts' },
-            { key: 'membership', label: 'Membership Access' },
-            { key: 'whatsapp', label: 'WhatsApp Intake' },
-            { key: 'testimonials', label: 'Testimonials' },
-            { key: 'inquiries', label: 'Contact Inquiries' },
-            { key: 'loginHistory', label: 'Login History' },
-            { key: 'ownerContactAccess', label: 'Owner Contact Access' },
-            { key: 'plans', label: 'Subscription Plans' },
-            { key: 'adCampaigns', label: 'Ad Campaigns' }
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveAdminPage(tab.key as typeof activeAdminPage)}
-              className={`rounded-lg px-4 py-3 text-sm font-semibold transition ${
-                activeAdminPage === tab.key
-                  ? 'bg-slate-950 text-white shadow-sm'
-                  : 'bg-slate-50 text-slate-700 hover:bg-teal-50 hover:text-teal-700'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {/* Section tabs: icon, short name and a count of items waiting */}
+        <nav aria-label="Admin sections" className="mb-6 flex flex-wrap gap-x-6 rounded-lg border border-slate-200 bg-white px-4 shadow-sm">
+          {([
+            { key: 'properties', label: 'Property Approval', icon: ClipboardCheck, count: properties.filter((p) => p.status === 'pending').length },
+            { key: 'builders', label: 'Builders', icon: BadgeCheck, count: users.filter((u) => u.accountType === 'builder' && u.builderVerificationStatus === 'pending').length },
+            { key: 'builderContacts', label: 'Builder Contacts', icon: Building2, count: 0 },
+            { key: 'membership', label: 'Membership', icon: Users, count: 0 },
+            { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, count: Number(whatsAppIntake?.counts?.totalPending || 0) },
+            { key: 'testimonials', label: 'Testimonials', icon: Star, count: testimonials.filter((t) => t.status === 'pending').length },
+            { key: 'inquiries', label: 'Inquiries', icon: Mail, count: inquiries.filter((q) => (q.status || 'new') === 'new').length },
+            { key: 'loginHistory', label: 'Logins', icon: History, count: 0 },
+            { key: 'ownerContactAccess', label: 'Owner Access', icon: KeyRound, count: 0 },
+            { key: 'plans', label: 'Plans', icon: CreditCard, count: 0 },
+            { key: 'adCampaigns', label: 'Ad Campaigns', icon: Megaphone, count: adReviewCount }
+          ] as const).map((tab) => {
+            const active = activeAdminPage === tab.key;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveAdminPage(tab.key)}
+                aria-current={active ? 'page' : undefined}
+                className={`-mb-px inline-flex min-h-[3.25rem] items-center gap-2 border-b-[3px] px-0.5 text-sm font-bold transition ${
+                  active ? 'border-teal-600 text-slate-950' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
+                }`}
+              >
+                <Icon className={`h-4 w-4 ${active ? 'text-teal-600' : 'text-slate-400'}`} />
+                {tab.label}
+                {tab.count > 0 && <span className="rounded-full bg-amber-100 px-2 text-xs font-black text-amber-800">{tab.count}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Filters */}
         <div className={`${activeAdminPage === 'properties' ? 'block' : 'hidden'} bg-white rounded-lg shadow-sm p-6 mb-6`}>
