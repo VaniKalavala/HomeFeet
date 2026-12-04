@@ -1674,7 +1674,7 @@ const Dashboard: React.FC = () => {
                 We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
               </p>
               {campaignPlan.active && !campaignPlan.admin && (
-                <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border-2 border-teal-500 bg-gradient-to-r from-teal-50 to-emerald-50 p-4 shadow-sm">
+                <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
                   <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-600 text-white"><Check className="h-6 w-6" /></span>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold uppercase tracking-wide text-teal-700">Your active plan</p>
