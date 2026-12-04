@@ -1449,6 +1449,25 @@ const AdminPanel: React.FC = () => {
     }
   };
 
+  // Social Media Marketing plan (unlocks Promote for 1 / 2 / 3 projects), switched on or off by hand.
+  const setUserCampaignPlan = async (user: any, tier: 'monthly' | 'quarterly' | 'halfYearly' | 'none') => {
+    const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone;
+    const label = { monthly: 'Monthly (1 project, 30 days)', quarterly: 'Quarterly (2 projects, 90 days)', halfYearly: 'Half-Yearly (3 projects, 180 days)', none: '' }[tier];
+    if (!window.confirm(tier === 'none' ? `Switch off the Social Media Marketing plan for ${name}?` : `Give ${name} the ${label} Social Media Marketing plan? If a plan is running, the time is added to it.`)) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/users/${user._id}/campaign-plan`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update the plan');
+      setUsers((prev) => prev.map((item) => (item._id === user._id ? { ...item, campaignPlan: data.campaignPlan } : item)));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to update the plan');
+    }
+  };
+
   const extendMembershipAccess = async (user: any, plan: '3_months' | '6_months' | '12_months') => {
     const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone;
     const confirmed = window.confirm(`Extend membership for ${name} with ${plan.replace('_', ' ')} access?`);
@@ -2962,6 +2981,33 @@ const AdminPanel: React.FC = () => {
                       <p className="mt-1 text-xs font-semibold text-blue-700">
                         Properties listed: {user.propertyListingCount ?? 0}
                       </p>
+                      {(() => {
+                        const cp = user.campaignPlan || {};
+                        const on = cp.tier && cp.tier !== 'none' && cp.expiresAt && new Date(cp.expiresAt) > new Date();
+                        const names: Record<string, string> = { monthly: 'Monthly', quarterly: 'Quarterly', halfYearly: 'Half-Yearly' };
+                        const limits: Record<string, number> = { monthly: 1, quarterly: 2, halfYearly: 3 };
+                        return (
+                          <div className="mt-2 rounded-md bg-slate-50 p-2">
+                            <p className={`text-xs font-semibold ${on ? 'text-teal-700' : 'text-gray-500'}`}>
+                              Social Media plan: {on
+                                ? `${names[cp.tier]}, ${(cp.projectIds || []).length}/${limits[cp.tier]} projects, till ${new Date(cp.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
+                                : 'none'}
+                            </p>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {(['monthly', 'quarterly', 'halfYearly'] as const).map((tier) => (
+                                <button key={tier} type="button" onClick={() => setUserCampaignPlan(user, tier)} className="rounded border border-teal-600 px-2 py-0.5 text-[11px] font-semibold text-teal-700 hover:bg-teal-50">
+                                  +{names[tier]}
+                                </button>
+                              ))}
+                              {on && (
+                                <button type="button" onClick={() => setUserCampaignPlan(user, 'none')} className="rounded border border-red-300 px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-50">
+                                  Switch off
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex shrink-0 flex-col gap-2">
                       <button

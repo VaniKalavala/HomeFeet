@@ -131,7 +131,7 @@ export interface CampaignPlan {
 export const CAMPAIGN_PLANS: CampaignPlan[] = [
   { value: 'monthly', label: 'Monthly', price: 15000, months: 1, projects: '1 project', platforms: 'Facebook + Instagram', creatives: '1 design + 1 video for the month', radius: 'Up to 10 km', leadDelivery: 'Dashboard + Google Sheet', report: 'End of month', manager: false },
   { value: 'quarterly', label: 'Quarterly', price: 30000, months: 3, mostPopular: true, projects: 'Up to 2 projects', platforms: 'Facebook + Instagram + Google', creatives: '3 designs + 1 video for the 3 months', radius: 'Up to 25 km', leadDelivery: 'Sheet + instant WhatsApp alert', report: 'Every month', manager: false },
-  { value: 'halfYearly', label: 'Half-Yearly', price: 60000, months: 6, projects: 'Up to 5 projects', platforms: 'Facebook + Instagram + Google', creatives: '6 designs + 3 videos for the 6 months', radius: 'City-wide', leadDelivery: 'Sheet + instant WhatsApp alert', report: 'Monthly + quarterly review call', manager: true }
+  { value: 'halfYearly', label: 'Half-Yearly', price: 60000, months: 6, projects: 'Up to 3 projects', platforms: 'Facebook + Instagram + Google', creatives: '6 designs + 3 videos for the 6 months', radius: 'City-wide', leadDelivery: 'Sheet + instant WhatsApp alert', report: 'Monthly + quarterly review call', manager: true }
 ];
 
 const yesNo = (v: boolean) => (v ? <Check className="mx-auto h-4 w-4 text-teal-600" /> : <X className="mx-auto h-4 w-4 text-slate-300" />);

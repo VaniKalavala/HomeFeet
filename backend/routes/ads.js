@@ -11,6 +11,7 @@ const AdCampaign = require('../models/AdCampaign');
 const AdConnection = require('../models/AdConnection');
 const ads = require('../lib/adCampaigns');
 const connect = require('../lib/adConnect');
+const campaignPlans = require('../lib/campaignPlans');
 const { ingestMetaLead, ingestGoogleLead } = require('../lib/adLeads');
 const { pricing, readiness, env, SITE, API_ORIGIN } = require('../lib/adsConfig');
 
@@ -99,6 +100,19 @@ router.post('/upload', requireUser, (req, res) => {
   });
 });
 
+// ---------- Social Media Marketing plan (unlocks Promote) ----------
+router.get('/plan', requireUser, (req, res) => {
+  res.json({ plan: campaignPlans.planStatus(req.user) });
+});
+router.post('/plan/order', requireUser, async (req, res) => {
+  try { res.json(await campaignPlans.createOrder(req.user, String(req.body?.tier || ''))); } catch (err) {
+    send(res, err.response?.data?.error?.description ? Object.assign(new Error(err.response.data.error.description), { status: 502 }) : err);
+  }
+});
+router.post('/plan/verify', requireUser, async (req, res) => {
+  try { res.json({ plan: await campaignPlans.verifyPayment(req.user, req.body || {}) }); } catch (err) { send(res, err); }
+});
+
 router.get('/campaigns', requireUser, async (req, res) => {
   try {
     const list = await ads.withAdLinks(await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean());
@@ -110,7 +124,10 @@ router.post('/campaigns', requireUser, async (req, res) => {
   try {
     const property = await Property.findById(req.body?.propertyId).catch(() => null);
     if (!ownsProperty(req.user, property)) return res.status(404).json({ error: 'Project not found' });
+    // The Social Media Marketing plan decides how many projects can be promoted.
+    const newSlot = campaignPlans.checkProject(req.user, property._id);
     const campaign = await ads.createCampaign({ userId: String(property.userId || req.user._id), propertyId: property._id, input: req.body || {} });
+    if (newSlot) await campaignPlans.useProjectSlot(req.user, property._id);
     res.json({ campaign });
   } catch (err) { send(res, err); }
 });

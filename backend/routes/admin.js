@@ -43,6 +43,7 @@ const hyderabadBuilderContacts = require('../data/hyderabadBuilderContacts');
 const mumbaiBuilderContacts = require('../data/mumbaiBuilderContacts');
 const { OWNER_PLAN_TIERS } = require('../config/ownerPlans');
 
+const campaignPlans = require('../lib/campaignPlans');
 const router = express.Router();
 
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || '9014011885,7416995503')
@@ -1363,6 +1364,21 @@ router.delete('/users/:id/membership', isAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error deleting membership:', error);
     res.status(500).json({ error: 'Failed to delete membership' });
+  }
+});
+
+// Switch a user's Social Media Marketing plan on (or add time), or off: { tier: 'monthly' | 'quarterly' | 'halfYearly' | 'none' }
+router.patch('/users/:id/campaign-plan', isAdmin, async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const tier = String(req.body?.tier || '');
+    if (tier === 'none') campaignPlans.cancel(user);
+    else campaignPlans.activate(user, tier, { by: `admin ${req.user.phone || req.user.email || ''}`.trim() });
+    await user.save();
+    res.json({ campaignPlan: user.toObject().campaignPlan });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Failed to update the campaign plan' });
   }
 });
 

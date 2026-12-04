@@ -127,6 +127,16 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // Social Media Marketing plan: unlocks Promote for 1 / 2 / 3 projects.
+  campaignPlan: {
+    tier: { type: String, enum: ['none', 'monthly', 'quarterly', 'halfYearly'], default: 'none' },
+    startedAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+    projectIds: { type: [String], default: [] },
+    pendingOrderId: { type: String, default: '' },
+    pendingTier: { type: String, default: '' },
+    payments: [{ _id: false, tier: String, amount: Number, orderId: String, paymentId: String, paidAt: Date, by: String }]
+  },
   freeContactCredits: {
     type: Number,
     default: 2

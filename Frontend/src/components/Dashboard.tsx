@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AlertCircle, Check, KeyRound, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
+import { AlertCircle, Check, KeyRound, Lock, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
 import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
 import MarketingLeadsPanel, { MarketingLead, MarketingProject } from './MarketingLeadsPanel';
@@ -114,9 +114,29 @@ const Dashboard: React.FC = () => {
   const [currentExpiresAt, setCurrentExpiresAt] = useState('');
   const [loadingTier, setLoadingTier] = useState('');
   const [message, setMessage] = useState('');
-  // Social media marketing (campaign) plan requests go to the HomeFeet team as an inquiry.
+  // Social Media Marketing plan: unlocks Promote for 1 / 2 / 3 projects.
   const [campaignPlanSending, setCampaignPlanSending] = useState('');
   const [campaignPlanMessage, setCampaignPlanMessage] = useState('');
+  const [campaignPlan, setCampaignPlan] = useState<{ admin?: boolean; active: boolean; tier?: string; label?: string; expiresAt?: string | null; limit?: number | null; projectIds: string[] }>({ active: false, projectIds: [] });
+  const loadCampaignPlan = async () => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/ads/plan`, { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json();
+      if (res.ok && data.plan) setCampaignPlan(data.plan);
+    } catch {
+      // keep the last known plan
+    }
+  };
+  useEffect(() => { loadCampaignPlan(); }, []);
+  const canPromote = (propertyId: string) =>
+    isAdmin || campaignPlan.admin || (campaignPlan.active && (campaignPlan.projectIds.includes(String(propertyId)) || campaignPlan.projectIds.length < Number(campaignPlan.limit || 0)));
+  const showCampaignPlans = (note: string) => {
+    setActiveTab('subscription');
+    setCampaignPlanMessage(note);
+    setTimeout(() => document.getElementById('social-media-plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+  };
 
   const [properties, setProperties] = useState<any[]>([]);
   const [interestCounts, setInterestCounts] = useState<Record<string, number>>({});
@@ -533,31 +553,61 @@ const Dashboard: React.FC = () => {
       document.body.appendChild(script);
     });
 
-  const requestCampaignPlan = async (plan: CampaignPlan) => {
-    if (!localStorage.getItem('token')) {
+  const buyCampaignPlan = async (plan: CampaignPlan) => {
+    const token = localStorage.getItem('token');
+    if (!token) {
       setShowLoginModal(true);
       return;
     }
     setCampaignPlanSending(plan.value);
     setCampaignPlanMessage('');
-    const phone = localStorage.getItem('phone') || '';
     try {
-      const res = await fetch(`${API_BASE}/contact-inquiries`, {
+      await loadRazorpayCheckout();
+      const res = await fetch(`${API_BASE}/ads/plan/order`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: localStorage.getItem('name') || phone || 'HomeFeet user',
-          email: localStorage.getItem('email') || 'not given',
-          phone,
-          subject: `Social Media Marketing Plan: ${plan.label}`,
-          message: `${accountType} account ${phone} wants the ${plan.label} social media marketing plan (Rs. ${plan.price.toLocaleString('en-IN')}, ${plan.months * 30} days). Ad budget is additional.`
-        })
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ tier: plan.value })
       });
-      if (!res.ok) throw new Error();
-      setCampaignPlanMessage(`Thanks! We've received your request for the ${plan.label} plan. Our team will call you shortly.`);
-    } catch {
-      setCampaignPlanMessage('Could not send your request. Please try again in a minute.');
-    } finally {
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not start the payment');
+      if (!window.Razorpay) throw new Error('Razorpay Checkout is not available');
+      const checkout = new window.Razorpay({
+        key: data.keyId || razorpayConfig.keyId,
+        amount: data.order.amount,
+        currency: data.order.currency || 'INR',
+        name: razorpayConfig.businessName,
+        description: `Social Media Marketing - ${plan.label}`,
+        image: `${window.location.origin}${razorpayConfig.logoPath}`,
+        order_id: data.order.id,
+        prefill: {
+          name: localStorage.getItem('name') || 'HomeFeet User',
+          email: localStorage.getItem('email') || '',
+          contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : ''
+        },
+        notes: { campaignPlan: plan.value, address: razorpayConfig.notesAddress },
+        theme: { color: razorpayConfig.themeColor },
+        handler: async (response) => {
+          try {
+            const verify = await fetch(`${API_BASE}/ads/plan/verify`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
+              body: JSON.stringify(response)
+            });
+            const v = await verify.json();
+            if (!verify.ok) throw new Error(v.error || 'Payment verification failed');
+            setCampaignPlan(v.plan);
+            setCampaignPlanMessage(`Your ${plan.label} plan is active. You can now promote ${plan.value === 'monthly' ? '1 project' : plan.value === 'quarterly' ? '2 projects' : '3 projects'} from My Properties.`);
+          } catch (e) {
+            setCampaignPlanMessage(e instanceof Error ? e.message : 'Payment verification failed');
+          } finally {
+            setCampaignPlanSending('');
+          }
+        },
+        modal: { ondismiss: () => setCampaignPlanSending('') }
+      });
+      checkout.open();
+    } catch (e) {
+      setCampaignPlanMessage(e instanceof Error ? e.message : 'Could not start the payment');
       setCampaignPlanSending('');
     }
   };
@@ -1061,7 +1111,7 @@ const Dashboard: React.FC = () => {
                                   >
                                     <Pencil className="h-3.5 w-3.5" /> Edit
                                   </button>
-                                  {property.status === 'approved' && (
+                                  {property.status === 'approved' && (canPromote(property._id) ? (
                                     <button
                                       type="button"
                                       onClick={() => setPromotePropertyId(property._id)}
@@ -1070,7 +1120,18 @@ const Dashboard: React.FC = () => {
                                     >
                                       <Megaphone className="h-3.5 w-3.5" /> Promote
                                     </button>
-                                  )}
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => showCampaignPlans(campaignPlan.active
+                                        ? `Your ${campaignPlan.label} plan covers ${campaignPlan.limit} project${campaignPlan.limit === 1 ? '' : 's'}, already in use. Choose a bigger plan to promote this project.`
+                                        : 'Promote needs a Social Media Marketing plan. Monthly covers 1 project, Quarterly 2 and Half-Yearly 3.')}
+                                      title="Needs a Social Media Marketing plan"
+                                      className="flex items-center gap-1.5 rounded-lg border border-teal-600 bg-white px-3 py-1.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                                    >
+                                      <Lock className="h-3.5 w-3.5" /> Promote
+                                    </button>
+                                  ))}
                                   {property.dealStatus === 'open' ? (
                                     <button
                                       onClick={() => handleCloseDeal(property._id)}
@@ -1340,6 +1401,7 @@ const Dashboard: React.FC = () => {
               onClose={() => setPromotePropertyId('')}
               onDone={() => {
                 setPromotePropertyId('');
+                loadCampaignPlan();
                 setAdCampaignsKey((k) => k + 1);
                 setActiveTab('adCampaigns');
               }}
@@ -1592,10 +1654,16 @@ const Dashboard: React.FC = () => {
                 </div>
               </div>
 
-              <h2 className="mt-10 text-2xl font-black text-slate-950">Social Media Marketing Plans</h2>
+              <h2 id="social-media-plans" className="mt-10 scroll-mt-24 text-2xl font-black text-slate-950">Social Media Marketing Plans</h2>
               <p className="mt-1 text-sm text-slate-600">
                 We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
               </p>
+              {campaignPlan.active && !campaignPlan.admin && (
+                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+                  Your plan: <strong>{campaignPlan.label}</strong>, {campaignPlan.projectIds.length} of {campaignPlan.limit} project{campaignPlan.limit === 1 ? '' : 's'} in use
+                  {campaignPlan.expiresAt ? `, valid till ${new Date(campaignPlan.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}.
+                </div>
+              )}
               {campaignPlanMessage && (
                 <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm font-semibold text-teal-800">{campaignPlanMessage}</div>
               )}
@@ -1632,12 +1700,12 @@ const Dashboard: React.FC = () => {
                       <button
                         type="button"
                         disabled={Boolean(campaignPlanSending)}
-                        onClick={() => requestCampaignPlan(plan)}
+                        onClick={() => buyCampaignPlan(plan)}
                         className={`mt-3 w-full rounded-lg px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                           plan.mostPopular ? 'bg-[#0AA6A6] text-white hover:bg-[#088f8f]' : 'border border-[#0AA6A6] text-[#0AA6A6] hover:bg-teal-50'
                         }`}
                       >
-                        {campaignPlanSending === plan.value ? 'Sending...' : 'Request this plan'}
+                        {campaignPlanSending === plan.value ? 'Opening Razorpay...' : campaignPlan.active && campaignPlan.tier === plan.value ? 'Renew (adds time)' : 'Subscribe Now'}
                       </button>
                     </div>
                   ))}
