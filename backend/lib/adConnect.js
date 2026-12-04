@@ -84,7 +84,7 @@ const finishMeta = async (code, state) => {
     try {
       const d = (await metaAds.call('GET', 'debug_token', { input_token: token }, `${env('META_APP_ID')}|${env('META_APP_SECRET')}`)).data || {};
       const missing = META_SCOPES.filter((s) => !(d.scopes || []).includes(s));
-      return ` Facebook granted: ${(d.scopes || []).join(', ') || 'nothing'}. Missing: ${missing.join(', ') || 'none'}. Add these permissions to the HF app's Facebook Login for Business configuration (META_LOGIN_CONFIG_ID).`;
+      return ` Facebook granted: ${(d.scopes || []).join(', ') || 'nothing'}. Missing: ${missing.join(', ') || 'none'}. Configuration used: ${env('META_LOGIN_CONFIG_ID') || 'none (META_LOGIN_CONFIG_ID not set)'}. Add the missing permissions to that configuration in the HF app, or create a new configuration and put its ID in META_LOGIN_CONFIG_ID.`;
     } catch { return ''; }
   };
   const accounts = (await step('Reading your ad accounts', metaAds.call('GET', 'me/adaccounts', { fields: 'name,account_id,account_status,currency', limit: 100 }, token)
@@ -180,7 +180,7 @@ const recordConnectError = async (state, platform, message) => {
   try { userId = readState(state, platform); } catch { return; }
   await AdConnection.findOneAndUpdate(
     { userId, platform },
-    { $set: { status: 'error', error: String(message).slice(0, 300) }, $setOnInsert: { userId, platform } },
+    { $set: { status: 'error', error: String(message).slice(0, 700) }, $setOnInsert: { userId, platform } },
     { upsert: true }
   ).catch(() => {});
 };
