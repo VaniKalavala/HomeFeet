@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Check, Eye, FileText, Filter, Mail, MapPin, MessageCircle, Pencil, Phone, RefreshCw, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, BookUser, Building2, Check, ChevronRight, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, LayoutDashboard, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, RefreshCw, Search, ShieldCheck, Star, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
@@ -958,6 +958,41 @@ interface Testimonial {
   createdAt: string;
 }
 
+type AdminPageKey = 'overview' | 'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns';
+
+// Sidebar sections, grouped by job. The key is also the page's #hash.
+const ADMIN_NAV: { title: string; items: { key: AdminPageKey; label: string; description: string; icon: React.ComponentType<{ className?: string }> }[] }[] = [
+  { title: 'Home', items: [
+    { key: 'overview', label: 'Overview', description: 'What needs your attention today.', icon: LayoutDashboard }
+  ] },
+  { title: 'Listings', items: [
+    { key: 'properties', label: 'Property Approval', description: 'Review, approve or reject new listings.', icon: ClipboardCheck },
+    { key: 'whatsapp', label: 'WhatsApp Intake', description: 'Listings and campaigns coming in over WhatsApp.', icon: MessageCircle }
+  ] },
+  { title: 'Builders', items: [
+    { key: 'builders', label: 'Builder Verification', description: 'Check RERA details and verify builder accounts.', icon: BadgeCheck },
+    { key: 'builderContacts', label: 'Builder Contacts', description: 'Builder contact lists by city.', icon: BookUser }
+  ] },
+  { title: 'Marketing', items: [
+    { key: 'adCampaigns', label: 'Ad Campaigns', description: 'Approve, launch and track project ad campaigns.', icon: Megaphone },
+    { key: 'testimonials', label: 'Testimonials', description: 'Approve what customers say before it goes on the site.', icon: Star }
+  ] },
+  { title: 'Users & access', items: [
+    { key: 'membership', label: 'Membership Access', description: 'Users, account types and memberships.', icon: Users },
+    { key: 'plans', label: 'Subscription Plans', description: 'Builder subscription plans.', icon: CreditCard },
+    { key: 'ownerContactAccess', label: 'Owner Contact Access', description: 'Who unlocked which owner contact.', icon: KeyRound },
+    { key: 'loginHistory', label: 'Login History', description: 'Recent sign-ins.', icon: History }
+  ] },
+  { title: 'Support', items: [
+    { key: 'inquiries', label: 'Contact Inquiries', description: 'Messages from the contact form.', icon: Mail }
+  ] }
+];
+const ADMIN_PAGE_KEYS = ADMIN_NAV.flatMap((g) => g.items.map((i) => i.key));
+const pageFromHash = (): AdminPageKey => {
+  const h = window.location.hash.replace('#', '') as AdminPageKey;
+  return ADMIN_PAGE_KEYS.includes(h) ? h : 'overview';
+};
+
 const AdminPanel: React.FC = () => {
   const navigate = useNavigate();
   const [properties, setProperties] = useState<Property[]>([]);
@@ -1065,7 +1100,28 @@ const AdminPanel: React.FC = () => {
       setInvitingContactId('');
     }
   };
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns'>('properties');
+  const [activeAdminPage, setActiveAdminPage] = useState<AdminPageKey>(pageFromHash);
+  // The open section is kept in the address (#ad-campaigns style), so refresh and Back keep your place.
+  const openAdminPage = (key: AdminPageKey) => {
+    setActiveAdminPage(key);
+    if (window.location.hash !== `#${key}`) window.history.pushState(null, '', `#${key}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  useEffect(() => {
+    const onHash = () => setActiveAdminPage(pageFromHash());
+    window.addEventListener('popstate', onHash);
+    window.addEventListener('hashchange', onHash);
+    return () => { window.removeEventListener('popstate', onHash); window.removeEventListener('hashchange', onHash); };
+  }, []);
+  // Ad campaigns waiting for review (that list loads in its own section).
+  const [adReviewCount, setAdReviewCount] = useState(0);
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    fetch(`${API_BASE}/admin/ad-campaigns?status=in_review`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : { campaigns: [] }))
+      .then((d) => setAdReviewCount((d.campaigns || []).length))
+      .catch(() => {});
+  }, [activeAdminPage === 'adCampaigns']); // eslint-disable-line react-hooks/exhaustive-deps
   const [activeMembershipTab, setActiveMembershipTab] = useState('all');
   const [activeMembershipTypeTab, setActiveMembershipTypeTab] = useState('all');
   const [adminLoadError, setAdminLoadError] = useState('');
@@ -2130,6 +2186,16 @@ const AdminPanel: React.FC = () => {
       : group.items.filter(user => (user.accountType || 'owner') === activeMembershipTypeTab)
   })).filter(group => group.items.length > 0);
 
+  const attentionCounts: Partial<Record<AdminPageKey, number>> = {
+    properties: properties.filter((p) => p.status === 'pending').length,
+    builders: users.filter((u) => u.accountType === 'builder' && u.builderVerificationStatus === 'pending').length,
+    inquiries: inquiries.filter((i) => (i.status || 'new') === 'new').length,
+    testimonials: testimonials.filter((t) => t.status === 'pending').length,
+    whatsapp: Number(whatsAppIntake?.counts?.totalPending || 0),
+    adCampaigns: adReviewCount
+  };
+  const currentNav = ADMIN_NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title }))).find((i) => i.key === activeAdminPage);
+
   const getStatusBadge = (status: string) => {
     const styles = {
       pending: 'bg-yellow-100 text-yellow-800',
@@ -2156,53 +2222,151 @@ const AdminPanel: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className={`${activeAdminPage === 'whatsapp' ? 'max-w-[104rem]' : 'max-w-7xl'} mx-auto px-4 py-8`}>
-        {/* Header */}
-        <div className="mb-6 rounded-lg bg-slate-950 p-8 text-white shadow-xl">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-bold uppercase tracking-wide text-amber-300">Operations Console</p>
-              <h1 className="mt-2 text-3xl font-black md:text-5xl">Admin Panel</h1>
-              <p className="mt-3 text-slate-300">Review listings, verify builders, manage inquiries, and protect marketplace quality.</p>
+      <div className="mx-auto flex max-w-[112rem] flex-col gap-4 px-3 py-4 lg:flex-row lg:gap-6 lg:px-6 lg:py-6">
+        {/* Sidebar: grouped sections with "needs attention" counts */}
+        <aside className="lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:w-64 lg:shrink-0">
+          <nav aria-label="Admin sections" className="flex h-full flex-col overflow-hidden rounded-2xl bg-slate-950 text-slate-200 shadow-xl">
+            <div className="flex items-center gap-3 border-b border-white/10 px-4 py-4">
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-teal-500 text-white"><ShieldCheck className="h-5 w-5" /></span>
+              <div className="min-w-0">
+                <p className="text-sm font-black text-white">HomeFeet Admin</p>
+                <p className="truncate text-xs text-slate-400">Operations console</p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate('/post-property-summary')}
-              className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-sm transition hover:bg-amber-300"
-            >
-              <FileText className="h-4 w-4" /> Quick Add Property (Paste Summary)
-            </button>
-          </div>
-        </div>
+            <div className="flex gap-1 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:gap-4 lg:overflow-y-auto lg:p-3">
+              {ADMIN_NAV.map((group) => (
+                <div key={group.title} className="flex shrink-0 gap-1 lg:flex-col">
+                  <p className="hidden px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 lg:block">{group.title}</p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const count = attentionCounts[item.key] || 0;
+                    const active = activeAdminPage === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => openAdminPage(item.key)}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                          active ? 'bg-white text-slate-950 shadow' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-600' : 'text-slate-400'}`} />
+                        <span className="flex-1 text-left">{item.label}</span>
+                        {count > 0 && (
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-black ${active ? 'bg-amber-400 text-slate-950' : 'bg-amber-400/90 text-slate-950'}`}>{count}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+            <div className="hidden border-t border-white/10 p-3 lg:block">
+              <button
+                type="button"
+                onClick={() => navigate('/post-property-summary')}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-400 px-3 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-amber-300"
+              >
+                <FileText className="h-4 w-4" /> Quick Add Property
+              </button>
+            </div>
+          </nav>
+        </aside>
 
-        <div className="mb-6 grid gap-3 rounded-lg bg-white p-3 shadow-sm md:grid-cols-11">
-          {[
-            { key: 'properties', label: 'Property Approval' },
-            { key: 'builders', label: 'Builder Verification' },
-            { key: 'builderContacts', label: 'Builder Contacts' },
-            { key: 'membership', label: 'Membership Access' },
-            { key: 'whatsapp', label: 'WhatsApp Intake' },
-            { key: 'testimonials', label: 'Testimonials' },
-            { key: 'inquiries', label: 'Contact Inquiries' },
-            { key: 'loginHistory', label: 'Login History' },
-            { key: 'ownerContactAccess', label: 'Owner Contact Access' },
-            { key: 'plans', label: 'Subscription Plans' },
-            { key: 'adCampaigns', label: 'Ad Campaigns' }
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveAdminPage(tab.key as typeof activeAdminPage)}
-              className={`rounded-lg px-4 py-3 text-sm font-semibold transition ${
-                activeAdminPage === tab.key
-                  ? 'bg-slate-950 text-white shadow-sm'
-                  : 'bg-slate-50 text-slate-700 hover:bg-teal-50 hover:text-teal-700'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <main className="min-w-0 flex-1">
+          {/* Page header */}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-5 py-4 shadow-sm ring-1 ring-slate-200">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-500">Admin{currentNav ? ` › ${currentNav.group}` : ''}</p>
+              <h1 className="text-2xl font-black text-slate-950 md:text-3xl">{currentNav?.label || 'Overview'}</h1>
+              <p className="mt-0.5 text-sm text-slate-600">{currentNav?.description}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fetchPendingProperties()}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className="h-4 w-4" /> Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/post-property-summary')}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-3 py-2 text-sm font-bold text-white hover:bg-slate-800 lg:hidden"
+              >
+                <FileText className="h-4 w-4" /> Quick Add
+              </button>
+            </div>
+          </div>
+
+          {/* Overview: what needs attention today */}
+          {activeAdminPage === 'overview' && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {[
+                  { label: 'Listings waiting for approval', value: attentionCounts.properties || 0, page: 'properties' as const, tone: 'amber' },
+                  { label: 'Builders to verify', value: attentionCounts.builders || 0, page: 'builders' as const, tone: 'amber' },
+                  { label: 'New contact inquiries', value: attentionCounts.inquiries || 0, page: 'inquiries' as const, tone: 'blue' },
+                  { label: 'Ad campaigns to review', value: attentionCounts.adCampaigns || 0, page: 'adCampaigns' as const, tone: 'blue' }
+                ].map((tile) => (
+                  <button
+                    key={tile.label}
+                    type="button"
+                    onClick={() => openAdminPage(tile.page)}
+                    className="group rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-teal-400"
+                  >
+                    <p className={`text-3xl font-black ${tile.value ? (tile.tone === 'amber' ? 'text-amber-600' : 'text-blue-700') : 'text-slate-300'}`}>{tile.value}</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-700">{tile.label}</p>
+                    <p className="mt-2 flex items-center gap-1 text-xs font-semibold text-teal-700 opacity-0 transition group-hover:opacity-100">Open <ChevronRight className="h-3 w-3" /></p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h2 className="text-lg font-bold text-slate-950">Latest listings waiting</h2>
+                    <button type="button" onClick={() => openAdminPage('properties')} className="text-sm font-semibold text-teal-700 hover:underline">See all</button>
+                  </div>
+                  {properties.filter((p) => p.status === 'pending').length === 0 ? (
+                    <p className="rounded-xl bg-green-50 p-4 text-sm font-semibold text-green-800">All caught up – no listings waiting.</p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100">
+                      {properties.filter((p) => p.status === 'pending').slice(0, 6).map((p) => (
+                        <li key={p._id} className="flex items-center justify-between gap-3 py-2.5">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">{p.projectName || p.societyName || 'Untitled listing'}</p>
+                            <p className="truncate text-xs text-slate-500">{[p.locality, p.city].filter(Boolean).join(', ')}{p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` : ''}</p>
+                          </div>
+                          <button type="button" onClick={() => { setSelectedProperty(p); setShowModal(true); }} className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">Review</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+                  <h2 className="mb-3 text-lg font-bold text-slate-950">Marketplace at a glance</h2>
+                  <dl className="grid grid-cols-2 gap-3 text-sm">
+                    {[
+                      ['Approved listings', properties.filter((p) => p.status === 'approved').length],
+                      ['Rejected listings', properties.filter((p) => p.status === 'rejected').length],
+                      ['Registered users', users.length],
+                      ['Builders', users.filter((u) => u.accountType === 'builder').length],
+                      ['Testimonials waiting', attentionCounts.testimonials || 0],
+                      ['WhatsApp intake waiting', attentionCounts.whatsapp || 0]
+                    ].map(([label, value]) => (
+                      <div key={String(label)} className="rounded-xl bg-slate-50 p-3">
+                        <dt className="text-xs font-semibold text-slate-500">{label}</dt>
+                        <dd className="text-xl font-black text-slate-900">{Number(value).toLocaleString('en-IN')}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              </div>
+            </div>
+          )}
 
         {/* Filters */}
         <div className={`${activeAdminPage === 'properties' ? 'block' : 'hidden'} bg-white rounded-lg shadow-sm p-6 mb-6`}>
@@ -4418,6 +4582,7 @@ const AdminPanel: React.FC = () => {
             )}
           </div>
         </div>
+        </main>
       </div>
 
       {/* Property Detail Modal */}
