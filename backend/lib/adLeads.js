@@ -62,12 +62,14 @@ const metaTokenFor = async (campaign) => {
 
 const ingestMetaLead = async ({ leadgen_id: leadgenId, form_id: formId, ad_id: adId, created_time: createdTime }) => {
   if (!leadgenId) return { saved: false, reason: 'no lead id' };
-  let campaign = await AdCampaign.findOne({ $or: [{ 'meta.formId': String(formId || '-') }, { 'meta.adId': String(adId || '-') }] });
+  let campaign = await AdCampaign.findOne({ $or: [{ 'meta.formId': String(formId || '-') }, { 'meta.adId': String(adId || '-') }] })
+    // An earlier run of a campaign that was launched again.
+    || await AdCampaign.findOne({ $or: [{ 'history.meta.formId': String(formId || '-') }, { 'history.meta.adId': String(adId || '-') }] });
   // Without a campaign we cannot pick a token for an own-account page; try HomeFeet's.
   const token = campaign ? await metaTokenFor(campaign) : metaManaged().token;
   if (!token) return { saved: false, reason: 'no Meta token on the server' };
   const lead = await fetchMetaLead(String(leadgenId), token);
-  if (!campaign && lead.campaign_id) campaign = await AdCampaign.findOne({ 'meta.campaignId': String(lead.campaign_id) });
+  if (!campaign && lead.campaign_id) campaign = await AdCampaign.findOne({ $or: [{ 'meta.campaignId': String(lead.campaign_id) }, { 'history.meta.campaignId': String(lead.campaign_id) }] });
   if (!campaign) {
     console.warn('[meta lead] no HomeFeet campaign for form', formId, 'campaign', lead.campaign_id);
     return { saved: false, reason: 'no matching campaign' };
@@ -95,7 +97,8 @@ const ingestGoogleLead = async (body) => {
   if (!env('GOOGLE_LEAD_WEBHOOK_KEY') || body.google_key !== env('GOOGLE_LEAD_WEBHOOK_KEY')) {
     return { saved: false, reason: 'wrong key', status: 401 };
   }
-  const campaign = await AdCampaign.findOne({ 'google.campaignId': String(body.campaign_id || '-') });
+  const gid = String(body.campaign_id || '-');
+  const campaign = await AdCampaign.findOne({ $or: [{ 'google.campaignId': gid }, { 'history.google.campaignId': gid }] });
   if (!campaign) return { saved: false, reason: body.is_test ? 'test lead received' : 'no matching campaign' };
   const cols = body.user_column_data || [];
   const col = (id) => cols.find((c) => c.column_id === id)?.string_value || '';

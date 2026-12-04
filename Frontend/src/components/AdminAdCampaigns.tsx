@@ -18,6 +18,7 @@ type Campaign = {
   mediaChange?: { status?: string; kind?: string; note?: string; at?: string | null };
   meta: PlatformResult; google: PlatformResult;
   links?: { meta?: string; metaAd?: string; google?: string };
+  history?: { at?: string; reason?: string }[];
   owner?: { firstName?: string; lastName?: string; phone?: string; email?: string } | null;
 };
 type Setup = {
@@ -92,6 +93,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
         {rupees(c.dailyBudget)}/day × {c.days} days ({day(c.startDate)} – {day(c.endDate)}) · {c.radiusKm} km ·
         {' '}paid {rupees(c.pricing.total)} ({c.payment.status || 'not paid'}{c.payment.paymentId === 'offline' ? ', offline' : ''}) · {c.leadCount} leads in HomeFeet
         {c.launchMethod ? ` · launched ${c.launchMethod === 'api' ? 'automatically' : 'by hand'}` : ''}
+        {c.history?.length ? ` · launched again ${c.history.length}×` : ''}
       </p>
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
       {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
@@ -153,6 +155,21 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
         {c.status === 'live' && <button type="button" disabled={Boolean(busy)} onClick={() => run('pause', () => call(`/${c._id}/pause`, 'POST'))} className={`${btn} border border-slate-300`}>Pause</button>}
         {c.status === 'paused' && <button type="button" disabled={Boolean(busy)} onClick={() => run('resume', () => call(`/${c._id}/resume`, 'POST'))} className={`${btn} border border-green-300 text-green-700`}>Resume</button>}
         {['live', 'paused'].includes(c.status) && <button type="button" disabled={Boolean(busy)} onClick={() => run('end', () => call(`/${c._id}/end`, 'POST'))} className={`${btn} border border-slate-300`}>End campaign</button>}
+        {['live', 'paused', 'ended'].includes(c.status) && c.platforms.some((p) => c[p]?.campaignId) && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => {
+            const spent = c.platforms.reduce((t, p) => t + (c[p].spend || 0), 0);
+            const reason = window.prompt(
+              `Launch "${c.projectName}" again?
+
+A new Facebook/Instagram campaign is created for ${rupees(c.dailyBudget)}/day × ${c.days} days, starting now. `
+              + `The old one is switched off if it still exists. Already spent on the old one: ${rupees(spent)}.
+
+Reason (for the record):`,
+              'Deleted in Ads Manager by mistake'
+            );
+            if (reason !== null) run('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason }));
+          }} className={`${btn} bg-green-600 text-white`}>{busy === 'relaunch' ? 'Launching…' : 'Launch again'}</button>
+        )}
         {c.links?.meta && (
           <a href={c.links.meta} target="_blank" rel="noreferrer" className={`${btn} flex items-center gap-1 border border-blue-300 text-blue-700`}>
             <ExternalLink className="h-3.5 w-3.5" /> Open in Facebook Ads Manager

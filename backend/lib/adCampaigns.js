@@ -252,6 +252,36 @@ const launchCampaign = async (campaign, { manual } = {}) => {
   return { campaign, errors };
 };
 
+// ---------- Launch again (admin) ----------
+// The ad was deleted in Ads Manager by mistake, or ended without running:
+// keep the old ids in history, switch the old campaign off (if it still
+// exists), and launch a new one for the same budget and number of days.
+const RELAUNCHABLE = ['live', 'paused', 'ended'];
+const relaunchCampaign = async (campaign, { reason } = {}) => {
+  if (!RELAUNCHABLE.includes(campaign.status)) throw httpError('Only a launched campaign can be launched again.');
+  if (!campaign.platforms.some((p) => campaign[p]?.campaignId)) throw httpError('This campaign was never created on Facebook/Google. Use "Approve & launch" instead.');
+  for (const platform of campaign.platforms) {
+    const id = campaign[platform].campaignId;
+    const creds = id && campaign.launchMethod === 'api' ? await credsFor(campaign, platform) : null;
+    if (creds) {
+      await (platform === 'meta' ? metaAds.setMetaStatus(creds, id, false) : googleAds.setGoogleStatus(creds, id, false)).catch(() => {}); // gone already = fine
+    }
+  }
+  const plain = (r) => (r && typeof r.toObject === 'function' ? r.toObject() : { ...(r || {}) });
+  campaign.history = [...(campaign.history || []), {
+    at: new Date(), startDate: campaign.startDate, endDate: campaign.endDate, reason: String(reason || '').slice(0, 200),
+    meta: plain(campaign.meta), google: plain(campaign.google)
+  }];
+  campaign.meta = {};
+  campaign.google = {};
+  campaign.startDate = null; // freshDates: starts now, same number of days
+  campaign.status = 'in_review';
+  campaign.launchMethod = '';
+  campaign.statusNote = '';
+  if (campaign.mediaChange?.status && campaign.mediaChange.status !== 'saved') campaign.mediaChange = { ...plain(campaign.mediaChange), status: '', note: '' };
+  return launchCampaign(campaign);
+};
+
 // ---------- New banner / video for an existing campaign ----------
 // Before launch the new media is simply used at launch. On a running
 // Facebook/Instagram ad made through the API it is swapped in automatically
@@ -495,5 +525,5 @@ const endCampaign = async (campaign) => {
 
 module.exports = {
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign
 };

@@ -98,6 +98,13 @@ const adCampaignSchema = new mongoose.Schema({
   meta: { type: platformResult, default: () => ({}) },
   google: { type: platformResult, default: () => ({}) },
 
+  // Earlier runs, when the campaign was launched again (old ids keep
+  // matching late leads).
+  history: {
+    type: [{ _id: false, at: Date, startDate: Date, endDate: Date, reason: String, meta: { type: platformResult, default: () => ({}) }, google: { type: platformResult, default: () => ({}) } }],
+    default: []
+  },
+
   leadCount: { type: Number, default: 0 },        // leads received in HomeFeet
   lastLeadAt: { type: Date, default: null }
 }, { timestamps: true });
@@ -105,5 +112,6 @@ const adCampaignSchema = new mongoose.Schema({
 adCampaignSchema.index({ 'meta.formId': 1 });
 adCampaignSchema.index({ 'meta.campaignId': 1 });
 adCampaignSchema.index({ 'google.campaignId': 1 });
+adCampaignSchema.index({ 'history.meta.formId': 1 });
 
 module.exports = mongoose.models.AdCampaign || mongoose.model('AdCampaign', adCampaignSchema);
