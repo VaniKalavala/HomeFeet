@@ -109,3 +109,44 @@ export const FEATURE_ROWS: Array<{
   { label: 'Property Report', render: (tier) => (tier.propertyReport ? <Check className="mx-auto h-4 w-4 text-teal-600" /> : <X className="mx-auto h-4 w-4 text-slate-300" />) },
   { label: 'Matching Buyers', render: (tier) => (tier.matchingBuyers ? <Check className="mx-auto h-4 w-4 text-teal-600" /> : <X className="mx-auto h-4 w-4 text-slate-300" />) }
 ];
+
+// Ad campaign service plans (Meta / Google ads run by HomeFeet for a project).
+// Price is the plan total; perMonth shows the saving on longer plans.
+// The feature values are suggested starting points - edit them here.
+export interface CampaignPlan {
+  value: 'monthly' | 'quarterly' | 'halfYearly';
+  label: string;
+  price: number;
+  months: number;
+  mostPopular?: boolean;
+  projects: string;
+  platforms: string;
+  creatives: string;
+  radius: string;
+  leadDelivery: string;
+  report: string;
+  manager: boolean;
+}
+
+export const CAMPAIGN_PLANS: CampaignPlan[] = [
+  { value: 'monthly', label: 'Monthly', price: 15000, months: 1, projects: '1 project', platforms: 'Facebook + Instagram', creatives: '2 ad designs', radius: 'Up to 10 km', leadDelivery: 'Dashboard + Google Sheet', report: 'End of month', manager: false },
+  { value: 'quarterly', label: 'Quarterly', price: 30000, months: 3, mostPopular: true, projects: 'Up to 2 projects', platforms: 'Facebook + Instagram + Google', creatives: '2 new designs every month', radius: 'Up to 25 km', leadDelivery: 'Sheet + instant WhatsApp alert', report: 'Every month', manager: false },
+  { value: 'halfYearly', label: 'Half-Yearly', price: 60000, months: 6, projects: 'Up to 5 projects', platforms: 'Facebook + Instagram + Google', creatives: '4 new designs every month', radius: 'City-wide', leadDelivery: 'Sheet + instant WhatsApp alert', report: 'Monthly + quarterly review call', manager: true }
+];
+
+const yesNo = (v: boolean) => (v ? <Check className="mx-auto h-4 w-4 text-teal-600" /> : <X className="mx-auto h-4 w-4 text-slate-300" />);
+
+export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: CampaignPlan) => React.ReactNode }> = [
+  { label: 'Plan validity', render: (p) => `${p.months * 30} Days` },
+  { label: 'Works out to', render: (p) => `₹${Math.round(p.price / p.months).toLocaleString('en-IN')} / month` },
+  { label: 'Projects you can advertise', render: (p) => p.projects },
+  { label: 'Ads shown on', render: (p) => p.platforms },
+  { label: 'Ad creatives (images / videos)', render: (p) => p.creatives },
+  { label: 'Target area around the project', render: (p) => p.radius },
+  { label: 'Campaign setup + lead form', render: () => yesNo(true) },
+  { label: 'Edit, pause or relaunch anytime', render: () => yesNo(true) },
+  { label: 'Lead delivery', render: (p) => p.leadDelivery },
+  { label: 'Performance report', render: (p) => p.report },
+  { label: 'Dedicated campaign manager', render: (p) => yesNo(p.manager) },
+  { label: 'Ad budget (Meta / Google)', render: () => 'Additional, as per budget' }
+];

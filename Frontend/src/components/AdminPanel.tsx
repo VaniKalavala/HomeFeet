@@ -5,7 +5,7 @@ import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
 import AdminAdCampaigns from './AdminAdCampaigns';
-import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS } from '../lib/plans';
+import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
 
 interface Property {
   _id: string;
@@ -3176,6 +3176,45 @@ const AdminPanel: React.FC = () => {
                     <td className="py-2 pr-3 font-medium text-slate-700">{row.label}</td>
                     {PLAN_TIERS.map((tier) => (
                       <td key={tier.value} className="py-2 pr-3 text-center text-slate-600">{row.render(tier)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <h2 className="text-xl font-semibold mb-1">Campaign Plans</h2>
+          <p className="mb-4 text-sm text-slate-500">
+            Ad campaign service for builders' projects on Facebook, Instagram and Google. The plan price is HomeFeet's fee;
+            the ad budget is additional, charged on top of the plan. Read-only here.
+          </p>
+          <div className="mb-8 overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-3">Feature</th>
+                  {CAMPAIGN_PLANS.map((plan) => (
+                    <th key={plan.value} className="py-2 pr-3 text-center">
+                      <div className="flex flex-col items-center gap-1">
+                        <span className="text-sm font-bold text-slate-900">{plan.label}</span>
+                        {plan.mostPopular && (
+                          <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-700">Most Popular</span>
+                        )}
+                        <span className="text-base font-bold text-teal-700">₹{plan.price.toLocaleString('en-IN')}</span>
+                        <span className="text-xs font-normal normal-case text-slate-400">
+                          {plan.months === 1 ? 'per month' : `for ${plan.months} months`}
+                        </span>
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {CAMPAIGN_FEATURE_ROWS.map((row) => (
+                  <tr key={row.label} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 font-medium text-slate-700">{row.label}</td>
+                    {CAMPAIGN_PLANS.map((plan) => (
+                      <td key={plan.value} className="py-2 pr-3 text-center text-slate-600">{row.render(plan)}</td>
                     ))}
                   </tr>
                 ))}
