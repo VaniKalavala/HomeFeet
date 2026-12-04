@@ -130,6 +130,10 @@ router.post('/campaigns/:id/resume', requireUser, async (req, res) => {
 router.post('/campaigns/:id/media', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.changeMedia(await findOwnCampaign(req), req.body || {}) }); } catch (err) { send(res, err); }
 });
+// Edit dates, area, ad text (and budget before paying).
+router.post('/campaigns/:id/edit', requireUser, async (req, res) => {
+  try { res.json({ campaign: await ads.editCampaign(await findOwnCampaign(req), req.body || {}) }); } catch (err) { send(res, err); }
+});
 router.post('/campaigns/:id/refresh', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.syncResults(await findOwnCampaign(req)) }); } catch (err) { send(res, err); }
 });

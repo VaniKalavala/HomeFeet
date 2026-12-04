@@ -161,6 +161,18 @@ const explainLaunchError = (platform, message, creds, mode) => {
   return message;
 };
 
+// A campaign approved after its start date: start now and keep the number of
+// days that was paid for (ad platforms refuse an end date in the past).
+const DAY_MS = 86400000;
+const freshDates = (campaign) => {
+  if (campaign.platforms.some((p) => campaign[p]?.campaignId)) return; // already running somewhere
+  const now = new Date();
+  const start = campaign.startDate ? new Date(campaign.startDate) : null;
+  if (start && start > now) return;
+  campaign.startDate = now;
+  campaign.endDate = new Date(now.getTime() + campaign.days * DAY_MS);
+};
+
 // ---------- Launch ----------
 // manual: { meta: { campaignId, formId, adId }, google: { campaignId } } typed
 // by admin after creating the ads by hand (Phase 1).
@@ -185,6 +197,7 @@ const launchCampaign = async (campaign, { manual } = {}) => {
 
   const property = await Property.findById(campaign.propertyId);
   if (!property) throw httpError('Project not found', 404);
+  freshDates(campaign);
   const share = campaign.platforms.length > 1 ? campaign.dailyBudget / campaign.platforms.length : campaign.dailyBudget;
   const errors = [];
   let launched = 0;
@@ -242,40 +255,125 @@ const changeMedia = async (campaign, input = {}) => {
   campaign.imageUrl = imageUrl;
   campaign.videoUrl = videoUrl;
 
+  return applyToRunningAd(campaign, { kind: 'media', previous });
+};
+
+// After the builder changes the ad (banner/video or text): before launch it is
+// simply used at launch; on a Facebook ad made through the API the ad gets a
+// new creative in the background; an ad made by hand is flagged for HomeFeet.
+const applyToRunningAd = async (campaign, { kind, previous }) => {
+  const what = kind === 'media' ? `new ${campaign.mediaType === 'video' ? 'video' : 'banner'}` : 'new ad text';
   const onMeta = campaign.platforms.includes('meta');
   const launchedOnMeta = onMeta && Boolean(campaign.meta?.campaignId || campaign.meta?.adId);
-  const googleNote = campaign.platforms.includes('google') ? ' Google Search ads are text only, so they stay as they are.' : '';
+  const launchedOnGoogle = campaign.platforms.includes('google') && Boolean(campaign.google?.campaignId);
+  const googleNote = !campaign.platforms.includes('google') ? ''
+    : kind === 'media' ? ' Google Search ads are text only, so they stay as they are.'
+      : launchedOnGoogle ? ' HomeFeet will update the Google ad text too.' : '';
   let status; let note;
   let creds = null;
   if (!launchedOnMeta) {
-    status = 'saved';
-    note = onMeta ? 'Saved. The new banner/video will be used when the ad goes live.' : `Saved.${googleNote}`;
+    if (kind === 'text' && launchedOnGoogle) {
+      status = 'needs_admin';
+      note = `Saved. HomeFeet will update the Google ad text shortly.${onMeta ? ` The ${what} will be used on Facebook & Instagram when that ad goes live.` : ''}`;
+    } else {
+      status = 'saved';
+      note = onMeta ? `Saved. The ${what} will be used when the ad goes live.` : `Saved.${googleNote}`;
+    }
   } else if (campaign.launchMethod === 'api' && campaign.meta.adId && (creds = await credsFor(campaign, 'meta'))) {
     status = 'applying';
     note = `Updating your Facebook & Instagram ad…${googleNote}`;
   } else {
     status = 'needs_admin';
-    note = `Saved. HomeFeet will put the new banner/video on your Facebook & Instagram ad shortly.${googleNote}`;
+    note = `Saved. HomeFeet will put the ${what} on your Facebook & Instagram ad shortly.${googleNote}`;
   }
-  campaign.mediaChange = { status, note, at: new Date(), previous };
+  campaign.mediaChange = { status, note, kind, at: new Date(), previous: previous || campaign.mediaChange?.previous || [] };
+  campaign.markModified('mediaChange');
   await campaign.save();
 
   if (status === 'applying') {
     const id = campaign._id;
     metaAds.replaceMetaCreative(creds, campaign)
       .then(() => AdCampaign.updateOne({ _id: id }, { $set: {
-        'mediaChange.status': 'updated',
-        'mediaChange.note': `Your Facebook & Instagram ad now uses the new ${mediaType === 'video' ? 'video' : 'banner'}. Facebook checks the changed ad again, usually within a few hours.${googleNote}`,
+        // Google text still needs HomeFeet: keep it on the admin list.
+        'mediaChange.status': kind === 'text' && launchedOnGoogle ? 'needs_admin' : 'updated',
+        'mediaChange.note': `Your Facebook & Instagram ad now uses the ${what}. Facebook checks the changed ad again, usually within a few hours.${googleNote}`,
         'meta.error': ''
       } }))
       .catch((err) => {
-        console.error('[ad media]', err.message);
+        console.error('[ad change]', err.message);
         return AdCampaign.updateOne({ _id: id }, { $set: {
           'mediaChange.status': 'failed',
-          'mediaChange.note': `Facebook did not take the new ${mediaType === 'video' ? 'video' : 'banner'} yet (${err.message}). HomeFeet will update the ad for you.`
+          'mediaChange.note': `Facebook did not take the ${what} yet (${err.message}). HomeFeet will update the ad for you.`
         } });
       });
   }
+  return campaign;
+};
+
+// ---------- Edit the campaign (dates, area, ad text, budget before payment) ----------
+const editCampaign = async (campaign, input = {}) => {
+  if (!MEDIA_EDITABLE.includes(campaign.status)) throw httpError(campaign.status === 'ended' ? 'This campaign has ended. Start a new one instead.' : 'This campaign was not approved, so it cannot be edited.');
+  if (campaign.mediaChange?.status === 'applying') throw httpError('The last change is still being applied. Try again in a minute.');
+  const launched = campaign.platforms.some((p) => campaign[p]?.campaignId);
+  const has = (k) => input[k] !== undefined && input[k] !== null;
+  const changed = [];
+
+  // Ad text
+  const text = {
+    headline: [80, 'Headline'], primaryText: [600, 'Main text'], description: [120, 'Short description'], offer: [60, 'Offer']
+  };
+  let textChanged = false;
+  for (const [k, [max, label]] of Object.entries(text)) {
+    if (!has(k)) continue;
+    const v = String(input[k]).replace(/\s+$/g, '').slice(0, max);
+    if (!v.trim() && k !== 'offer' && k !== 'description') throw httpError(`${label} cannot be empty.`);
+    if (v !== (campaign[k] || '')) { campaign[k] = v; textChanged = true; changed.push(label.toLowerCase()); }
+  }
+
+  // Start date and area: only before the ad is created on Facebook/Google.
+  if (has('startDate') && input.startDate) {
+    const start = new Date(input.startDate);
+    if (Number.isNaN(start.getTime())) throw httpError('Choose a valid start date.');
+    const sameDay = campaign.startDate && new Date(campaign.startDate).toISOString().slice(0, 10) === start.toISOString().slice(0, 10);
+    if (!sameDay) {
+      if (launched) throw httpError('The start date cannot change after the ad has started. Pause it, or start a new campaign.');
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      if (start < today) throw httpError('The start date cannot be in the past.');
+      campaign.startDate = start;
+      changed.push('dates');
+    }
+  }
+  if (has('radiusKm')) {
+    const r = Math.min(80, Math.max(2, Math.round(Number(input.radiusKm) || 15)));
+    if (r !== campaign.radiusKm) {
+      if (launched) throw httpError('The area cannot change after the ad has started.');
+      campaign.radiusKm = r;
+      changed.push('area');
+    }
+  }
+
+  // Budget and days: only before paying (the price changes).
+  const p = pricing();
+  if (has('dailyBudget') || has('days')) {
+    const dailyBudget = has('dailyBudget') ? Math.round(Number(input.dailyBudget) || 0) : campaign.dailyBudget;
+    const days = has('days') ? Math.round(Number(input.days) || 0) : campaign.days;
+    if (dailyBudget !== campaign.dailyBudget || days !== campaign.days) {
+      if (campaign.status !== 'awaiting_payment') throw httpError('Budget and days cannot change after payment. Start a new campaign to add more.');
+      if (dailyBudget < p.minDailyBudget) throw httpError(`Daily budget must be at least Rs ${p.minDailyBudget}.`);
+      if (days < p.minDays || days > p.maxDays) throw httpError(`Run the campaign for ${p.minDays} to ${p.maxDays} days.`);
+      Object.assign(campaign, { dailyBudget, days, pricing: quote({ mode: campaign.mode, dailyBudget, days }) });
+      campaign.payment = { status: campaign.pricing.total > 0 ? 'created' : 'not_required', orderId: '', paymentId: '', paidAt: null };
+      if (campaign.pricing.total === 0) campaign.status = 'in_review';
+      changed.push('budget');
+    }
+  }
+  if (!changed.length) throw httpError('Nothing was changed.');
+  if (campaign.startDate) campaign.endDate = new Date(new Date(campaign.startDate).getTime() + campaign.days * DAY_MS);
+  // An earlier launch error (e.g. old dates) is likely fixed by the edit.
+  for (const pl of campaign.platforms) if (!campaign[pl].campaignId) campaign[pl].error = '';
+
+  if (textChanged && launched) return applyToRunningAd(campaign, { kind: 'text' });
+  await campaign.save();
   return campaign;
 };
 
@@ -285,10 +383,11 @@ const finishMediaChange = async (campaign, { retry } = {}) => {
   if (retry) {
     const creds = campaign.launchMethod === 'api' ? await credsFor(campaign, 'meta') : null;
     if (!creds) throw httpError('This ad was not created through the API, so update it in Ads Manager and click "Done".');
+    if (!campaign.meta?.adId) throw httpError('Only the Facebook ad can be updated automatically. Update the Google ad and click "Done".');
     await metaAds.replaceMetaCreative(creds, campaign);
   }
   campaign.mediaChange.status = 'updated';
-  campaign.mediaChange.note = `Your Facebook & Instagram ad now uses the new ${campaign.mediaType === 'video' ? 'video' : 'banner'}.`;
+  campaign.mediaChange.note = campaign.mediaChange.kind === 'text' ? 'Your ad now uses the new text.' : `Your Facebook & Instagram ad now uses the new ${campaign.mediaType === 'video' ? 'video' : 'banner'}.`;
   campaign.markModified('mediaChange');
   await campaign.save();
   return campaign;
@@ -374,5 +473,5 @@ const endCampaign = async (campaign) => {
 
 module.exports = {
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign
 };

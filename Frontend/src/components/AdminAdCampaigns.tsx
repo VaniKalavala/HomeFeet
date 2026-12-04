@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Megaphone, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import { EditCampaignModal } from './AdCampaigns';
 
 // Admin Panel > Ad Campaigns: review builders' campaign requests, launch them
 // (automatically through Meta/Google, or by hand with their ids), pause,
@@ -14,7 +15,7 @@ type Campaign = {
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string; paymentId?: string };
   status: string; statusNote?: string; launchMethod?: string; leadCount: number; createdAt: string;
-  mediaChange?: { status?: string; note?: string; at?: string | null };
+  mediaChange?: { status?: string; kind?: string; note?: string; at?: string | null };
   meta: PlatformResult; google: PlatformResult;
   owner?: { firstName?: string; lastName?: string; phone?: string; email?: string } | null;
 };
@@ -60,6 +61,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
     google: { campaignId: c.google?.campaignId || '' }
   });
   const [showManual, setShowManual] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [results, setResults] = useState<Record<string, Record<string, string>>>({});
   const run = async (key: string, fn: () => Promise<any>) => {
     setBusy(key); setMsg('');
@@ -93,13 +95,15 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
       {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
         <div className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
-          <p className="font-bold">Builder changed the ad {c.mediaType === 'video' ? 'video' : 'banner'} on {day(c.mediaChange?.at || undefined)}. Put it on the Facebook/Instagram ad{c.meta?.adId ? ` (ad ${c.meta.adId})` : ''} in Ads Manager.</p>
+          {c.mediaChange?.kind === 'text'
+            ? <p className="font-bold">The ad text was changed on {day(c.mediaChange?.at || undefined)}. Put the new headline/text (below) on the ad{c.meta?.adId ? ` (Facebook ad ${c.meta.adId})` : ''}{c.google?.campaignId ? ` and the Google ad (campaign ${c.google.campaignId})` : ''}.</p>
+            : <p className="font-bold">Builder changed the ad {c.mediaType === 'video' ? 'video' : 'banner'} on {day(c.mediaChange?.at || undefined)}. Put it on the Facebook/Instagram ad{c.meta?.adId ? ` (ad ${c.meta.adId})` : ''} in Ads Manager.</p>}
           {c.mediaChange?.status === 'failed' && <p className="mt-1">{c.mediaChange.note}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <a href={c.imageUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new banner</a>
-            {c.mediaType === 'video' && c.videoUrl && <a href={c.videoUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new video</a>}
+            {c.mediaChange?.kind !== 'text' && <a href={c.imageUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new banner</a>}
+            {c.mediaChange?.kind !== 'text' && c.mediaType === 'video' && c.videoUrl && <a href={c.videoUrl} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open new video</a>}
             <button type="button" disabled={Boolean(busy)} onClick={() => run('media', () => call(`/${c._id}/media-done`, 'POST'))} className={`${btn} bg-green-600 text-white`}>Done – updated in Ads Manager</button>
-            {c.launchMethod === 'api' && (
+            {c.launchMethod === 'api' && c.meta?.adId && (
               <button type="button" disabled={Boolean(busy)} onClick={() => run('media-retry', () => call(`/${c._id}/media-done`, 'POST', { retry: true }))} className={`${btn} border border-slate-300`}>
                 {busy === 'media-retry' ? 'Updating…' : 'Retry automatically'}
               </button>
@@ -130,6 +134,9 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
         {c.status === 'awaiting_payment' && (
           <button type="button" disabled={Boolean(busy)} onClick={() => run('paid', () => call(`/${c._id}/mark-paid`, 'POST'))} className={`${btn} border border-slate-300`}>Mark paid (offline)</button>
         )}
+        {['awaiting_payment', 'in_review', 'live', 'paused'].includes(c.status) && (
+          <button type="button" disabled={Boolean(busy) || c.mediaChange?.status === 'applying'} onClick={() => setEditing(true)} className={`${btn} border border-slate-300`}>Edit ad (dates, text, price)</button>
+        )}
         {['in_review', 'paused'].includes(c.status) && !c.launchMethod && (
           <button type="button" disabled={Boolean(busy)} onClick={() => run('launch', () => call(`/${c._id}/launch`, 'POST'))} className={`${btn} bg-green-600 text-white`}>
             {busy === 'launch' ? 'Launching…' : 'Approve & launch automatically'}
@@ -154,6 +161,13 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onCh
         )}
       </div>
 
+      {editing && (
+        <EditCampaignModal campaign={c as any}
+          save={(body) => call(`/${c._id}/edit`, 'POST', body)}
+          loadDraft={async () => (await call(`/${c._id}/draft`)).draft}
+          onClose={() => setEditing(false)}
+          onSaved={() => { setEditing(false); setMsg('Saved.'); onChanged(); }} />
+      )}
       {showManual && (
         <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-xs">
           <p className="text-slate-600">Created the ads yourself in Meta Ads Manager / Google Ads? Enter their ids so leads are matched to this campaign instantly.</p>

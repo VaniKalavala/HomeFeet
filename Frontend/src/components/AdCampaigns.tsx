@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ExternalLink, ImagePlus, Megaphone, Pause, Play, RefreshCw, Upload, X } from 'lucide-react';
+import { BarChart3, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
@@ -24,7 +24,8 @@ export type AdCampaign = {
   imageUrl: string;
   mediaType?: 'image' | 'video';
   videoUrl?: string;
-  mediaChange?: { status?: string; note?: string; at?: string | null };
+  mediaChange?: { status?: string; kind?: string; note?: string; at?: string | null };
+  offer?: string;
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string };
   status: 'awaiting_payment' | 'in_review' | 'live' | 'paused' | 'ended' | 'rejected';
@@ -582,6 +583,125 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
   );
 };
 
+// ---------------- Edit an existing campaign ----------------
+// Shared by the builder's tab and the admin list: save / loadDraft decide
+// which API is used. Dates and area: only before the ad starts. Budget and
+// days: only before paying. Ad text: any time (a running ad is updated).
+type EditCampaignShape = Pick<AdCampaign, '_id' | 'projectName' | 'platforms' | 'status' | 'dailyBudget' | 'days' | 'startDate' | 'radiusKm' | 'headline' | 'primaryText' | 'description' | 'offer' | 'meta' | 'google'>;
+export const EditCampaignModal: React.FC<{
+  campaign: EditCampaignShape;
+  minDailyBudget?: number; minDays?: number; maxDays?: number;
+  save: (body: object) => Promise<any>;
+  loadDraft: () => Promise<{ headline: string; primaryText: string; description: string }>;
+  onClose: () => void; onSaved: (c: any) => void;
+}> = ({ campaign, minDailyBudget = 1, minDays = 1, maxDays = 60, save, loadDraft, onClose, onSaved }) => {
+  const launched = campaign.platforms.some((p) => campaign[p]?.campaignId);
+  const canBudget = campaign.status === 'awaiting_payment';
+  const today = new Date().toISOString().slice(0, 10);
+  const startIso = campaign.startDate ? new Date(campaign.startDate).toISOString().slice(0, 10) : today;
+  const [form, setForm] = useState({
+    startDate: !launched && startIso < today ? today : startIso,
+    days: campaign.days, dailyBudget: campaign.dailyBudget, radiusKm: campaign.radiusKm,
+    headline: campaign.headline || '', primaryText: campaign.primaryText || '', description: campaign.description || '', offer: campaign.offer || ''
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState(!launched && startIso < today ? 'The old start date has passed, so it is set to today. Change it if you like.' : '');
+  const set = (o: Partial<typeof form>) => setForm((f) => ({ ...f, ...o }));
+  const end = new Date(new Date(form.startDate).getTime() + form.days * 86400000);
+  const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
+
+  const refill = async () => {
+    setError(''); setInfo('');
+    try {
+      const d = await loadDraft();
+      set({ headline: d.headline, primaryText: d.primaryText, description: d.description });
+      setInfo('Filled from the latest project details (price, size, location). Check it and click Save.');
+    } catch (err: any) { setError(err.message); }
+  };
+
+  const submit = async () => {
+    setBusy(true); setError('');
+    const body: Record<string, unknown> = { headline: form.headline, primaryText: form.primaryText, description: form.description, offer: form.offer };
+    if (!launched) { body.startDate = form.startDate; body.radiusKm = form.radiusKm; }
+    if (canBudget) { body.days = form.days; body.dailyBudget = form.dailyBudget; }
+    try {
+      const data = await save(body);
+      onSaved(data.campaign);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 text-sm shadow-xl">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-lg font-bold text-slate-900">Edit ad</p>
+            <p className="text-xs text-slate-500">{campaign.projectName}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        </div>
+
+        <section className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block font-bold text-slate-800">Start date</span>
+            <input type="date" value={form.startDate} min={today} disabled={launched} onChange={(e) => set({ startDate: e.target.value })} className={input} />
+            <span className="text-xs text-slate-500">Ends {end.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-bold text-slate-800">Show within (km)</span>
+            <input type="number" min={2} max={80} value={form.radiusKm} disabled={launched} onChange={(e) => set({ radiusKm: Number(e.target.value) || 15 })} className={input} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-bold text-slate-800">Daily budget (₹)</span>
+            <input type="number" min={minDailyBudget} value={form.dailyBudget} disabled={!canBudget} onChange={(e) => set({ dailyBudget: Number(e.target.value) || 0 })} className={input} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-bold text-slate-800">Number of days</span>
+            <input type="number" min={minDays} max={maxDays} value={form.days} disabled={!canBudget} onChange={(e) => set({ days: Number(e.target.value) || 0 })} className={input} />
+          </label>
+        </section>
+        <p className="mt-1 text-xs text-slate-500">
+          {launched ? 'The ad has started, so dates and area are fixed. ' : ''}
+          {canBudget ? 'Changing budget or days changes the amount to pay.' : 'Budget and days are fixed after payment.'}
+        </p>
+
+        <section className="mt-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-bold text-slate-800">The ad</p>
+            <button type="button" onClick={refill} className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+              <RefreshCw className="h-3.5 w-3.5" /> Use latest project details
+            </button>
+          </div>
+          <input value={form.headline} maxLength={80} onChange={(e) => set({ headline: e.target.value })} placeholder="Headline" className={input} />
+          <textarea value={form.primaryText} maxLength={600} rows={4} onChange={(e) => set({ primaryText: e.target.value })} placeholder="Main text (project details, price, size…)" className={input} />
+          <input value={form.description} maxLength={120} onChange={(e) => set({ description: e.target.value })} placeholder="Short description" className={input} />
+          <input value={form.offer} maxLength={60} onChange={(e) => set({ offer: e.target.value })} placeholder="Offer (optional)" className={input} />
+        </section>
+
+        <p className="mt-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-900">
+          {launched
+            ? 'Your running ad switches to the new text. Facebook checks a changed ad again (usually a few hours); it keeps its budget, dates and leads.'
+            : 'The changes are used when the ad goes live.'}
+          {' '}To change the banner or video, use “Change banner / video”.
+        </p>
+        {info && <p className="mt-2 rounded-lg bg-teal-50 p-2 text-xs font-semibold text-teal-800">{info}</p>}
+        {error && <p className="mt-2 rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">{error}</p>}
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 font-semibold">Cancel</button>
+          <button type="button" disabled={busy || !form.headline.trim() || !form.primaryText.trim()} onClick={submit}
+            className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save changes'}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const MEDIA_NOTE_CLS: Record<string, string> = {
   saved: 'text-slate-600', applying: 'text-blue-700', updated: 'text-green-700', needs_admin: 'text-amber-700', failed: 'text-amber-700'
 };
@@ -593,6 +713,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
   const [busyId, setBusyId] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<AdCampaign | null>(null);
+  const [editingAd, setEditingAd] = useState<AdCampaign | null>(null);
 
   const load = async () => {
     try {
@@ -650,6 +771,13 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
         <ChangeMediaModal campaign={editing} onClose={() => setEditing(null)}
           onSaved={(c) => { setEditing(null); setNotice(c.mediaChange?.note || 'Saved.'); load(); }} />
       )}
+      {editingAd && (
+        <EditCampaignModal campaign={editingAd} minDailyBudget={cfg.pricing.minDailyBudget} minDays={cfg.pricing.minDays} maxDays={cfg.pricing.maxDays}
+          save={(body) => api(`/campaigns/${editingAd._id}/edit`, 'POST', body)}
+          loadDraft={async () => (await api(`/draft/${editingAd.propertyId}`)).draft}
+          onClose={() => setEditingAd(null)}
+          onSaved={(c) => { setEditingAd(null); setNotice(c?.mediaChange?.kind === 'text' && c.mediaChange.note ? c.mediaChange.note : 'Saved.'); load(); }} />
+      )}
 
       <div className="grid gap-3 sm:grid-cols-4">
         {[['Campaigns', campaigns.length], ['Leads received', totals.leads], ['Spend so far', rupees(totals.spend)], ['Cost per lead', totals.leads ? rupees(totals.spend / totals.leads) : '–']].map(([l, v]) => (
@@ -696,7 +824,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
               {c.mediaChange?.status && c.mediaChange.note && (
                 <p className={`mt-1 text-xs font-semibold ${MEDIA_NOTE_CLS[c.mediaChange.status] || 'text-slate-600'}`}>
                   {c.mediaChange.status === 'applying' && <RefreshCw className="mr-1 inline h-3 w-3 animate-spin" />}
-                  New {c.mediaType === 'video' ? 'video' : 'banner'} ({day(c.mediaChange.at || undefined)}): {c.mediaChange.note}
+                  {c.mediaChange.kind === 'text' ? 'Ad text changed' : `New ${c.mediaType === 'video' ? 'video' : 'banner'}`} ({day(c.mediaChange.at || undefined)}): {c.mediaChange.note}
                 </p>
               )}
 
@@ -705,6 +833,12 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                   <button type="button" disabled={c.mediaChange?.status === 'applying'} onClick={() => setEditing(c)}
                     className="flex items-center gap-1 rounded-lg border border-teal-300 px-3 py-1.5 font-semibold text-teal-700 disabled:opacity-50">
                     <ImagePlus className="h-4 w-4" /> Change banner / video
+                  </button>
+                )}
+                {MEDIA_EDITABLE.includes(c.status) && (
+                  <button type="button" disabled={c.mediaChange?.status === 'applying'} onClick={() => setEditingAd(c)}
+                    className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 disabled:opacity-50">
+                    <Pencil className="h-4 w-4" /> Edit ad (dates, text, price)
                   </button>
                 )}
                 {c.status === 'awaiting_payment' && (

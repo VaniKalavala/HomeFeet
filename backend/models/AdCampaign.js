@@ -61,6 +61,7 @@ const adCampaignSchema = new mongoose.Schema({
   mediaChange: {
     _id: false,
     status: { type: String, default: '' },
+    kind: { type: String, default: 'media' },   // media | text (headline/text edited)
     note: { type: String, default: '' },
     at: { type: Date, default: null },
     previous: { type: [{ _id: false, mediaType: String, imageUrl: String, videoUrl: String, at: Date }], default: [] }

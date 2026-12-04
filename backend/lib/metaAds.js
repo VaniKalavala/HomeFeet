@@ -93,7 +93,7 @@ const createLeadForm = async (pageId, token, campaign, property) => {
 };
 
 // Create and start the whole campaign. budgetShare: INR per day for Meta.
-const launchOnMeta = async (creds, campaign, property, budgetShare) => {
+const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) => {
   const { token, adAccountId, pageId } = creds;
   const act = `act_${adAccountId}`;
   const housing = env('META_ADS_HOUSING_CATEGORY') === 'true';
@@ -113,6 +113,7 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
     // Budget is set on the ad set (not the campaign); Meta now requires this flag.
     is_adset_budget_sharing_enabled: false
   }, token)).id;
+  made.campaignId = ids.campaignId;
 
   const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
   const end = campaign.endDate ? new Date(campaign.endDate) : new Date(start.getTime() + campaign.days * 86400000);
@@ -142,6 +143,18 @@ const launchOnMeta = async (creds, campaign, property, budgetShare) => {
   // All set up: switch on.
   for (const id of [ids.adId, ids.adSetId, ids.campaignId]) await call('POST', id, { status: 'ACTIVE' }, token);
   return ids;
+};
+
+// Launch, and if a step after creating the campaign fails, delete the
+// half-made campaign so a retry does not leave empty campaigns behind.
+const launchOnMetaClean = async (creds, campaign, property, budgetShare) => {
+  const made = {};
+  try {
+    return await launchOnMeta(creds, campaign, property, budgetShare, made);
+  } catch (err) {
+    if (made.campaignId) await call('DELETE', made.campaignId, {}, creds.token).catch(() => {});
+    throw err;
+  }
 };
 
 // The ad's look: banner (link_data) or video (video_data, banner as cover),
@@ -252,4 +265,4 @@ const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { ap
   return out;
 };
 
-module.exports = { metaDiagnostics, call, launchOnMeta, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
+module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
