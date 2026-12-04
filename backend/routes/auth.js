@@ -23,7 +23,7 @@ const speechUpload = multer({
 
 // ====== Helpers ======
 const generateOTP = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
+  String(crypto.randomInt(100000, 1000000));
 
 const recordLogin = (user, req, method) => {
   LoginHistory.create({
@@ -248,8 +248,8 @@ const sendEmail = async ({ to, subject, html }) => {
 // Send OTP
 router.post('/send-otp', async (req, res) => {
   try {
-    const { phone } = req.body;
-    if (!phone || !/^\d{10}$/.test(phone)) {
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    if (!/^\d{10}$/.test(phone)) {
       return res.status(400).json({ message: 'Invalid phone number. Please enter 10 digits.' });
     }
 
@@ -265,7 +265,6 @@ router.post('/send-otp', async (req, res) => {
       expiresAt: new Date(Date.now() + 5 * 60 * 1000)
     }).save();
 
-    console.log(`🔐 OTP for ${phone} is: ${otp}`);
 
     // Send via SMS
     await sendOTPViaSMS(phone, otp);
@@ -285,21 +284,31 @@ router.post('/send-otp', async (req, res) => {
 // Verify OTP
 router.post('/verify-otp', async (req, res) => {
   try {
-    const { phone, otp } = req.body;
+    // Plain strings only: a 10-digit phone and a 6-digit code.
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    const otp = typeof req.body.otp === 'string' || typeof req.body.otp === 'number' ? String(req.body.otp).trim() : '';
 
-    if (!phone || !otp) {
-      return res.status(400).json({ message: 'Phone and OTP are required' });
+    if (!/^\d{10}$/.test(phone) || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ message: 'Phone and 6-digit OTP are required' });
     }
 
     const otpRecord = await OTP.findOne({
       phone,
-      otp,
       verified: false,
       expiresAt: { $gt: new Date() }
     });
 
     if (!otpRecord) {
       return res.status(400).json({ message: 'Invalid or expired OTP' });
+    }
+    const given = Buffer.from(otp);
+    const expected = Buffer.from(String(otpRecord.otp));
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      // At most 5 wrong tries per code, then a new code is needed.
+      otpRecord.attempts = (otpRecord.attempts || 0) + 1;
+      if (otpRecord.attempts >= 5) await OTP.deleteOne({ _id: otpRecord._id });
+      else await otpRecord.save();
+      return res.status(400).json({ message: otpRecord.attempts >= 5 ? 'Too many wrong OTPs. Please request a new OTP.' : 'Invalid or expired OTP' });
     }
 
     otpRecord.verified = true;
@@ -340,9 +349,10 @@ router.post('/verify-otp', async (req, res) => {
 // Complete Signup
 router.post('/complete-signup', async (req, res) => {
   try {
-    const { phone, firstName, lastName, email, accountType, builderCompanyName, builderReraId, builderSubscriptionPlan } = req.body;
+    const { firstName, lastName, email, accountType, builderCompanyName, builderReraId, builderSubscriptionPlan } = req.body;
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
 
-    if (!phone || !firstName || !['owner', 'mediator', 'builder', 'buyer'].includes(accountType)) {
+    if (!/^\d{10}$/.test(phone) || typeof firstName !== 'string' || !firstName.trim() || !['owner', 'mediator', 'builder', 'buyer'].includes(accountType)) {
       return res.status(400).json({ message: 'Phone, first name, and account type are required' });
     }
 
@@ -952,7 +962,12 @@ router.post('/builder-subscription', async (req, res) => {
 // Get user by phone
 router.get('/user/:phone', async (req, res) => {
   try {
-    const user = await User.findOne({ phone: req.params.phone });
+    // Your own account only (admins: anyone's).
+    const me = await requireUser(req, res);
+    if (!me) return;
+    const isAdmin = me.accountType === 'admin' || (process.env.ADMIN_PHONES || '9014011885,7416995503').split(',').map((x) => x.trim()).includes(me.phone);
+    if (!isAdmin && me.phone !== String(req.params.phone)) return res.status(403).json({ message: 'Not allowed' });
+    const user = await User.findOne({ phone: String(req.params.phone) });
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     res.json({

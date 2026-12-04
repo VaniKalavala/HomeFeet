@@ -27,15 +27,53 @@ require('./models/WhatsAppIntake');
 require('./models/BuilderDigestLog');
 require('./models/Testimonial');
 
-app.use(cors());
+const { stripOperators, securityHeaders, allowedOrigin, rateLimit, bodyKey } = require('./lib/security');
+app.disable('x-powered-by');
+// Query strings are parsed as plain strings (no nested objects), so they
+// cannot carry database operators.
+app.set('query parser', 'simple');
+app.use(securityHeaders);
+app.use(cors({ origin: (origin, cb) => cb(null, allowedOrigin(origin)) }));
 app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
+  console.log(`${new Date().toISOString()} ${req.method} ${req.path}`);
   next();
 });
 // rawBody: kept so webhooks can check Meta's signature.
 app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+app.use(stripOperators);
 app.set('trust proxy', true);
-app.use('/uploads', express.static('uploads'));
+
+// Limits on login, sign-up and paid/AI endpoints. Per account (phone/email)
+// and per visitor IP (Render's Cloudflare sets cf-connecting-ip).
+const ipKey = (req) => String(req.headers['cf-connecting-ip'] || req.ip || '');
+const MIN = 60 * 1000;
+const limits = [
+  ['/api/send-otp', [{ name: 'otp-phone', windowMs: 15 * MIN, max: 3, key: bodyKey('phone'), message: 'Too many OTP requests for this number. Please wait 15 minutes.' }, { name: 'otp-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
+  ['/api/verify-otp', [{ name: 'verify-phone', windowMs: 15 * MIN, max: 8, key: bodyKey('phone') }, { name: 'verify-ip', windowMs: 15 * MIN, max: 30, key: ipKey }]],
+  ['/api/complete-signup', [{ name: 'signup-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
+  ['/api/login-email', [{ name: 'login-email', windowMs: 15 * MIN, max: 8, key: bodyKey('email') }, { name: 'login-ip', windowMs: 15 * MIN, max: 30, key: ipKey }]],
+  ['/api/register-email', [{ name: 'register-ip', windowMs: 60 * MIN, max: 10, key: ipKey }]],
+  ['/api/forgot-password', [{ name: 'forgot-email', windowMs: 60 * MIN, max: 3, key: bodyKey('email') }, { name: 'forgot-ip', windowMs: 60 * MIN, max: 10, key: ipKey }]],
+  ['/api/reset-password', [{ name: 'reset-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
+  ['/api/analyze-floor-plan', [{ name: 'floorplan-ip', windowMs: 60 * MIN, max: 30, key: ipKey }]],
+  ['/api/speech', [{ name: 'speech-ip', windowMs: 60 * MIN, max: 60, key: ipKey }]],
+  ['/api/contact-inquiries', [{ name: 'contact-ip', windowMs: 60 * MIN, max: 10, key: ipKey }]],
+  ['/api/fetch-property-url', [{ name: 'fetchurl-ip', windowMs: 60 * MIN, max: 60, key: ipKey }]],
+  ['/api/fetch-property-image', [{ name: 'fetchimg-ip', windowMs: 60 * MIN, max: 120, key: ipKey }]]
+];
+for (const [route, rules] of limits) {
+  for (const rule of rules) app.post(route, rateLimit(rule));
+}
+app.use('/uploads', express.static('uploads', {
+  setHeaders: (res, filePath) => {
+    // Old local uploads: anything that is not an image/PDF/video downloads.
+    if (!/\.(jpe?g|png|gif|webp|avif|bmp|pdf|mp4|mov|webm)$/i.test(filePath)) {
+      res.set('Content-Type', 'application/octet-stream');
+      res.set('Content-Disposition', 'attachment');
+    }
+    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  }
+}));
 app.use('/api/admin', adminRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/ads', require('./routes/ads'));

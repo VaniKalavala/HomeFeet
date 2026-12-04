@@ -18,6 +18,11 @@ const otpSchema = new mongoose.Schema({
   verified: {
     type: Boolean,
     default: false
+  },
+  // Wrong codes tried; after 5 the code is thrown away.
+  attempts: {
+    type: Number,
+    default: 0
   }
 });
 

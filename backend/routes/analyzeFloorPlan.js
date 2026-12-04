@@ -2,16 +2,31 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const Anthropic = require('@anthropic-ai/sdk');
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-router.post('/analyze-floor-plan', upload.single('image'), async (req, res) => {
+// Logged-in users only (each call costs AI credits).
+const requireLogin = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+    const decoded = token && jwt.verify(token, process.env.JWT_SECRET || 'secret');
+    if (decoded && await User.exists({ _id: decoded.id })) return next();
+  } catch { /* fall through */ }
+  res.status(401).json({ error: 'Please log in to analyse a floor plan.' });
+};
+
+router.post('/analyze-floor-plan', requireLogin, upload.single('image'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No image provided' });
 
   const base64Image = req.file.buffer.toString('base64');
   const mediaType = req.file.mimetype || 'image/jpeg';
+  if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(mediaType)) {
+    return res.status(400).json({ error: 'Use a JPG, PNG, GIF or WebP image.' });
+  }
 
   try {
     const message = await client.messages.create({

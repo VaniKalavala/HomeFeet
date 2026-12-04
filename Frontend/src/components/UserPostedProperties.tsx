@@ -33,7 +33,7 @@ const UserPostedProperties: React.FC = () => {
       if (!res.ok) {
         const phone = localStorage.getItem('phone');
         if (phone) {
-          res = await fetch(`${API_BASE}/user-properties-by-phone/${phone}`);
+          res = await fetch(`${API_BASE}/user-properties-by-phone/${phone}`, { headers: { Authorization: `Bearer ${token}` } });
         }
         if (!res.ok) {
           res = await fetch(`${API_BASE}/all`);

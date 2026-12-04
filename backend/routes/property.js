@@ -35,6 +35,18 @@ const isAdminEmailMatch = (user) =>
 const isAdminUser = (user) =>
   Boolean(user && (user.accountType === 'admin' || ADMIN_PHONES.includes(user.phone) || isAdminEmailMatch(user)));
 
+// The logged-in user from the Authorization header, or null.
+const tokenUser = async (req) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+    if (!token) return null;
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+    return await User.findById(decoded.id);
+  } catch {
+    return null;
+  }
+};
+
 const normalizePhone = (value = '') =>
   String(value || '').replace(/\D/g, '').slice(-10);
 
@@ -746,8 +758,15 @@ router.get('/files/:id', async (req, res) => {
     const files = await bucket.find({ _id: fileId }).toArray();
     if (!files.length) return res.status(404).json({ error: 'File not found' });
 
-    res.set('Content-Type', files[0].contentType || 'application/octet-stream');
-    res.set('Content-Disposition', `inline; filename="${String(files[0].filename || 'property-file').replace(/"/g, '')}"`);
+    // Only images, PDFs, audio and video open in the browser; anything else
+    // (HTML, SVG, scripts) downloads, so uploads cannot act as web pages.
+    const type = String(files[0].contentType || '').toLowerCase();
+    const inline = /^(image\/(jpeg|png|gif|webp|avif|bmp)|application\/pdf|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+)$/.test(type);
+    const name = String(files[0].filename || 'property-file').replace(/["\r\n]/g, '');
+    res.set('Content-Type', inline ? type : 'application/octet-stream');
+    res.set('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${name}"`);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox");
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
     bucket.openDownloadStream(fileId).pipe(res);
   } catch (err) {
@@ -1112,13 +1131,14 @@ router.get('/all', async (req, res) => {
 // GET /api/user-properties-by-phone/:phone - Get properties by phone (all statuses for user)
 router.get('/user-properties-by-phone/:phone', async (req, res) => {
   try {
-    const { phone } = req.params;
-    console.log(`Fetching properties for phone: ${phone}`);
-    
-    const properties = await Property.find({ phone: phone });
-    
-    console.log(`Found ${properties.length} properties for phone: ${phone}`);
-    
+    const phone = String(req.params.phone || '');
+    // Only your own listings (admins: anyone's).
+    const user = await tokenUser(req);
+    if (!user) return res.status(401).json({ error: 'Please log in again.' });
+    if (!isAdminUser(user) && normalizePhone(user.phone) !== normalizePhone(phone)) return res.status(403).json({ error: 'Not allowed' });
+
+    const properties = await Property.find({ phone });
+
     res.json(properties);
   } catch (err) {
     console.error(err);
@@ -1973,6 +1993,10 @@ router.post('/interests', async (req, res) => {
 // GET /api/interests/:userId - Get user's interests
 router.get('/interests/:userId', async (req, res) => {
   try {
+    // Only your own interests (admins: anyone's).
+    const user = await tokenUser(req);
+    if (!user) return res.status(401).json({ error: 'Please log in again.' });
+    if (!isAdminUser(user) && String(user._id) !== String(req.params.userId)) return res.status(403).json({ error: 'Not allowed' });
     const interests = await Interest.find({ userId: req.params.userId }).populate('propertyId');
     res.json(interests.map((interest) => ({
       ...interest.toObject(),
