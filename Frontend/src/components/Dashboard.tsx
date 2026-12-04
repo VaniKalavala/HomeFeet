@@ -1674,9 +1674,22 @@ const Dashboard: React.FC = () => {
                 We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
               </p>
               {campaignPlan.active && !campaignPlan.admin && (
-                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
-                  Your plan: <strong>{campaignPlan.label}</strong>, {campaignPlan.projectIds.length} of {campaignPlan.limit} project{campaignPlan.limit === 1 ? '' : 's'} in use
-                  {campaignPlan.expiresAt ? `, valid till ${new Date(campaignPlan.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}.
+                <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border-2 border-teal-500 bg-gradient-to-r from-teal-50 to-emerald-50 p-4 shadow-sm">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-600 text-white"><Check className="h-6 w-6" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-wide text-teal-700">Your active plan</p>
+                    <p className="text-lg font-black text-slate-950">{campaignPlan.label} Plan</p>
+                  </div>
+                  <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-teal-100">
+                    <p className="text-xl font-black text-teal-700">{campaignPlan.projectIds.length} of {campaignPlan.limit}</p>
+                    <p className="text-xs font-semibold text-slate-600">projects in use</p>
+                  </div>
+                  {campaignPlan.expiresAt && (
+                    <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-amber-100">
+                      <p className="text-xl font-black text-amber-600">{new Date(campaignPlan.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                      <p className="text-xs font-semibold text-slate-600">valid till</p>
+                    </div>
+                  )}
                 </div>
               )}
               {campaignPlanMessage && (
@@ -1694,6 +1707,9 @@ const Dashboard: React.FC = () => {
                       )}
                       <p className="mt-3 text-lg font-black text-slate-950">{plan.label}</p>
                       <p className="mt-1 text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
+                      {campaignPlan.active && campaignPlan.tier === plan.value && (
+                        <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Your plan</span>
+                      )}
                     </div>
                   ))}
 
