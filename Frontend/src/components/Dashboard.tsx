@@ -117,6 +117,9 @@ const Dashboard: React.FC = () => {
   // Social Media Marketing plan: unlocks Promote for 1 / 2 / 3 projects.
   const [campaignPlanSending, setCampaignPlanSending] = useState('');
   const [campaignPlanMessage, setCampaignPlanMessage] = useState('');
+  // Disclaimer shown before Razorpay opens for a plan.
+  const [planDisclaimer, setPlanDisclaimer] = useState<CampaignPlan | null>(null);
+  const [planAgreed, setPlanAgreed] = useState(false);
   const [campaignPlan, setCampaignPlan] = useState<{
     admin?: boolean; active: boolean; status?: 'trial' | 'active'; tier?: string; label?: string; expiresAt?: string | null; daysLeft?: number;
     limit?: number | null; projectIds: string[]; trialAvailable?: boolean; trialDays?: number; autoRenew?: boolean; nextTier?: string; nextStartsAt?: string | null;
@@ -1729,7 +1732,7 @@ const Dashboard: React.FC = () => {
                           : `Auto-debit on: renews ${fmtDate(campaignPlan.expiresAt)}.`)
                         : campaignPlan.status === 'trial'
                           ? 'Like it? Choose a plan below and click Continue. Nothing is charged until the trial ends.'
-                          : 'Auto-debit off: the plan ends on the date shown.'}
+                          : 'No auto-renewal: the plan ends on the date shown. Subscribe again to continue.'}
                       {campaignPlan.autoRenew && (
                         <button type="button" onClick={cancelCampaignAutoDebit} disabled={campaignPlanSending === 'cancel'} className="ml-2 font-semibold text-red-600 underline hover:text-red-700 disabled:opacity-60">
                           Cancel auto-debit
@@ -1804,21 +1807,21 @@ const Dashboard: React.FC = () => {
                               <button type="button" disabled={busy} onClick={() => startCampaignTrial(plan)} className={`${outline} mt-3`}>
                                 {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 15-day free trial'}
                               </button>
-                              <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
+                              <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
                             </>
                           );
                         }
                         if (campaignPlan.status === 'trial') {
                           return (
                             <>
-                              <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={solid}>{opening || `Continue with ${plan.label}`}</button>
+                              <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || `Continue with ${plan.label}`}</button>
                               <p className="mt-1 text-[11px] text-slate-500">First auto-debit on {fmtDate(campaignPlan.expiresAt)}</p>
                             </>
                           );
                         }
                         return (
                           <>
-                            <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={solid}>{opening || 'Subscribe now'}</button>
+                            <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || 'Subscribe now'}</button>
                             {campaignPlan.active && <p className="mt-1 text-[11px] text-slate-500">Starts after your current plan, {fmtDate(campaignPlan.expiresAt)}</p>}
                           </>
                         );
@@ -1831,6 +1834,51 @@ const Dashboard: React.FC = () => {
           )}
         </main>
       </div>
+
+      {planDisclaimer && (() => {
+        const plan = planDisclaimer;
+        const later = campaignPlan.active && !campaignPlan.admin && campaignPlan.expiresAt ? fmtDate(campaignPlan.expiresAt) : '';
+        const price = `Rs. ${plan.price.toLocaleString('en-IN')}`;
+        const span = plan.months === 1 ? 'month' : `${plan.months} months`;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="plan-disclaimer-title">
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+              <h2 id="plan-disclaimer-title" className="text-xl font-black text-slate-950">Before you subscribe: {plan.label} plan</h2>
+              <p className="mt-1 text-sm text-slate-600">Please read these terms. Razorpay opens after you click Continue.</p>
+              <ul className="mt-4 space-y-2.5 text-sm text-slate-700">
+                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>{price}</strong> for {span}: promote {plan.value === 'monthly' ? '1 project' : plan.value === 'quarterly' ? 'up to 2 projects' : 'up to 3 projects'} for {plan.months * 30} days.</span></li>
+                {plan.value === 'monthly' ? (
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>Auto-debit every month for 12 months</strong> by UPI Autopay, card or bank mandate. You can cancel anytime on this page; the month already paid runs to its end. After 12 months, subscribe again to continue.</span></li>
+                ) : (
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>One payment, no auto-renewal.</strong> The plan ends after {plan.months} months. To continue, subscribe again.</span></li>
+                )}
+                {later ? (
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>Razorpay charges a <strong>refundable Rs. 5</strong> now to set up the mandate. <strong>{price}</strong> is debited on <strong>{later}</strong>, when your {campaignPlan.status === 'trial' ? 'free trial' : 'current plan'} ends, and the {plan.label} plan starts then.</span></li>
+                ) : (
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>{price}</strong> is charged now and the plan starts at once.</span></li>
+                )}
+                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>The <strong>ad budget is extra</strong>, paid separately for each campaign.</span></li>
+                <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>Ad results (views, clicks and leads) depend on Facebook, Instagram and Google and are <strong>not guaranteed</strong>.</span></li>
+              </ul>
+              <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-lg bg-slate-50 p-3 text-sm font-semibold text-slate-800">
+                <input type="checkbox" checked={planAgreed} onChange={(e) => setPlanAgreed(e.target.checked)} className="mt-0.5 h-5 w-5 accent-teal-600" />
+                I have read and agree to these terms.
+              </label>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setPlanDisclaimer(null)} className="min-h-11 rounded-lg border border-slate-300 px-5 text-sm font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+                <button
+                  type="button"
+                  disabled={!planAgreed}
+                  onClick={() => { setPlanDisclaimer(null); subscribeCampaignPlan(plan); }}
+                  className="min-h-11 rounded-lg bg-[#0AA6A6] px-6 text-sm font-bold text-white hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Continue to payment
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showLoginModal && (
         <LoginModal stayOnPage onClose={() => setShowLoginModal(false)} onLoginSuccess={() => setShowLoginModal(false)} />

@@ -16,9 +16,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 15;
 const TRIAL_PROJECTS = 1;
 const PLANS = {
-  monthly: { label: 'Monthly', price: 15000, days: 30, months: 1, projects: 1 },
-  quarterly: { label: 'Quarterly', price: 30000, days: 90, months: 3, projects: 2 },
-  halfYearly: { label: 'Half-Yearly', price: 60000, days: 180, months: 6, projects: 3 }
+  // recurring: Monthly auto-renews until cancelled. Quarterly and Half-Yearly
+  // are one payment for one cycle; to continue, the user subscribes again.
+  monthly: { label: 'Monthly', price: 15000, days: 30, months: 1, projects: 1, recurring: true },
+  quarterly: { label: 'Quarterly', price: 30000, days: 90, months: 3, projects: 2, recurring: false },
+  halfYearly: { label: 'Half-Yearly', price: 60000, days: 180, months: 6, projects: 3, recurring: false }
 };
 
 const list = (v, fallback) => String(v || fallback).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -47,13 +49,17 @@ const isTrial = (p) => p && p.status === 'trial';
 const limitOf = (p) => (isTrial(p) ? TRIAL_PROJECTS : PLANS[p.tier]?.projects || 0);
 const labelOf = (p) => (isTrial(p) ? 'Free Trial' : PLANS[p.tier]?.label || '');
 
+// One free trial per user, and only for users who never had a plan
+// (paid, set up for auto-debit or switched on by an admin).
+const hadPlan = (p) => Boolean(p.trialUsedAt) || (p.payments || []).length > 0;
+
 // What the dashboard needs to show and to lock or unlock Promote.
 const planStatus = (user) => {
   if (isAdminUser(user)) return { admin: true, active: true, limit: null, projectIds: [] };
   const p = activePlan(user);
   const all = plain(user?.campaignPlan);
   const base = {
-    trialAvailable: !all.trialUsedAt && !p,
+    trialAvailable: !hadPlan(all) && !p,
     trialDays: TRIAL_DAYS,
     autoRenew: Boolean(all.autoRenew),
     nextTier: all.nextTier || '',
@@ -99,7 +105,7 @@ const useProjectSlot = async (user, propertyId) => {
 const startTrial = async (user, tier) => {
   if (!['owner', 'mediator', 'builder'].includes(user.accountType)) throw httpError('The trial is for Owner, Agent (Mediator) and Builder accounts.', 403);
   const p = plain(user.campaignPlan);
-  if (p.trialUsedAt) throw httpError('You have already used your free trial. Please choose a plan.');
+  if (hadPlan(p)) throw httpError('The free trial is only for new users and can be used once. Please choose a plan.');
   if (activePlan(user)) throw httpError('You already have a plan running.');
   const now = new Date();
   await save(user, {
@@ -179,7 +185,7 @@ const startSubscription = async (user, tier) => {
   try {
     const body = {
       plan_id: await razorpayPlanId(tier),
-      total_count: Math.floor(120 / plan.months), // up to 10 years; cancel anytime
+      total_count: plan.recurring ? 12 : 1, // Monthly: 12 months unless cancelled; others: one cycle
       quantity: 1,
       customer_notify: 1,
       notes: { userId: String(user._id), phone: user.phone || '', campaignPlan: tier }
@@ -210,7 +216,8 @@ const verifySubscription = async (user, { razorpay_payment_id: paymentId, razorp
     ...p,
     subscriptionId: subId,
     subscriptionStatus: deferred ? 'authenticated' : 'active',
-    autoRenew: true,
+    // A one-cycle plan charged now has nothing more to debit.
+    autoRenew: deferred || plan.recurring,
     pendingSubscriptionId: '',
     pendingTier: '',
     pendingStartAt: null,
@@ -270,6 +277,7 @@ const applyCharge = (p, sub, payment) => {
     nextTier: '',
     nextStartsAt: null,
     subscriptionStatus: 'active',
+    autoRenew: plan.recurring ? p.autoRenew !== false : false,
     payments: [...(p.payments || []), { tier, amount: (payment?.amount || plan.price * 100) / 100, paymentId: payment?.id || '', orderId: sub?.id || '', paidAt: new Date(), by: 'auto-debit' }]
   };
 };

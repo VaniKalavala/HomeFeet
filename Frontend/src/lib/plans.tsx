@@ -137,7 +137,6 @@ export const CAMPAIGN_PLANS: CampaignPlan[] = [
 const yesNo = (v: boolean) => (v ? <Check className="mx-auto h-4 w-4 text-teal-600" /> : <X className="mx-auto h-4 w-4 text-slate-300" />);
 
 export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: CampaignPlan) => React.ReactNode }> = [
-  { label: '15-day free trial', render: () => '1 project, no payment' },
   { label: 'Plan validity', render: (p) => `${p.months * 30} Days` },
   { label: 'Works out to', render: (p) => `₹${Math.round(p.price / p.months).toLocaleString('en-IN')} / month` },
   { label: 'Projects you can advertise', render: (p) => p.projects },
@@ -149,6 +148,7 @@ export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: Campai
   { label: 'Lead delivery', render: (p) => p.leadDelivery },
   { label: 'Performance report', render: (p) => p.report },
   { label: 'Dedicated campaign manager', render: (p) => yesNo(p.manager) },
-  { label: 'Payment', render: (p) => `Auto-debit every ${p.months === 1 ? 'month' : `${p.months} months`}, cancel anytime` },
+  { label: 'Payment', render: (p) => (p.months === 1 ? 'Auto-debit every month for 12 months, cancel anytime' : `One payment for ${p.months} months, no auto-renewal`) },
+  { label: '15-day free trial', render: () => '1 project, no payment (new users, once)' },
   { label: 'Ad budget (Meta / Google)', render: () => 'Additional, as per budget' }
 ];
