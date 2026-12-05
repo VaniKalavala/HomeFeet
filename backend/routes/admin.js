@@ -1373,7 +1373,7 @@ router.patch('/users/:id/campaign-plan', isAdmin, async (req, res) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     const tier = String(req.body?.tier || '');
-    if (tier === 'none') campaignPlans.cancel(user);
+    if (tier === 'none') await campaignPlans.cancel(user);
     else campaignPlans.activate(user, tier, { by: `admin ${req.user.phone || req.user.email || ''}`.trim() });
     await user.save();
     res.json({ campaignPlan: user.toObject().campaignPlan });

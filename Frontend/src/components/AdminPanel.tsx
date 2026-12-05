@@ -2990,7 +2990,7 @@ const AdminPanel: React.FC = () => {
                           <div className="mt-2 rounded-md bg-slate-50 p-2">
                             <p className={`text-xs font-semibold ${on ? 'text-teal-700' : 'text-gray-500'}`}>
                               Social Media plan: {on
-                                ? `${names[cp.tier]}, ${(cp.projectIds || []).length}/${limits[cp.tier]} projects, till ${new Date(cp.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
+                                ? `${cp.status === 'trial' ? 'Free trial' : names[cp.tier]}, ${(cp.projectIds || []).length}/${cp.status === 'trial' ? 1 : limits[cp.tier]} projects, till ${new Date(cp.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}${cp.autoRenew ? (cp.nextTier ? `, auto-debit ${names[cp.nextTier]} from trial end` : ', auto-debit on') : ''}`
                                 : 'none'}
                             </p>
                             <div className="mt-1 flex flex-wrap gap-1">

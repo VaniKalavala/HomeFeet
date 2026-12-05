@@ -104,13 +104,22 @@ router.post('/upload', requireUser, (req, res) => {
 router.get('/plan', requireUser, (req, res) => {
   res.json({ plan: campaignPlans.planStatus(req.user) });
 });
-router.post('/plan/order', requireUser, async (req, res) => {
-  try { res.json(await campaignPlans.createOrder(req.user, String(req.body?.tier || ''))); } catch (err) {
-    send(res, err.response?.data?.error?.description ? Object.assign(new Error(err.response.data.error.description), { status: 502 }) : err);
-  }
+router.post('/plan/trial', requireUser, async (req, res) => {
+  try { res.json({ plan: await campaignPlans.startTrial(req.user, String(req.body?.tier || 'monthly')) }); } catch (err) { send(res, err); }
 });
-router.post('/plan/verify', requireUser, async (req, res) => {
-  try { res.json({ plan: await campaignPlans.verifyPayment(req.user, req.body || {}) }); } catch (err) { send(res, err); }
+// Auto-debit (Razorpay Subscription): now, or from the end of the trial.
+router.post('/plan/subscribe', requireUser, async (req, res) => {
+  try { res.json(await campaignPlans.startSubscription(req.user, String(req.body?.tier || ''))); } catch (err) { send(res, err); }
+});
+router.post('/plan/subscribe/verify', requireUser, async (req, res) => {
+  try { res.json({ plan: await campaignPlans.verifySubscription(req.user, req.body || {}) }); } catch (err) { send(res, err); }
+});
+router.post('/plan/cancel-autodebit', requireUser, async (req, res) => {
+  try { res.json({ plan: await campaignPlans.cancelAutoDebit(req.user) }); } catch (err) { send(res, err); }
+});
+// Razorpay webhook (renewals / failures). No login: checked by signature.
+router.post('/plan/webhook', async (req, res) => {
+  try { res.json(await campaignPlans.handleWebhook(User, req.rawBody, req.headers['x-razorpay-signature'])); } catch (err) { send(res, err); }
 });
 
 router.get('/campaigns', requireUser, async (req, res) => {

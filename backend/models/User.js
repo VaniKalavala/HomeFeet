@@ -130,9 +130,20 @@ const userSchema = new mongoose.Schema({
   // Social Media Marketing plan: unlocks Promote for 1 / 2 / 3 projects.
   campaignPlan: {
     tier: { type: String, enum: ['none', 'monthly', 'quarterly', 'halfYearly'], default: 'none' },
+    status: { type: String, enum: ['none', 'trial', 'active'], default: 'none' },
     startedAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
     projectIds: { type: [String], default: [] },
+    trialUsedAt: { type: Date, default: null },
+    // Razorpay auto-debit subscription
+    subscriptionId: { type: String, default: '' },
+    subscriptionStatus: { type: String, default: '' },
+    autoRenew: { type: Boolean, default: false },
+    awaitingFirstCharge: { type: Boolean, default: false },
+    nextTier: { type: String, default: '' },
+    nextStartsAt: { type: Date, default: null },
+    pendingSubscriptionId: { type: String, default: '' },
+    pendingStartAt: { type: Date, default: null },
     pendingOrderId: { type: String, default: '' },
     pendingTier: { type: String, default: '' },
     payments: [{ _id: false, tier: String, amount: Number, orderId: String, paymentId: String, paidAt: Date, by: String }]

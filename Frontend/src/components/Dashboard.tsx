@@ -117,7 +117,10 @@ const Dashboard: React.FC = () => {
   // Social Media Marketing plan: unlocks Promote for 1 / 2 / 3 projects.
   const [campaignPlanSending, setCampaignPlanSending] = useState('');
   const [campaignPlanMessage, setCampaignPlanMessage] = useState('');
-  const [campaignPlan, setCampaignPlan] = useState<{ admin?: boolean; active: boolean; tier?: string; label?: string; expiresAt?: string | null; limit?: number | null; projectIds: string[] }>({ active: false, projectIds: [] });
+  const [campaignPlan, setCampaignPlan] = useState<{
+    admin?: boolean; active: boolean; status?: 'trial' | 'active'; tier?: string; label?: string; expiresAt?: string | null; daysLeft?: number;
+    limit?: number | null; projectIds: string[]; trialAvailable?: boolean; trialDays?: number; autoRenew?: boolean; nextTier?: string; nextStartsAt?: string | null;
+  }>({ active: false, projectIds: [] });
   const loadCampaignPlan = async () => {
     const token = localStorage.getItem('token');
     if (!token) return;
@@ -553,32 +556,52 @@ const Dashboard: React.FC = () => {
       document.body.appendChild(script);
     });
 
-  const buyCampaignPlan = async (plan: CampaignPlan) => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      setShowLoginModal(true);
-      return;
+  const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+  const planCall = async (path: string, body?: object) => {
+    const res = await fetch(`${API_BASE}/ads/plan${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
+      body: JSON.stringify(body || {})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+    return data;
+  };
+
+  // 15-day free trial: 1 project, no payment.
+  const startCampaignTrial = async (plan: CampaignPlan) => {
+    if (!localStorage.getItem('token')) { setShowLoginModal(true); return; }
+    setCampaignPlanSending(`trial-${plan.value}`);
+    setCampaignPlanMessage('');
+    try {
+      const data = await planCall('/trial', { tier: plan.value });
+      setCampaignPlan(data.plan);
+      setCampaignPlanMessage('Your 15-day free trial has started. You can promote 1 project from Posted Properties. Like it? Choose a plan and click Continue before the trial ends.');
+    } catch (e) {
+      setCampaignPlanMessage(e instanceof Error ? e.message : 'Could not start the trial');
+    } finally {
+      setCampaignPlanSending('');
     }
+  };
+
+  // Paid plan with auto-debit (Razorpay Subscription: UPI Autopay, card or bank mandate).
+  // During the trial the first charge happens when the trial ends.
+  const subscribeCampaignPlan = async (plan: CampaignPlan) => {
+    if (!localStorage.getItem('token')) { setShowLoginModal(true); return; }
     setCampaignPlanSending(plan.value);
     setCampaignPlanMessage('');
     try {
       await loadRazorpayCheckout();
-      const res = await fetch(`${API_BASE}/ads/plan/order`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ tier: plan.value })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not start the payment');
+      const data = await planCall('/subscribe', { tier: plan.value });
       if (!window.Razorpay) throw new Error('Razorpay Checkout is not available');
       const checkout = new window.Razorpay({
         key: data.keyId || razorpayConfig.keyId,
-        amount: data.order.amount,
-        currency: data.order.currency || 'INR',
+        subscription_id: data.subscriptionId,
         name: razorpayConfig.businessName,
-        description: `Social Media Marketing - ${plan.label}`,
+        description: data.startsAt
+          ? `${plan.label} plan - auto-debit of Rs. ${plan.price.toLocaleString('en-IN')} from ${fmtDate(data.startsAt)}`
+          : `${plan.label} plan - Rs. ${plan.price.toLocaleString('en-IN')}, renews automatically`,
         image: `${window.location.origin}${razorpayConfig.logoPath}`,
-        order_id: data.order.id,
         prefill: {
           name: localStorage.getItem('name') || 'HomeFeet User',
           email: localStorage.getItem('email') || '',
@@ -588,15 +611,11 @@ const Dashboard: React.FC = () => {
         theme: { color: razorpayConfig.themeColor },
         handler: async (response) => {
           try {
-            const verify = await fetch(`${API_BASE}/ads/plan/verify`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-              body: JSON.stringify(response)
-            });
-            const v = await verify.json();
-            if (!verify.ok) throw new Error(v.error || 'Payment verification failed');
+            const v = await planCall('/subscribe/verify', response);
             setCampaignPlan(v.plan);
-            setCampaignPlanMessage(`Your ${plan.label} plan is active. You can now promote ${plan.value === 'monthly' ? '1 project' : plan.value === 'quarterly' ? '2 projects' : '3 projects'} from My Properties.`);
+            setCampaignPlanMessage(data.startsAt
+              ? `Auto-debit is set up. Your ${plan.label} plan starts when your trial ends on ${fmtDate(data.startsAt)}, and Rs. ${plan.price.toLocaleString('en-IN')} is debited then.`
+              : `Your ${plan.label} plan is active and renews automatically. You can cancel auto-debit anytime here.`);
           } catch (e) {
             setCampaignPlanMessage(e instanceof Error ? e.message : 'Payment verification failed');
           } finally {
@@ -608,6 +627,23 @@ const Dashboard: React.FC = () => {
       checkout.open();
     } catch (e) {
       setCampaignPlanMessage(e instanceof Error ? e.message : 'Could not start the payment');
+      setCampaignPlanSending('');
+    }
+  };
+
+  const cancelCampaignAutoDebit = async () => {
+    const pending = campaignPlan.status === 'trial';
+    if (!window.confirm(pending
+      ? 'Cancel auto-debit? Nothing will be charged, and Promote locks when your trial ends.'
+      : `Cancel auto-debit? Your plan stays active until ${fmtDate(campaignPlan.expiresAt)} and will not renew.`)) return;
+    setCampaignPlanSending('cancel');
+    try {
+      const data = await planCall('/cancel-autodebit');
+      setCampaignPlan(data.plan);
+      setCampaignPlanMessage('Auto-debit cancelled.');
+    } catch (e) {
+      setCampaignPlanMessage(e instanceof Error ? e.message : 'Could not cancel auto-debit');
+    } finally {
       setCampaignPlanSending('');
     }
   };
@@ -1136,7 +1172,7 @@ const Dashboard: React.FC = () => {
                                       type="button"
                                       onClick={() => showCampaignPlans(campaignPlan.active
                                         ? `Your ${campaignPlan.label} plan covers ${campaignPlan.limit} project${campaignPlan.limit === 1 ? '' : 's'}, already in use. Choose a bigger plan to promote this project.`
-                                        : 'Promote needs a Social Media Marketing plan. Monthly covers 1 project, Quarterly 2 and Half-Yearly 3.')}
+                                        : 'Promote needs a Social Media Marketing plan. Start the 15-day free trial (1 project, no payment) or choose a plan: Monthly covers 1 project, Quarterly 2 and Half-Yearly 3.')}
                                       title="Needs a Social Media Marketing plan"
                                       className="flex items-center gap-1.5 rounded-lg border border-teal-600 bg-white px-3 py-1.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
                                     >
@@ -1673,12 +1709,33 @@ const Dashboard: React.FC = () => {
               <p className="mt-1 text-sm text-slate-600">
                 We run Facebook, Instagram and Google ads for your project and send the leads to you. The ad budget is additional, as per your budget.
               </p>
+              {!campaignPlan.admin && !campaignPlan.active && campaignPlan.trialAvailable && (
+                <p className="mt-4 text-sm font-semibold text-amber-700">
+                  New here? Try it free for 15 days: 1 project, no payment. Like it? Continue with a plan and pay by auto-debit when the trial ends.
+                </p>
+              )}
               {campaignPlan.active && !campaignPlan.admin && (
                 <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-600 text-white"><Check className="h-6 w-6" /></span>
+                  <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-white ${campaignPlan.status === 'trial' ? 'bg-amber-500' : 'bg-teal-600'}`}><Check className="h-6 w-6" /></span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-teal-700">Your active plan</p>
-                    <p className="text-lg font-black text-slate-950">{campaignPlan.label} Plan</p>
+                    <p className={`text-xs font-bold uppercase tracking-wide ${campaignPlan.status === 'trial' ? 'text-amber-700' : 'text-teal-700'}`}>
+                      {campaignPlan.status === 'trial' ? `Free trial: ${campaignPlan.daysLeft} day${campaignPlan.daysLeft === 1 ? '' : 's'} left` : 'Your active plan'}
+                    </p>
+                    <p className="text-lg font-black text-slate-950">{campaignPlan.status === 'trial' ? '15-Day Free Trial' : `${campaignPlan.label} Plan`}</p>
+                    <p className="text-xs text-slate-600">
+                      {campaignPlan.autoRenew
+                        ? (campaignPlan.nextTier
+                          ? `Auto-debit set: ${CAMPAIGN_PLANS.find((p) => p.value === campaignPlan.nextTier)?.label} plan starts ${fmtDate(campaignPlan.nextStartsAt)}.`
+                          : `Auto-debit on: renews ${fmtDate(campaignPlan.expiresAt)}.`)
+                        : campaignPlan.status === 'trial'
+                          ? 'Like it? Choose a plan below and click Continue. Nothing is charged until the trial ends.'
+                          : 'Auto-debit off: the plan ends on the date shown.'}
+                      {campaignPlan.autoRenew && (
+                        <button type="button" onClick={cancelCampaignAutoDebit} disabled={campaignPlanSending === 'cancel'} className="ml-2 font-semibold text-red-600 underline hover:text-red-700 disabled:opacity-60">
+                          Cancel auto-debit
+                        </button>
+                      )}
+                    </p>
                   </div>
                   <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-teal-100">
                     <p className="text-xl font-black text-teal-700">{campaignPlan.projectIds.length} of {campaignPlan.limit}</p>
@@ -1686,8 +1743,8 @@ const Dashboard: React.FC = () => {
                   </div>
                   {campaignPlan.expiresAt && (
                     <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-amber-100">
-                      <p className="text-xl font-black text-amber-600">{new Date(campaignPlan.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
-                      <p className="text-xs font-semibold text-slate-600">valid till</p>
+                      <p className="text-xl font-black text-amber-600">{fmtDate(campaignPlan.expiresAt)}</p>
+                      <p className="text-xs font-semibold text-slate-600">{campaignPlan.status === 'trial' ? 'trial ends' : campaignPlan.autoRenew ? 'next renewal' : 'valid till'}</p>
                     </div>
                   )}
                 </div>
@@ -1707,8 +1764,11 @@ const Dashboard: React.FC = () => {
                       )}
                       <p className="mt-3 text-lg font-black text-slate-950">{plan.label}</p>
                       <p className="mt-1 text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
-                      {campaignPlan.active && campaignPlan.tier === plan.value && (
+                      {campaignPlan.active && campaignPlan.status === 'active' && campaignPlan.tier === plan.value && (
                         <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Your plan</span>
+                      )}
+                      {campaignPlan.nextTier === plan.value && (
+                        <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
                       )}
                     </div>
                   ))}
@@ -1728,16 +1788,41 @@ const Dashboard: React.FC = () => {
                   {CAMPAIGN_PLANS.map((plan) => (
                     <div key={`${plan.value}-price`} className="bg-white p-4 text-center">
                       <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
-                      <button
-                        type="button"
-                        disabled={Boolean(campaignPlanSending)}
-                        onClick={() => buyCampaignPlan(plan)}
-                        className={`mt-3 w-full rounded-lg px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                          plan.mostPopular ? 'bg-[#0AA6A6] text-white hover:bg-[#088f8f]' : 'border border-[#0AA6A6] text-[#0AA6A6] hover:bg-teal-50'
-                        }`}
-                      >
-                        {campaignPlanSending === plan.value ? 'Opening Razorpay...' : campaignPlan.active && campaignPlan.tier === plan.value ? 'Renew (adds time)' : 'Subscribe Now'}
-                      </button>
+                      {(() => {
+                        const solid = 'mt-3 w-full rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:opacity-60';
+                        const outline = 'mt-2 w-full rounded-lg border border-[#0AA6A6] px-4 py-2 text-sm font-bold text-[#0AA6A6] transition hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60';
+                        const busy = Boolean(campaignPlanSending);
+                        const opening = campaignPlanSending === plan.value ? 'Opening Razorpay...' : '';
+                        if (campaignPlan.admin) return <p className="mt-3 text-xs text-slate-500">Admins can promote without a plan.</p>;
+                        if (campaignPlan.autoRenew) {
+                          const mine = campaignPlan.nextTier ? campaignPlan.nextTier === plan.value : campaignPlan.tier === plan.value;
+                          return <button type="button" disabled className={mine ? solid : outline}>{mine ? 'Your plan (auto-debit on)' : 'Cancel auto-debit to switch'}</button>;
+                        }
+                        if (campaignPlan.trialAvailable) {
+                          return (
+                            <>
+                              <button type="button" disabled={busy} onClick={() => startCampaignTrial(plan)} className={`${outline} mt-3`}>
+                                {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 15-day free trial'}
+                              </button>
+                              <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
+                            </>
+                          );
+                        }
+                        if (campaignPlan.status === 'trial') {
+                          return (
+                            <>
+                              <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={solid}>{opening || `Continue with ${plan.label}`}</button>
+                              <p className="mt-1 text-[11px] text-slate-500">First auto-debit on {fmtDate(campaignPlan.expiresAt)}</p>
+                            </>
+                          );
+                        }
+                        return (
+                          <>
+                            <button type="button" disabled={busy} onClick={() => subscribeCampaignPlan(plan)} className={solid}>{opening || 'Subscribe now'}</button>
+                            {campaignPlan.active && <p className="mt-1 text-[11px] text-slate-500">Starts after your current plan, {fmtDate(campaignPlan.expiresAt)}</p>}
+                          </>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
