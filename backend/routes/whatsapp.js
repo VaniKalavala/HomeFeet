@@ -253,7 +253,8 @@ router.post('/webhook', async (req, res) => {
             { $set: {
               whatsappDelivery: st.status,
               whatsappDeliveryAt: st.timestamp ? new Date(Number(st.timestamp) * 1000) : new Date(),
-              whatsappDeliveryError: errorText
+              whatsappDeliveryError: errorText,
+              whatsappDeliveryCode: err?.code ? String(err.code) : ''
             } }
           ).catch(() => {});
           await recordCampaignDelivery(st.id, st.status);

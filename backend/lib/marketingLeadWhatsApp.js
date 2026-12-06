@@ -265,6 +265,68 @@ const sendForProperty = async (property) => {
   return counts;
 };
 
+// ---------- Retry welcomes Meta held back ("healthy ecosystem") ----------
+//
+// Meta error 131049: Meta limits how many marketing messages one person gets
+// from businesses and drops the rest. It is not a fault with the number or
+// the template; Meta advises waiting before trying again. Such welcomes are
+// sent once more, RETRY_AFTER_MS after the failure, in daytime (IST).
+const RETRY_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
+const MAX_RETRIES = 1;
+const RETRY_MAX_LEAD_AGE_MS = 10 * 24 * 60 * 60 * 1000;
+const ECOSYSTEM_RE = /healthy ecosystem/i;
+const isEcosystemFailure = (lead) => lead.whatsappDelivery === 'failed'
+  && (lead.whatsappDeliveryCode === '131049' || ECOSYSTEM_RE.test(lead.whatsappDeliveryError || ''));
+
+const retryHeldBackWelcomes = async (now = new Date()) => {
+  const counts = { sent: 0, failed: 0 };
+  const hour = istHour(now);
+  if (hour < 9 || hour >= 20) return counts;
+  const due = await MarketingLead.find({
+    whatsappStatus: 'sent',
+    whatsappDelivery: 'failed',
+    $or: [{ whatsappDeliveryCode: '131049' }, { whatsappDeliveryError: ECOSYSTEM_RE }],
+    whatsappRetryCount: { $not: { $gte: MAX_RETRIES } },
+    whatsappDeliveryAt: { $lte: new Date(now.getTime() - RETRY_AFTER_MS) },
+    leadAt: { $gte: new Date(now.getTime() - RETRY_MAX_LEAD_AGE_MS) }
+  }).limit(50);
+  const owners = new Map();
+  const properties = new Map();
+  for (const lead of due) {
+    // Claim first so an overlapping run can never send twice.
+    const claimed = await MarketingLead.updateOne(
+      { _id: lead._id, whatsappMessageId: lead.whatsappMessageId, whatsappDelivery: 'failed' },
+      { $inc: { whatsappRetryCount: 1 }, $set: { whatsappRetryAt: now } }
+    );
+    if (!claimed.modifiedCount) continue;
+    if (!properties.has(lead.propertyId)) properties.set(lead.propertyId, await Property.findById(lead.propertyId).catch(() => null));
+    const property = properties.get(lead.propertyId);
+    const to = toWhatsAppNumber(lead.phone);
+    if (!property || !to) continue;
+    if (!owners.has(lead.propertyId)) owners.set(lead.propertyId, property.userId ? await User.findById(property.userId).catch(() => null) : null);
+    const update = { whatsappSentAt: new Date() };
+    let messageId = '';
+    let error = '';
+    try {
+      messageId = await sendLeadWelcome(to, buildTemplateParams(property, owners.get(lead.propertyId), lead), await headerImageUrl(property));
+      Object.assign(update, { whatsappMessageId: messageId, whatsappDelivery: '', whatsappDeliveryError: '', whatsappDeliveryCode: '', whatsappDeliveryAt: null });
+      counts.sent += 1;
+    } catch (err) {
+      error = err.message;
+      Object.assign(update, { whatsappDeliveryError: `Retry failed: ${err.message}` });
+      counts.failed += 1;
+    }
+    await MarketingLead.updateOne({ _id: lead._id }, { $set: update });
+    logMessage({
+      propertyId: lead.propertyId, leadId: String(lead._id), party: 'customer', direction: 'out', kind: 'welcome',
+      phone: lead.phone, name: lead.name, text: `Welcome message (sent again 2 days after Meta held it back): ${property.projectName} details, brochure & location`,
+      messageId, status: messageId ? 'sent' : 'failed', error
+    });
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return counts;
+};
+
 // ---------- Follow-up reminders (to the customer) ----------
 //
 // Two reminders per follow-up date (IST):
@@ -537,6 +599,15 @@ const runAutoWhatsAppCycle = async () => {
       }
       await property.save().catch(() => {});
     }
+    // Welcomes Meta held back 2+ days ago: send them once more.
+    if (!missing.length && approved.welcome) {
+      const retried = await retryHeldBackWelcomes().catch((err) => {
+        summary.errors.push(`welcome retry: ${err.message}`);
+        return { sent: 0, failed: 0 };
+      });
+      summary.retried = retried.sent;
+      if (retried.sent || retried.failed) console.log('[marketing auto-whatsapp] retried held-back welcomes', JSON.stringify(retried));
+    }
     // Daily automatic HomeFeet invite to new builder contacts (if switched
     // on). Loaded here because builderCampaign itself uses this file.
     if (!missing.length) {
@@ -611,6 +682,7 @@ const sendWelcomeToLatestLead = async (property) => {
     lead.whatsappError = '';
     lead.whatsappDelivery = '';
     lead.whatsappDeliveryError = '';
+    lead.whatsappDeliveryCode = '';
   } catch (err) {
     lead.whatsappStatus = 'failed';
     lead.whatsappError = err.message;
@@ -667,6 +739,8 @@ const sendWelcomeForLead = async (leadId) => {
 
 module.exports = {
   sendWelcomeForLead,
+  retryHeldBackWelcomes,
+  isEcosystemFailure,
   sendTemplate,
   toWhatsAppNumber,
   handleOtherInteraction,

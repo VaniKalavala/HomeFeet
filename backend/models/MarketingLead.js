@@ -73,6 +73,12 @@ const marketingLeadSchema = new mongoose.Schema({
   whatsappDelivery: { type: String, default: '' },
   whatsappDeliveryAt: { type: Date, default: null },
   whatsappDeliveryError: { type: String, default: '' },
+  whatsappDeliveryCode: { type: String, default: '' },
+  // Meta blocks some marketing messages "to maintain a healthy ecosystem"
+  // (error 131049, a per-person limit). Such welcomes are sent again once,
+  // 2 days later.
+  whatsappRetryCount: { type: Number, default: 0 },
+  whatsappRetryAt: { type: Date, default: null },
   // Every other sheet column (form answers, campaign, etc.) as label/value pairs.
   answers: {
     type: [{ _id: false, label: String, value: String }],

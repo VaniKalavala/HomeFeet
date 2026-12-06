@@ -81,6 +81,10 @@ export interface MarketingLead {
   whatsappError?: string;
   whatsappDelivery?: string;
   whatsappDeliveryError?: string;
+  whatsappDeliveryCode?: string;
+  whatsappDeliveryAt?: string | null;
+  whatsappRetryCount?: number;
+  whatsappRetryAt?: string | null;
   sheetSyncStatus?: string;
   sheetSyncMessage?: string;
   whatsappReplies?: { text: string; at?: string; messageId?: string }[];
@@ -374,7 +378,19 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           {lead.whatsappStatus && WHATSAPP_STATUS[lead.whatsappStatus] && (() => {
                             const tag = (lead.whatsappStatus === 'sent' && lead.whatsappDelivery && WHATSAPP_DELIVERY[lead.whatsappDelivery])
                               || WHATSAPP_STATUS[lead.whatsappStatus];
-                            const why = lead.whatsappDeliveryError || lead.whatsappError;
+                            let why = lead.whatsappDeliveryError || lead.whatsappError;
+                            // Meta's per-person limit on marketing messages (131049): the
+                            // server sends the welcome again once, 2 days later.
+                            if (lead.whatsappDelivery === 'failed'
+                              && (lead.whatsappDeliveryCode === '131049' || /healthy ecosystem/i.test(why || ''))) {
+                              const retryOn = lead.whatsappDeliveryAt
+                                ? new Date(new Date(lead.whatsappDeliveryAt).getTime() + 2 * 24 * 60 * 60 * 1000)
+                                  .toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+                                : '';
+                              why = (lead.whatsappRetryCount || 0) >= 1
+                                ? 'Meta held it back again after the retry - please call'
+                                : `Meta held it back (too many business messages to this person) - auto retry${retryOn ? ` on ${retryOn}` : ' in 2 days'}`;
+                            }
                             return (
                               <span
                                 title={why || (lead.whatsappSentAt ? new Date(lead.whatsappSentAt).toLocaleString('en-IN') : '')}
