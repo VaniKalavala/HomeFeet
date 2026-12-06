@@ -246,13 +246,22 @@ const buildAutoDescription = (formData: Record<string, any>, isApartment: boolea
   return sentences.join(' ');
 };
 
+// Reads a price as people type it: "7200000", "72 Lakhs", "1.2 Cr", "1.2 Cr Onwards",
+// "Rs. 1.2 Cr", "1 Crore 20 Lakhs", "1.2 - 1.5 Cr" (the lower end). Returns rupees as text.
+// (Removing every non-digit used to turn "1.2 Cr Onwards" into 1.2, shown as ₹1.)
 const parseBudgetValue = (val: string): string => {
   const s = val.trim().toLowerCase().replace(/,/g, '');
-  const lakh = s.match(/^([\d.]+)\s*(?:l|lakh|lakhs?)$/);
-  if (lakh) return String(Math.round(parseFloat(lakh[1]) * 100000));
-  const crore = s.match(/^([\d.]+)\s*(?:cr|crore|crores?)$/);
-  if (crore) return String(Math.round(parseFloat(crore[1]) * 10000000));
-  return s.replace(/[^\d.]/g, '');
+  if (!s) return '';
+  const parts = [...s.matchAll(/(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|lac|l|k|thousand)?(?![a-z])/g)];
+  if (!parts.length) return '';
+  const factor = (unit = '') => (unit.startsWith('c') ? 10000000 : unit.startsWith('l') ? 100000 : unit ? 1000 : 1);
+  const [, first, firstUnit] = parts[0];
+  // "1.2 - 1.5 Cr": the first number takes the unit written after the range.
+  const unit = firstUnit || (parts.length === 2 ? parts[1][2] : '') || '';
+  let rupees = parseFloat(first) * factor(unit);
+  // "1 Crore 20 Lakhs"
+  if (unit.startsWith('c') && parts[1]?.[2]?.startsWith('l')) rupees += parseFloat(parts[1][1]) * 100000;
+  return String(Math.round(rupees));
 };
 
 const formatBudgetHint = (val: string): string => {
@@ -3669,7 +3678,13 @@ const PostProperty = () => {
               </label>
             </div>
             {formData.totalBudget && formatBudgetHint(formData.totalBudget) && (
-              <p className="pl-1 text-xs font-semibold text-teal-700">{formatBudgetHint(formData.totalBudget)}{formData.totalBudgetOnwards ? ' Onwards' : ''}</p>
+              Number(parseBudgetValue(formData.totalBudget)) < 10000 ? (
+                <p className="pl-1 text-xs font-semibold text-red-600">
+                  {formatBudgetHint(formData.totalBudget)}: this looks too low. Write the full price, e.g. 72 Lakhs, 1.2 Cr or 7200000.
+                </p>
+              ) : (
+                <p className="pl-1 text-xs font-semibold text-teal-700">{formatBudgetHint(formData.totalBudget)}{formData.totalBudgetOnwards ? ' Onwards' : ''}</p>
+              )
             )}
           </div>
         </div>
