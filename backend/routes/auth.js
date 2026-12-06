@@ -1013,6 +1013,70 @@ router.patch('/profile', async (req, res) => {
   }
 });
 
+// Add a mobile number to an account that has none (e.g. signed up with email).
+// Step 1: send an OTP to the new number. Step 2: verify it, then save it.
+// The OTP proves the user owns the number, so nobody can attach someone else's
+// number and later receive that person's phone login.
+router.post('/profile/phone/send-otp', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    if (user.phone) return res.status(400).json({ message: 'Your account already has a mobile number.' });
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    if (!/^\d{10}$/.test(phone)) return res.status(400).json({ message: 'Enter a 10-digit mobile number.' });
+    if (await User.exists({ phone })) {
+      return res.status(409).json({ message: 'This number is already registered with another HomeFeet account.' });
+    }
+
+    const otp = generateOTP();
+    await OTP.deleteMany({ phone });
+    await new OTP({ phone, otp, expiresAt: new Date(Date.now() + 5 * 60 * 1000) }).save();
+    await sendOTPViaSMS(phone, otp);
+    res.json({ success: true, message: 'OTP sent to your mobile number' });
+  } catch (err) {
+    console.error('Add phone send OTP error:', err.response ? JSON.stringify(err.response.data) : err.message || err);
+    res.status(500).json({ message: 'Failed to send OTP. Please try again.' });
+  }
+});
+
+router.post('/profile/phone/verify', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    if (user.phone) return res.status(400).json({ message: 'Your account already has a mobile number.' });
+    const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+    const otp = typeof req.body.otp === 'string' || typeof req.body.otp === 'number' ? String(req.body.otp).trim() : '';
+    if (!/^\d{10}$/.test(phone) || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ message: 'Enter the mobile number and the 6-digit OTP.' });
+    }
+
+    const otpRecord = await OTP.findOne({ phone, verified: false, expiresAt: { $gt: new Date() } });
+    if (!otpRecord) return res.status(400).json({ message: 'Invalid or expired OTP' });
+    const given = Buffer.from(otp);
+    const expected = Buffer.from(String(otpRecord.otp));
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      otpRecord.attempts = (otpRecord.attempts || 0) + 1;
+      if (otpRecord.attempts >= 5) await OTP.deleteOne({ _id: otpRecord._id });
+      else await otpRecord.save();
+      return res.status(400).json({ message: otpRecord.attempts >= 5 ? 'Too many wrong OTPs. Please request a new OTP.' : 'Invalid or expired OTP' });
+    }
+
+    if (await User.exists({ phone, _id: { $ne: user._id } })) {
+      return res.status(409).json({ message: 'This number is already registered with another HomeFeet account.' });
+    }
+    user.phone = phone;
+    await user.save();
+    await OTP.deleteMany({ phone });
+
+    const token = jwt.sign({ id: user._id, phone: user.phone }, process.env.JWT_SECRET || 'secret', { expiresIn: '7d' });
+    res.json({ success: true, token, user: publicUser(user) });
+  } catch (err) {
+    if (err?.code === 11000) return res.status(409).json({ message: 'This number is already registered with another HomeFeet account.' });
+    console.error('Add phone verify error:', err);
+    res.status(500).json({ message: 'Could not add the mobile number. Please try again.' });
+  }
+});
+
 // Legacy stub
 router.post('/login', async (_req, res) => {
   res.status(400).json({

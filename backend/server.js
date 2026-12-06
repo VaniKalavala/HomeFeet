@@ -50,6 +50,8 @@ const MIN = 60 * 1000;
 const limits = [
   ['/api/send-otp', [{ name: 'otp-phone', windowMs: 15 * MIN, max: 3, key: bodyKey('phone'), message: 'Too many OTP requests for this number. Please wait 15 minutes.' }, { name: 'otp-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
   ['/api/verify-otp', [{ name: 'verify-phone', windowMs: 15 * MIN, max: 8, key: bodyKey('phone') }, { name: 'verify-ip', windowMs: 15 * MIN, max: 30, key: ipKey }]],
+  ['/api/profile/phone/send-otp', [{ name: 'addphone-otp', windowMs: 15 * MIN, max: 3, key: bodyKey('phone'), message: 'Too many OTP requests for this number. Please wait 15 minutes.' }, { name: 'addphone-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
+  ['/api/profile/phone/verify', [{ name: 'addphone-verify', windowMs: 15 * MIN, max: 8, key: bodyKey('phone') }, { name: 'addphone-verify-ip', windowMs: 15 * MIN, max: 30, key: ipKey }]],
   ['/api/complete-signup', [{ name: 'signup-ip', windowMs: 15 * MIN, max: 10, key: ipKey }]],
   ['/api/login-email', [{ name: 'login-email', windowMs: 15 * MIN, max: 8, key: bodyKey('email') }, { name: 'login-ip', windowMs: 15 * MIN, max: 30, key: ipKey }]],
   ['/api/register-email', [{ name: 'register-ip', windowMs: 60 * MIN, max: 10, key: ipKey }]],

@@ -21,6 +21,13 @@ const UserProfile: React.FC = () => {
   const [specializations, setSpecializations] = useState<string[]>([]);
   const [savingLocation, setSavingLocation] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
+  // Add a mobile number (accounts made with email have none): number → OTP → saved.
+  const [addingPhone, setAddingPhone] = useState(false);
+  const [newPhone, setNewPhone] = useState('');
+  const [phoneOtp, setPhoneOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneMessage, setPhoneMessage] = useState('');
 
   const languageOptions = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Marathi', 'Bengali', 'Urdu', 'Gujarati', 'Malayalam'];
   const specializationOptions = ['Apartment', 'Villa', 'Plot', 'Commercial Space', 'Independent House'];
@@ -96,6 +103,62 @@ const UserProfile: React.FC = () => {
     }
   };
 
+  const phoneCall = async (path: string, body: Record<string, string>) => {
+    const response = await fetch(`${API_BASE}/profile/phone/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || 'Something went wrong. Please try again.');
+    return data;
+  };
+
+  const sendPhoneOtp = async () => {
+    const digits = newPhone.replace(/\D/g, '').slice(-10);
+    if (digits.length !== 10) {
+      setPhoneMessage('Enter a 10-digit mobile number.');
+      return;
+    }
+    setPhoneBusy(true);
+    setPhoneMessage('');
+    try {
+      await phoneCall('send-otp', { phone: digits });
+      setNewPhone(digits);
+      setOtpSent(true);
+      setPhoneOtp('');
+      setPhoneMessage(`OTP sent to +91 ${digits}.`);
+    } catch (err) {
+      setPhoneMessage(err instanceof Error ? err.message : 'Failed to send OTP.');
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const verifyPhoneOtp = async () => {
+    if (!/^\d{6}$/.test(phoneOtp.trim())) {
+      setPhoneMessage('Enter the 6-digit OTP.');
+      return;
+    }
+    setPhoneBusy(true);
+    setPhoneMessage('');
+    try {
+      const data = await phoneCall('verify', { phone: newPhone, otp: phoneOtp.trim() });
+      if (data.token) localStorage.setItem('token', data.token);
+      localStorage.setItem('phone', data.user?.phone || newPhone);
+      setPhone(`+91 ${data.user?.phone || newPhone}`);
+      setAddingPhone(false);
+      setOtpSent(false);
+      setPhoneMessage('');
+    } catch (err) {
+      setPhoneMessage(err instanceof Error ? err.message : 'Could not verify the OTP.');
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const hasPhone = phone !== 'Not available';
+
   const info = [
     { icon: User, label: 'Name', value: name },
     { icon: Mail, label: 'Email', value: email },
@@ -134,6 +197,63 @@ const UserProfile: React.FC = () => {
                 </div>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
                 <p className="mt-2 break-all text-base font-black capitalize leading-6 text-slate-950 sm:break-words">{item.value}</p>
+                {item.label === 'Phone' && !hasPhone && (
+                  !addingPhone ? (
+                    <button
+                      type="button"
+                      onClick={() => { setAddingPhone(true); setPhoneMessage(''); }}
+                      className="mt-3 inline-flex items-center rounded-lg bg-[#0AA6A6] px-3 py-2 text-sm font-bold text-white hover:bg-[#088f8f]"
+                    >
+                      Add mobile number
+                    </button>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      {!otpSent ? (
+                        <div className="flex gap-2">
+                          <span className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2 text-sm text-slate-600">+91</span>
+                          <input
+                            value={newPhone}
+                            onChange={(e) => setNewPhone(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                            inputMode="numeric"
+                            autoComplete="tel-national"
+                            placeholder="10-digit number"
+                            aria-label="Mobile number"
+                            className="min-w-0 flex-1 rounded-lg border border-slate-300 p-2 text-sm focus:ring-2 focus:ring-teal-500"
+                          />
+                        </div>
+                      ) : (
+                        <input
+                          value={phoneOtp}
+                          onChange={(e) => setPhoneOtp(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          placeholder="6-digit OTP"
+                          aria-label="OTP"
+                          className="w-full rounded-lg border border-slate-300 p-2 text-sm tracking-widest focus:ring-2 focus:ring-teal-500"
+                        />
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={otpSent ? verifyPhoneOtp : sendPhoneOtp}
+                          disabled={phoneBusy}
+                          className="rounded-lg bg-[#0AA6A6] px-3 py-2 text-sm font-bold text-white hover:bg-[#088f8f] disabled:opacity-60"
+                        >
+                          {phoneBusy ? 'Please wait...' : otpSent ? 'Verify & save' : 'Send OTP'}
+                        </button>
+                        {otpSent && (
+                          <button type="button" onClick={() => { setOtpSent(false); setPhoneOtp(''); setPhoneMessage(''); }} disabled={phoneBusy} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                            Change number
+                          </button>
+                        )}
+                        <button type="button" onClick={() => { setAddingPhone(false); setOtpSent(false); setPhoneMessage(''); }} disabled={phoneBusy} className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 hover:text-slate-700">
+                          Cancel
+                        </button>
+                      </div>
+                      {phoneMessage && <p className="text-sm font-semibold normal-case text-slate-600" role="status">{phoneMessage}</p>}
+                    </div>
+                  )
+                )}
               </div>
             );
           })}
