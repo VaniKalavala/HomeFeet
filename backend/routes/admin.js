@@ -1382,6 +1382,26 @@ router.patch('/users/:id/campaign-plan', isAdmin, async (req, res) => {
   }
 });
 
+// Correct a user's email (for example a typo at registration): { email }
+router.patch('/users/:id/email', isAdmin, async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.email === email) return res.json({ email });
+    const taken = await User.exists({ email, _id: { $ne: user._id } });
+    if (taken) return res.status(409).json({ error: 'Another account already uses this email' });
+    user.email = email;
+    await user.save();
+    res.json({ email: user.email });
+  } catch (error) {
+    if (error?.code === 11000) return res.status(409).json({ error: 'Another account already uses this email' });
+    console.error('Error updating user email:', error);
+    res.status(500).json({ error: 'Failed to update the email' });
+  }
+});
+
 router.patch('/users/:id/extend-membership', isAdmin, async (req, res) => {
   try {
     const { plan } = req.body;

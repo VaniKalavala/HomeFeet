@@ -1076,6 +1076,7 @@ const AdminPanel: React.FC = () => {
   }, [activeAdminPage === 'adCampaigns']); // eslint-disable-line react-hooks/exhaustive-deps
   const [activeMembershipTab, setActiveMembershipTab] = useState('all');
   const [activeMembershipTypeTab, setActiveMembershipTypeTab] = useState('all');
+  const [membershipSearch, setMembershipSearch] = useState('');
   const [adminLoadError, setAdminLoadError] = useState('');
   
   // Filters
@@ -1465,6 +1466,28 @@ const AdminPanel: React.FC = () => {
       setUsers((prev) => prev.map((item) => (item._id === user._id ? { ...item, campaignPlan: data.campaignPlan } : item)));
     } catch (error) {
       alert(error instanceof Error ? error.message : 'Failed to update the plan');
+    }
+  };
+
+  // Correct a user's email, e.g. a typo made at registration.
+  const editUserEmail = async (user: any) => {
+    const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone;
+    const next = window.prompt(`New email for ${name}`, user.email || '');
+    if (next === null) return;
+    const email = next.trim().toLowerCase();
+    if (!email || email === (user.email || '')) return;
+    if (!window.confirm(`Change ${name}'s email from ${user.email || '(none)'} to ${email}? They will sign in with the new email.`)) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/users/${user._id}/email`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update the email');
+      setUsers((prev) => prev.map((item) => (item._id === user._id ? { ...item, email: data.email } : item)));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to update the email');
     }
   };
 
@@ -2152,9 +2175,15 @@ const AdminPanel: React.FC = () => {
     : groupedMembershipUsers.filter(group => group.key === activeMembershipTab)
   ).map(group => ({
     ...group,
-    items: activeMembershipTypeTab === 'all'
+    items: (activeMembershipTypeTab === 'all'
       ? group.items
       : group.items.filter(user => (user.accountType || 'owner') === activeMembershipTypeTab)
+    ).filter(user => {
+      const q = membershipSearch.trim().toLowerCase();
+      if (!q) return true;
+      return [user.firstName, user.lastName, user.phone, user.email, user.builderCompanyName]
+        .some(value => String(value || '').toLowerCase().includes(q));
+    })
   })).filter(group => group.items.length > 0);
 
   const getStatusBadge = (status: string) => {
@@ -2949,6 +2978,16 @@ const AdminPanel: React.FC = () => {
               ))}
             </div>
           )}
+          {users.length > 0 && (
+            <input
+              type="search"
+              value={membershipSearch}
+              onChange={e => setMembershipSearch(e.target.value)}
+              placeholder="Search by name, phone or email"
+              aria-label="Search membership users"
+              className="mb-4 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 md:w-96"
+            />
+          )}
           <div className="max-h-[620px] overflow-y-auto pr-2">
             {users.length === 0 ? (
               <p className="text-sm text-gray-500">No users found.</p>
@@ -2971,6 +3010,12 @@ const AdminPanel: React.FC = () => {
                     <div>
                       <p className="font-semibold text-gray-900">{`${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone}</p>
                       <p className="text-sm text-gray-600">{user.phone} | {user.accountType || 'owner'}</p>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                        <span className="break-all">{user.email || 'No email'}</span>
+                        <button type="button" onClick={() => editUserEmail(user)} className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
+                          Edit
+                        </button>
+                      </p>
                       <p className="mt-1 text-xs text-gray-500">Registered: {formatRegistrationDate(user.createdAt)}</p>
                       <p className={`mt-1 text-sm font-semibold ${hasMembership ? 'text-teal-700' : 'text-gray-500'}`}>
                         {formatMembershipStatus(user)}
