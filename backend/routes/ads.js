@@ -12,6 +12,7 @@ const AdConnection = require('../models/AdConnection');
 const ads = require('../lib/adCampaigns');
 const connect = require('../lib/adConnect');
 const campaignPlans = require('../lib/campaignPlans');
+const builderPage = require('../lib/builderPage');
 const { ingestMetaLead, ingestGoogleLead } = require('../lib/adLeads');
 const { pricing, readiness, env, SITE, API_ORIGIN } = require('../lib/adsConfig');
 
@@ -51,6 +52,9 @@ router.get('/config', requireUser, async (req, res) => {
       pricing: pricing(),
       canPay: !r.payments.length,
       canConnect: { meta: !r.metaConnect.length, google: !r.googleConnect.length },
+      // For "Run ads under your own Facebook Page": who to share the Page with.
+      homefeetBusinessId: env('META_BUSINESS_ID'),
+      myPage: builderPage.publicPage(await builderPage.getPage(req.user._id)),
       connections: Object.fromEntries(conns.map((c) => [c.platform, connect.publicConnection(c)]))
     });
   } catch (err) { send(res, err); }
@@ -171,6 +175,35 @@ router.post('/campaigns/:id/extend/verify', requireUser, async (req, res) => {
 });
 router.post('/campaigns/:id/refresh', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.syncResults(await findOwnCampaign(req)) }); } catch (err) { send(res, err); }
+});
+
+// ---------- Option 2: HomeFeet-run ads under the builder's own Facebook Page ----------
+router.post('/my-page', requireUser, async (req, res) => {
+  try { res.json({ page: builderPage.publicPage(await builderPage.savePage(req.user._id, req.body?.input)) }); } catch (err) { send(res, err); }
+});
+router.post('/my-page/check', requireUser, async (req, res) => {
+  try {
+    const doc = await builderPage.getPage(req.user._id);
+    if (!doc) return res.status(404).json({ error: 'Add your Facebook Page link first.' });
+    res.json({ page: builderPage.publicPage(await builderPage.checkPage(doc)) });
+  } catch (err) { send(res, err); }
+});
+// { useForAds: true|false } - false = new campaigns use the HomeFeet Page.
+router.post('/my-page/use', requireUser, async (req, res) => {
+  try {
+    const doc = await builderPage.getPage(req.user._id);
+    if (!doc) return res.status(404).json({ error: 'Add your Facebook Page link first.' });
+    doc.useForAds = Boolean(req.body?.useForAds);
+    await doc.save();
+    res.json({ page: builderPage.publicPage(doc) });
+  } catch (err) { send(res, err); }
+});
+router.delete('/my-page', requireUser, async (req, res) => {
+  try {
+    const doc = await builderPage.getPage(req.user._id);
+    if (doc) await doc.deleteOne();
+    res.json({ success: true });
+  } catch (err) { send(res, err); }
 });
 
 // ---------- Phase 3: connect own Facebook / Google Ads account ----------

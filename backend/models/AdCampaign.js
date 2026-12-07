@@ -95,6 +95,14 @@ const adCampaignSchema = new mongoose.Schema({
   launchedAt: { type: Date, default: null },
   launchMethod: { type: String, default: '' },   // api | manual
 
+  // HomeFeet-account Facebook ads under the builder's own Page (shared with
+  // HomeFeet as a partner); empty = HomeFeet's Page. Set at launch.
+  metaPage: {
+    _id: false,
+    id: { type: String, default: '' },
+    name: { type: String, default: '' }
+  },
+
   meta: { type: platformResult, default: () => ({}) },
   google: { type: platformResult, default: () => ({}) },
 

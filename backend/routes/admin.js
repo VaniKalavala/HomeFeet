@@ -775,6 +775,24 @@ const adCampaignAction = (fn) => async (req, res) => {
 // launch by hand; without it HomeFeet creates the ads through the APIs.
 router.post('/ad-campaigns/:id/launch', isAdmin, adCampaignAction((c, b) => adCampaigns.launchCampaign(c, { manual: b.manual })));
 router.post('/ad-campaigns/:id/relaunch', isAdmin, adCampaignAction((c, b) => adCampaigns.relaunchCampaign(c, { reason: b.reason, formId: b.formId })));
+// Builders' own Facebook Pages (Option 2) and their status.
+router.get('/ad-campaigns/builder-pages', isAdmin, async (_req, res) => {
+  try {
+    const BuilderFbPage = require('../models/BuilderFbPage');
+    const pages = await BuilderFbPage.find({}).sort({ updatedAt: -1 }).limit(300).lean();
+    const users = await User.find({ _id: { $in: pages.map((p) => p.userId) } }).select('firstName lastName phone builderCompanyName').lean().catch(() => []);
+    const byId = Object.fromEntries(users.map((u) => [String(u._id), u]));
+    res.json({ pages: pages.map((p) => ({ ...p, owner: byId[p.userId] || null })), businessId: process.env.META_BUSINESS_ID || '' });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+router.post('/ad-campaigns/builder-pages/:userId/check', isAdmin, async (req, res) => {
+  try {
+    const builderPage = require('../lib/builderPage');
+    const doc = await builderPage.getPage(req.params.userId);
+    if (!doc) return res.status(404).json({ error: 'Not found' });
+    res.json({ page: await builderPage.checkPage(doc) });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 // Continue the SAME campaign for { days } more (after Facebook funds ran out, or it ended).
 router.post('/ad-campaigns/:id/continue', isAdmin, adCampaignAction((c, b) => adCampaigns.continueCampaign(c, { days: b.days, reason: b.reason, by: 'admin' })));
 router.post('/ad-campaigns/:id/reject', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.rejectCampaign(c, b.reason) })));

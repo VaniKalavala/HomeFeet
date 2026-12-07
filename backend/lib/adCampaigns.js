@@ -61,7 +61,13 @@ const credsFor = async (campaign, platform) => {
     return { ...g, refreshToken: decrypt(conn.tokenEnc), customerId: conn.adAccountId, loginCustomerId: '' };
   }
   const r = readiness();
-  if (platform === 'meta') return r.metaAutomatic.length ? null : metaManaged();
+  if (platform === 'meta') {
+    if (r.metaAutomatic.length) return null;
+    // Builder's own Page shared with HomeFeet: their name and logo on the ad.
+    // (HomeFeet's Instagram account belongs to HomeFeet's Page, so the ad
+    // then uses the builder's Page on Instagram too.)
+    return campaign.metaPage?.id ? { ...metaManaged(), pageId: campaign.metaPage.id, instagramId: '' } : metaManaged();
+  }
   return r.googleAutomatic.length ? null : googleManaged();
 };
 
@@ -178,6 +184,9 @@ const explainLaunchError = (platform, message, creds, mode) => {
       : `Ad account ${m[2]} cannot be used: either META_ADS_ACCOUNT_ID is not the ad account id (copy the number after act= in Ads Manager), or the system user behind META_ADS_ACCESS_TOKEN was not given this ad account (Business settings > System users > Assign assets, then generate a new token).`;
   }
   if (m[2] === String(creds?.pageId)) {
+    if (!own && String(creds.pageId) !== String(metaManaged().pageId)) {
+      return `The builder's Facebook Page ${m[2]} cannot be used by HomeFeet: they must share it again (Ad Campaigns > Your Facebook Page), and it must be assigned to the system user. Or let them switch back to the HomeFeet Page.`;
+    }
     return own
       ? `The builder's Facebook Page ${m[2]} cannot be used. Ask them to reconnect Facebook and pick their Page.`
       : `Facebook Page ${m[2]} cannot be used: check META_ADS_PAGE_ID and give the system user full control of this Page, then generate a new token.`;
@@ -222,6 +231,12 @@ const launchCampaign = async (campaign, { manual } = {}) => {
   const property = await Property.findById(campaign.propertyId);
   if (!property) throw httpError('Project not found', 404);
   freshDates(campaign);
+  // Not created on Facebook yet: run it under the builder's own Page if they
+  // shared one with HomeFeet (else HomeFeet's Page).
+  if (campaign.mode !== 'own_account' && campaign.platforms.includes('meta') && !campaign.meta?.campaignId) {
+    const page = await require('./builderPage').adPageFor(campaign.ownerUserId);
+    campaign.metaPage = page ? { id: page.id, name: page.name } : { id: '', name: '' };
+  }
   const share = campaign.platforms.length > 1 ? campaign.dailyBudget / campaign.platforms.length : campaign.dailyBudget;
   const errors = [];
   let launched = 0;

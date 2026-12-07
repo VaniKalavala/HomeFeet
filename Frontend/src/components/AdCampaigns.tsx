@@ -35,6 +35,7 @@ export type AdCampaign = {
   google: PlatformResult;
   links?: { meta?: string; metaAd?: string; metaBilling?: string; google?: string };
   extensions?: { at?: string; days?: number; by?: string }[];
+  metaPage?: { id?: string; name?: string };
   leadCount: number;
   createdAt: string;
 };
@@ -48,6 +49,13 @@ type AdsConfig = {
   canPay: boolean;
   canConnect: { meta: boolean; google: boolean };
   connections: Partial<Record<'meta' | 'google', Connection>>;
+  homefeetBusinessId?: string;
+  myPage?: MyPage | null;
+};
+type MyPage = {
+  input: string; pageId?: string; name?: string; link?: string; pictureUrl?: string;
+  status: 'pending' | 'not_shared' | 'needs_assign' | 'missing_permission' | 'shared';
+  message?: string; leadsOk?: boolean; leadsError?: string; useForAds: boolean; checkedAt?: string | null;
 };
 
 const PLATFORM_LABEL: Record<string, string> = { meta: 'Facebook & Instagram', google: 'Google Search' };
@@ -216,6 +224,101 @@ const ExtendModal: React.FC<{ campaign: AdCampaign; cfg: AdsConfig['pricing']; o
           {busy ? 'Please wait…' : price.total > 0 ? `Pay ${rupees(price.total)} & ${c.mode === 'own_account' ? 'extend' : 'add funds'}` : `Extend by ${days} day${days === 1 ? '' : 's'}`}
         </button>
       </div>
+    </div>
+  );
+};
+
+// ---------------- Your own Facebook Page (HomeFeet-run ads) ----------------
+const PAGE_STATUS: Record<MyPage['status'], { label: string; cls: string }> = {
+  shared: { label: 'Ready ✓', cls: 'bg-green-100 text-green-800' },
+  needs_assign: { label: 'Shared – HomeFeet finishing setup', cls: 'bg-blue-100 text-blue-800' },
+  missing_permission: { label: 'Needs "Ads" access', cls: 'bg-amber-100 text-amber-800' },
+  not_shared: { label: 'Not shared yet', cls: 'bg-amber-100 text-amber-800' },
+  pending: { label: 'Checking…', cls: 'bg-slate-100 text-slate-700' }
+};
+
+const OwnPageCard: React.FC<{ page?: MyPage | null; businessId?: string; onChange: () => void }> = ({ page, businessId, onChange }) => {
+  const [input, setInput] = useState(page?.input || '');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [editing, setEditing] = useState(!page);
+  const [copied, setCopied] = useState(false);
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key); setMsg('');
+    try { await fn(); setEditing(false); onChange(); } catch (err) { setMsg((err as Error).message); } finally { setBusy(''); }
+  };
+  const st = page ? PAGE_STATUS[page.status] : null;
+  const ready = page?.status === 'shared';
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <p className="font-bold text-slate-900">Run ads under your own Facebook Page</p>
+      <p className="mb-3 text-xs text-slate-500">
+        HomeFeet runs and pays for the ads as usual, but the ad and its lead form show <b>your</b> company name and logo instead of HomeFeet's.
+        Without it, ads run under the HomeFeet.in Page.
+      </p>
+
+      {page && !editing && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 p-3">
+          {page.pictureUrl && <img src={page.pictureUrl} alt="" className="h-10 w-10 rounded-full ring-1 ring-slate-200" />}
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-900">{page.name || page.input}</p>
+            {page.link && <a href={page.link} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">{page.link}</a>}
+          </div>
+          {st && <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${st.cls}`}>{st.label}</span>}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {!ready && (
+              <button type="button" disabled={Boolean(busy)} onClick={() => run('check', () => api('/my-page/check', 'POST'))}
+                className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{busy === 'check' ? 'Checking…' : 'Check access'}</button>
+            )}
+            <button type="button" onClick={() => { setInput(page.input); setEditing(true); }} className="text-xs font-semibold text-slate-600 hover:underline">Change Page</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => { if (window.confirm('Remove your Page? New ads will run under the HomeFeet.in Page.')) run('remove', () => api('/my-page', 'DELETE')); }}
+              className="text-xs font-semibold text-red-600 hover:underline">Remove</button>
+          </div>
+        </div>
+      )}
+      {page && !editing && page.message && <p className="mt-2 text-xs font-semibold text-amber-800">{page.message}</p>}
+      {ready && (
+        <div className="mt-2 space-y-1 text-xs">
+          <label className="flex items-center gap-2 font-semibold text-slate-700">
+            <input type="checkbox" checked={page!.useForAds} disabled={Boolean(busy)}
+              onChange={(e) => run('use', () => api('/my-page/use', 'POST', { useForAds: e.target.checked }))} />
+            Use this Page for my new ad campaigns
+          </label>
+          {page!.leadsError && <p className="text-amber-700">{page!.leadsError}</p>}
+          <p className="text-slate-500">Applies to campaigns launched from now on. Running campaigns keep their Page.</p>
+        </div>
+      )}
+
+      {editing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="https://www.facebook.com/YourCompanyPage"
+            className="min-w-[260px] flex-1 rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="button" disabled={Boolean(busy) || !input.trim()} onClick={() => run('save', () => api('/my-page', 'POST', { input }))}
+            className="rounded-lg bg-teal-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy === 'save' ? 'Saving…' : 'Save & check'}</button>
+          {page && <button type="button" onClick={() => setEditing(false)} className="text-xs font-semibold text-slate-600 hover:underline">Cancel</button>}
+        </div>
+      )}
+      {msg && <p className="mt-2 rounded bg-red-50 px-3 py-2 text-xs text-red-700">{msg}</p>}
+
+      {!ready && (
+        <div className="mt-3 rounded-lg bg-blue-50 p-3 text-xs text-blue-950">
+          <p className="mb-1 font-bold">How to share your Page with HomeFeet (about 3 minutes, from a computer)</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Open <a href="https://business.facebook.com/settings/pages" target="_blank" rel="noreferrer" className="font-semibold underline">Meta Business settings → Pages</a> and pick the business that owns your Page.
+              <span className="text-blue-800"> (Page not in a business portfolio yet? Create a free one at business.facebook.com and add your Page to it first.)</span></li>
+            <li>Select your Page → <b>Assign partner</b> (or <b>Partners → Share assets</b>).</li>
+            <li>Enter HomeFeet's Business ID:{' '}
+              {businessId
+                ? <><b className="font-mono">{businessId}</b>{' '}
+                  <button type="button" onClick={() => { navigator.clipboard?.writeText(businessId); setCopied(true); setTimeout(() => setCopied(false), 1500); }} className="font-semibold underline">{copied ? 'copied' : 'copy'}</button></>
+                : <b>ask HomeFeet support</b>}
+            </li>
+            <li>Turn on <b>Ads</b> (create ads) and <b>Leads</b> access → <b>Save</b>.</li>
+            <li>Come back here and click <b>Check access</b>.</li>
+          </ol>
+          <p className="mt-2">No Facebook Page yet? <a href="https://www.facebook.com/pages/create" target="_blank" rel="noreferrer" className="font-semibold underline">Create your Facebook Page</a> (Business → your company name, category "Real Estate Developer", logo and cover photo), then share it as above.</p>
+        </div>
+      )}
     </div>
   );
 };
@@ -923,7 +1026,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                 <p className="text-base font-bold text-slate-900">{c.projectName}</p>
                 <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${st.cls}`}>{st.label}</span>
                 {c.platforms.map((p) => <span key={p} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700">{PLATFORM_LABEL[p]}</span>)}
-                <span className="text-xs text-slate-500">{c.mode === 'own_account' ? 'Your ad account' : 'Run by HomeFeet'}</span>
+                <span className="text-xs text-slate-500">{c.mode === 'own_account' ? 'Your ad account' : 'Run by HomeFeet'}{c.mode !== 'own_account' && c.platforms.includes('meta') && c.meta?.campaignId ? ` · Page: ${c.metaPage?.name || 'HomeFeet.in'}` : ''}</span>
                 <span className="ml-auto text-xs text-slate-500">{day(c.startDate)} – {day(c.endDate)}</span>
               </div>
               {c.statusNote && <p className="mt-1 text-xs font-semibold text-red-700">{c.statusNote}</p>}
@@ -1006,6 +1109,8 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
           );
         })
       )}
+
+      <OwnPageCard key={`${cfg.myPage?.input || ''}|${cfg.myPage?.status || ''}`} page={cfg.myPage} businessId={cfg.homefeetBusinessId} onChange={load} />
 
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <p className="font-bold text-slate-900">Your own ad accounts (optional)</p>
