@@ -315,7 +315,9 @@ const BuilderPagesPanel: React.FC = () => {
         {waiting > 0 && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">{waiting} to assign</span>}
         <span className="text-xs text-slate-500">Ads in the HomeFeet account run under these Pages (builder's name &amp; logo).</span>
       </div>
-      {!businessId && <p className="mt-1 text-xs font-semibold text-amber-700">Set META_BUSINESS_ID on Render (the HomeFeet portfolio's Business ID) so builders see who to share their Page with.</p>}
+      {businessId
+        ? <p className="mt-1 text-xs text-slate-700">HomeFeet Business ID (builders share their Page with this): <b className="font-mono">{businessId}</b></p>
+        : <p className="mt-1 text-xs font-semibold text-amber-700">Could not read HomeFeet's Business ID from the ad account. Set META_BUSINESS_ID on Render (Meta Business settings → Business info).</p>}
       {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
       {rows.length === 0
         ? <p className="mt-2 text-xs text-slate-500">No builder has added a Page yet (they do it in Dashboard → Ad Campaigns).</p>

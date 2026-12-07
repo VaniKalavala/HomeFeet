@@ -40,13 +40,30 @@ const parsePageInput = (raw) => {
 
 const ADS_TASKS = ['ADVERTISE', 'MANAGE'];
 
+// HomeFeet's business portfolio id: META_BUSINESS_ID, else the business that
+// owns HomeFeet's ad account (read once a day with the ads token).
+let bizCache = { id: '', name: '', at: 0 };
+const homefeetBusiness = async () => {
+  if (env('META_BUSINESS_ID')) return { id: env('META_BUSINESS_ID'), name: '' };
+  if (bizCache.id && Date.now() - bizCache.at < 24 * 3600 * 1000) return bizCache;
+  const { token, adAccountId, pageId } = metaManaged();
+  if (!token) return { id: '', name: '' };
+  const tryRead = async (path) => {
+    const d = await metaAds.call('GET', path, { fields: 'business{id,name}' }, token).catch(() => null);
+    return d?.business?.id ? { id: String(d.business.id), name: d.business.name || '' } : null;
+  };
+  const found = (adAccountId && await tryRead(`act_${adAccountId}`)) || (pageId && await tryRead(pageId));
+  if (found) bizCache = { ...found, at: Date.now() };
+  return found || { id: '', name: '' };
+};
+
 // Pages HomeFeet's token can use (assigned to the system user), and Pages
 // other businesses shared with HomeFeet's portfolio (META_BUSINESS_ID).
 const homefeetPages = async (token) => {
   const fields = 'id,name,username,link,tasks,picture{url}';
   const usable = ((await metaAds.call('GET', 'me/accounts', { fields, limit: 200 }, token)).data) || [];
   let shared = [];
-  const biz = env('META_BUSINESS_ID');
+  const biz = (await homefeetBusiness()).id;
   if (biz) {
     shared = ((await metaAds.call('GET', `${biz}/client_pages`, { fields: 'id,name,username,link,picture{url}', limit: 200 }, token).catch(() => ({}))).data) || [];
   }
@@ -138,4 +155,4 @@ const adPageFor = async (ownerUserId) => {
   return doc && doc.status === 'shared' && doc.useForAds && doc.pageId ? { id: doc.pageId, name: doc.name } : null;
 };
 
-module.exports = { parsePageInput, checkPage, getPage, savePage, adPageFor, publicPage };
+module.exports = { homefeetBusiness, parsePageInput, checkPage, getPage, savePage, adPageFor, publicPage };

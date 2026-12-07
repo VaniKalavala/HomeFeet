@@ -53,7 +53,7 @@ router.get('/config', requireUser, async (req, res) => {
       canPay: !r.payments.length,
       canConnect: { meta: !r.metaConnect.length, google: !r.googleConnect.length },
       // For "Run ads under your own Facebook Page": who to share the Page with.
-      homefeetBusinessId: env('META_BUSINESS_ID'),
+      homefeetBusinessId: (await builderPage.homefeetBusiness().catch(() => ({}))).id || '',
       myPage: builderPage.publicPage(await builderPage.getPage(req.user._id)),
       connections: Object.fromEntries(conns.map((c) => [c.platform, connect.publicConnection(c)]))
     });

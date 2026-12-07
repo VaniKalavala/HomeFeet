@@ -782,7 +782,7 @@ router.get('/ad-campaigns/builder-pages', isAdmin, async (_req, res) => {
     const pages = await BuilderFbPage.find({}).sort({ updatedAt: -1 }).limit(300).lean();
     const users = await User.find({ _id: { $in: pages.map((p) => p.userId) } }).select('firstName lastName phone builderCompanyName').lean().catch(() => []);
     const byId = Object.fromEntries(users.map((u) => [String(u._id), u]));
-    res.json({ pages: pages.map((p) => ({ ...p, owner: byId[p.userId] || null })), businessId: process.env.META_BUSINESS_ID || '' });
+    res.json({ pages: pages.map((p) => ({ ...p, owner: byId[p.userId] || null })), businessId: (await require('../lib/builderPage').homefeetBusiness().catch(() => ({}))).id || '' });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 router.post('/ad-campaigns/builder-pages/:userId/check', isAdmin, async (req, res) => {
