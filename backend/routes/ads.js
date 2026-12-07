@@ -161,6 +161,14 @@ router.post('/campaigns/:id/media', requireUser, async (req, res) => {
 router.post('/campaigns/:id/edit', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.editCampaign(await findOwnCampaign(req), req.body || {}) }); } catch (err) { send(res, err); }
 });
+// "Extend / add days" on the same campaign: { days }. Returns a Razorpay
+// order, or { applied: true, campaign } when there is nothing to pay.
+router.post('/campaigns/:id/extend', requireUser, async (req, res) => {
+  try { res.json(await ads.createExtensionOrder(await findOwnCampaign(req), req.body || {})); } catch (err) { send(res, err); }
+});
+router.post('/campaigns/:id/extend/verify', requireUser, async (req, res) => {
+  try { res.json(await ads.verifyExtensionPayment(await findOwnCampaign(req), req.body || {})); } catch (err) { send(res, err); }
+});
 router.post('/campaigns/:id/refresh', requireUser, async (req, res) => {
   try { res.json({ campaign: await ads.syncResults(await findOwnCampaign(req)) }); } catch (err) { send(res, err); }
 });

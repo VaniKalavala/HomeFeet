@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, X } from 'lucide-react';
+import { BarChart3, CalendarPlus, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, Wallet, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
@@ -33,7 +33,8 @@ export type AdCampaign = {
   launchMethod?: string;
   meta: PlatformResult;
   google: PlatformResult;
-  links?: { meta?: string; metaAd?: string; google?: string };
+  links?: { meta?: string; metaAd?: string; metaBilling?: string; google?: string };
+  extensions?: { at?: string; days?: number; by?: string }[];
   leadCount: number;
   createdAt: string;
 };
@@ -43,7 +44,7 @@ type Connection = {
   options?: { adAccounts?: { id: string; name: string }[]; pages?: { id: string; name: string }[]; customers?: { id: string; name: string }[] } | null;
 };
 type AdsConfig = {
-  pricing: { serviceFeePercent: number; gstPercent: number; minDailyBudget: number; minDays: number; maxDays: number; ownAccountFee: number };
+  pricing: { serviceFeePercent: number; gstPercent: number; minDailyBudget: number; minDays: number; maxDays: number; ownAccountFee: number; ownAccountExtendFee?: number };
   canPay: boolean;
   canConnect: { meta: boolean; google: boolean };
   connections: Partial<Record<'meta' | 'google', Connection>>;
@@ -122,6 +123,101 @@ const payForCampaign = async (campaign: AdCampaign): Promise<AdCampaign> => {
     } as any);
     checkout.open();
   });
+};
+
+// "Extend / add days": price of adding days to the same campaign.
+const extendQuote = (cfg: AdsConfig['pricing'], c: AdCampaign, days: number) => {
+  if (c.mode !== 'own_account') return quote(cfg, 'managed', c.dailyBudget, days);
+  const fee = cfg.ownAccountExtendFee || 0;
+  const gst = Math.round(fee * cfg.gstPercent / 100);
+  return { adBudget: 0, serviceFee: fee, gst, total: fee + gst };
+};
+
+// Adds days to the SAME campaign (same ad, form and leads). Pays through
+// Razorpay when there is something to pay; resolves once it is extended.
+const extendCampaign = async (campaign: AdCampaign, days: number): Promise<void> => {
+  const first = await api(`/campaigns/${campaign._id}/extend`, 'POST', { days });
+  if (first.applied) return;
+  await loadRazorpay();
+  if (!window.Razorpay) throw new Error('Payment window is not available');
+  return new Promise((resolve, reject) => {
+    const checkout = new window.Razorpay!({
+      key: first.keyId || razorpayConfig.keyId,
+      amount: first.order.amount,
+      currency: first.order.currency || 'INR',
+      name: razorpayConfig.businessName,
+      description: `${days} more day${days === 1 ? '' : 's'} of ads for ${campaign.projectName}`,
+      image: `${window.location.origin}${razorpayConfig.logoPath}`,
+      order_id: first.order.id,
+      prefill: {
+        name: localStorage.getItem('name') || '',
+        email: localStorage.getItem('email') || '',
+        contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : ''
+      },
+      notes: { adCampaignId: campaign._id, extendDays: String(days), address: razorpayConfig.notesAddress },
+      theme: { color: razorpayConfig.themeColor },
+      handler: async (response: any) => {
+        try {
+          await api(`/campaigns/${campaign._id}/extend/verify`, 'POST', response);
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      },
+      modal: { ondismiss: () => reject(new Error('Payment was cancelled. Nothing was charged.')) }
+    } as any);
+    checkout.open();
+  });
+};
+
+const ExtendModal: React.FC<{ campaign: AdCampaign; cfg: AdsConfig['pricing']; onClose: () => void; onDone: (msg: string) => void }> = ({ campaign: c, cfg, onClose, onDone }) => {
+  const [days, setDays] = useState(Math.max(1, Math.min(7, cfg.maxDays)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const price = extendQuote(cfg, c, days);
+  const base = Math.max(Date.now(), c.endDate ? new Date(c.endDate).getTime() : 0);
+  const newEnd = new Date(base + days * 86400000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const submit = async () => {
+    setBusy(true); setError('');
+    try {
+      await extendCampaign(c, days);
+      onDone(`${c.projectName}: the same campaign now runs until ${newEnd}.`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="w-full max-w-md rounded-xl bg-white p-5 text-sm shadow-xl">
+        <div className="mb-3 flex items-center justify-between">
+          <p className="text-base font-bold text-slate-900">Extend / add days – {c.projectName}</p>
+          <button type="button" onClick={onClose} aria-label="Close"><X className="h-5 w-5 text-slate-500" /></button>
+        </div>
+        <p className="mb-3 text-xs text-slate-600">The same ad keeps running (same lead form, results and leads) – no new campaign.</p>
+        <label className="block text-xs font-semibold text-slate-700">Days to add
+          <input type="number" min={1} max={cfg.maxDays} value={days}
+            onChange={(e) => setDays(Math.max(1, Math.min(cfg.maxDays, Math.round(Number(e.target.value) || 1))))}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+        </label>
+        <p className="mt-2 text-xs text-slate-600">Runs until <b>{newEnd}</b> at {rupees(c.dailyBudget)}/day.</p>
+        <div className="mt-3 space-y-1 rounded-lg bg-slate-50 p-3 text-xs">
+          {c.mode === 'own_account'
+            ? <p className="text-slate-600">Facebook/Google bill the ad spend to your own ad account – keep enough balance there.</p>
+            : <p className="flex justify-between"><span>Ad budget ({rupees(c.dailyBudget)} × {days})</span><b>{rupees(price.adBudget)}</b></p>}
+          {price.serviceFee > 0 && <p className="flex justify-between"><span>Service fee</span><b>{rupees(price.serviceFee)}</b></p>}
+          {price.gst > 0 && <p className="flex justify-between"><span>GST</span><b>{rupees(price.gst)}</b></p>}
+          <p className="flex justify-between border-t border-slate-200 pt-1 text-sm"><span>Total</span><b>{price.total > 0 ? rupees(price.total) : 'Free'}</b></p>
+        </div>
+        {error && <p className="mt-2 rounded bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+        <button type="button" disabled={busy} onClick={submit}
+          className="mt-4 w-full rounded-lg bg-teal-600 px-4 py-2 font-bold text-white disabled:opacity-50">
+          {busy ? 'Please wait…' : price.total > 0 ? `Pay ${rupees(price.total)} & extend` : `Extend by ${days} day${days === 1 ? '' : 's'}`}
+        </button>
+      </div>
+    </div>
+  );
 };
 
 // ---------------- Promote project form ----------------
@@ -733,6 +829,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<AdCampaign | null>(null);
   const [editingAd, setEditingAd] = useState<AdCampaign | null>(null);
+  const [extending, setExtending] = useState<AdCampaign | null>(null);
 
   const load = async () => {
     try {
@@ -789,6 +886,10 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
       {editing && (
         <ChangeMediaModal campaign={editing} onClose={() => setEditing(null)}
           onSaved={(c) => { setEditing(null); setNotice(c.mediaChange?.note || 'Saved.'); load(); }} />
+      )}
+      {extending && (
+        <ExtendModal campaign={extending} cfg={cfg.pricing} onClose={() => setExtending(null)}
+          onDone={(m) => { setExtending(null); setNotice(m); load(); }} />
       )}
       {editingAd && (
         <EditCampaignModal campaign={editingAd} minDailyBudget={cfg.pricing.minDailyBudget} minDays={cfg.pricing.minDays} maxDays={cfg.pricing.maxDays}
@@ -871,6 +972,19 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                 {c.status === 'paused' && (
                   <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => api(`/campaigns/${c._id}/resume`, 'POST'))}
                     className="flex items-center gap-1 rounded-lg border border-green-300 px-3 py-1.5 font-semibold text-green-700"><Play className="h-4 w-4" /> Resume</button>
+                )}
+                {['live', 'paused', 'ended'].includes(c.status) && c.platforms.some((p) => c[p]?.campaignId) && (
+                  <button type="button" disabled={busyId === c._id} onClick={() => setExtending(c)}
+                    className="flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50">
+                    <CalendarPlus className="h-4 w-4" /> Extend / add days
+                  </button>
+                )}
+                {c.mode === 'own_account' && c.links?.metaBilling && (
+                  <a href={c.links.metaBilling} target="_blank" rel="noreferrer"
+                    title="Opens your Facebook ad account's Billing & payments page"
+                    className="flex items-center gap-1 rounded-lg border border-blue-300 px-3 py-1.5 font-semibold text-blue-700">
+                    <Wallet className="h-4 w-4" /> Add funds on Facebook
+                  </a>
                 )}
                 {['live', 'paused', 'ended'].includes(c.status) && (
                   <button type="button" disabled={busyId === c._id} onClick={() => act(c, () => api(`/campaigns/${c._id}/refresh`, 'POST'))}

@@ -77,6 +77,8 @@ const withAdLinks = async (campaigns) => {
       const act = (c.mode === 'own_account' ? connOf(c, 'meta')?.adAccountId : metaManaged().adAccountId) || '';
       const q = new URLSearchParams({ ...(act ? { act: act.replace(/^act_/, '') } : {}), selected_campaign_ids: c.meta.campaignId });
       links.meta = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?${q}`;
+      // Add money to the ad account (Meta has no API for this: billing page).
+      if (act) links.metaBilling = `https://business.facebook.com/billing_hub/payment_settings/?asset_id=${act.replace(/^act_/, '')}`;
       if (c.meta.adId) links.metaAd = `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ ...(act ? { act: act.replace(/^act_/, '') } : {}), selected_ad_ids: c.meta.adId })}`;
     }
     if (c.google?.campaignId) {
@@ -284,6 +286,106 @@ const relaunchCampaign = async (campaign, { reason, formId } = {}) => {
   return launchCampaign(campaign);
 };
 
+// ---------- Continue the same campaign / Extend (add days) ----------
+// Keeps the SAME Facebook/Google campaign, ad, lead form and history: moves
+// its end date to `days` days after today (or after the current end date if
+// that is still ahead) and switches it back on. For a campaign that stopped
+// when the Facebook balance ran out, or ended, or the builder paid for more
+// days. ("Launch again" instead makes a brand-new campaign.)
+const CONTINUABLE = ['live', 'paused', 'ended'];
+
+const continueCampaign = async (campaign, { days, by = 'admin', reason = '', paymentId = '', amount = 0 } = {}) => {
+  if (!CONTINUABLE.includes(campaign.status)) throw httpError('Only a launched campaign can be continued.');
+  if (!campaign.platforms.some((p) => campaign[p]?.campaignId)) throw httpError('This campaign was never created on Facebook/Google. Use "Approve & launch" instead.');
+  const p = pricing();
+  const add = Math.round(Number(days) || 0);
+  if (add < 1 || add > p.maxDays) throw httpError(`Add 1 to ${p.maxDays} days.`);
+
+  const now = new Date();
+  const before = campaign.endDate ? new Date(campaign.endDate) : now;
+  const endDate = new Date(Math.max(now.getTime(), before.getTime()) + add * DAY_MS);
+  const errors = [];
+  let manual = false;
+  for (const platform of campaign.platforms) {
+    const ids = campaign[platform] || {};
+    if (!ids.campaignId) continue;
+    const creds = campaign.launchMethod === 'api' ? await credsFor(campaign, platform) : null;
+    if (!creds) { manual = true; continue; } // made by hand: admin changes the end date in the ad tool
+    try {
+      if (platform === 'meta') await metaAds.extendMetaCampaign(creds, ids, endDate);
+      else await googleAds.extendGoogleCampaign(creds, ids.campaignId, endDate);
+      campaign[platform].status = 'ACTIVE';
+      campaign[platform].error = '';
+    } catch (err) {
+      const message = explainLaunchError(platform, err.message, creds, campaign.mode);
+      campaign[platform].error = `Could not continue: ${message}`;
+      errors.push(`${platform === 'meta' ? 'Facebook/Instagram' : 'Google'}: ${message}`);
+    }
+  }
+  // Nothing could be switched on and nobody paid: change nothing.
+  if (by !== 'builder' && errors.length && errors.length === campaign.platforms.filter((pl) => campaign[pl]?.campaignId).length) {
+    await campaign.save();
+    throw httpError(errors.join(' · '), 502);
+  }
+  campaign.extensions = [...(campaign.extensions || []), {
+    at: now, days: add, by, reason: String(reason || '').slice(0, 200), paymentId, amount, endDateBefore: before, endDateAfter: endDate, errors
+  }];
+  if (!campaign.startDate) campaign.startDate = now;
+  campaign.endDate = endDate;
+  campaign.days = (campaign.days || 0) + add;
+  campaign.status = 'live';
+  campaign.statusNote = manual ? `Continued to ${endDate.toISOString().slice(0, 10)}: change the end date in Ads Manager / Google Ads and switch the ad on.` : '';
+  await campaign.save();
+  return { campaign, errors, manual };
+};
+
+// What adding `days` costs: the same daily budget + service fee + GST in
+// HomeFeet's account; in the builder's own account only the extend fee
+// (they pay Facebook/Google for the ads themselves).
+const extensionQuote = (campaign, days) => {
+  if (campaign.mode !== 'own_account') return quote({ mode: 'managed', dailyBudget: campaign.dailyBudget, days });
+  const p = pricing();
+  const gst = Math.round(p.ownAccountExtendFee * p.gstPercent / 100);
+  return { adBudget: 0, serviceFee: p.ownAccountExtendFee, gst, total: p.ownAccountExtendFee + gst };
+};
+
+// Builder: "Extend / add days". Free -> applied now; else a Razorpay order.
+const createExtensionOrder = async (campaign, { days } = {}) => {
+  if (!CONTINUABLE.includes(campaign.status)) throw httpError('Only a launched campaign can be extended.');
+  if (!campaign.platforms.some((pl) => campaign[pl]?.campaignId)) throw httpError('This campaign has not started yet. Use "Edit ad" to change its dates.');
+  const p = pricing();
+  const add = Math.round(Number(days) || 0);
+  if (add < 1 || add > p.maxDays) throw httpError(`Add 1 to ${p.maxDays} days.`);
+  const price = extensionQuote(campaign, add);
+  if (price.total <= 0) return { applied: true, ...(await continueCampaign(campaign, { days: add, by: 'builder', reason: 'Extended by the builder' })) };
+  if (!isRazorpayConfigured()) throw httpError('Online payment is not set up on the server. Contact HomeFeet.', 503);
+  const res = await razorpayApi.post('/orders', {
+    amount: Math.round(price.total * 100),
+    currency: 'INR',
+    receipt: `adx_${String(campaign._id).slice(-12)}`,
+    notes: { adCampaignId: String(campaign._id), project: campaign.projectName, extendDays: String(add) }
+  });
+  campaign.extension = { status: 'created', days: add, pricing: price, orderId: res.data.id };
+  campaign.markModified('extension');
+  await campaign.save();
+  return { keyId, order: res.data, pricing: price, days: add };
+};
+
+const verifyExtensionPayment = async (campaign, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) => {
+  if (!orderId || !paymentId || !signature) throw httpError('Missing payment details.');
+  const ext = campaign.extension || {};
+  if (ext.status !== 'created' || orderId !== ext.orderId) throw httpError('This payment is for a different order.');
+  const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
+  if (expected !== signature) throw httpError('Payment verification failed.');
+  // Paid: count the money, then continue the same campaign.
+  const price = ext.pricing || {};
+  for (const k of ['adBudget', 'serviceFee', 'gst', 'total']) campaign.pricing[k] = (campaign.pricing[k] || 0) + (Number(price[k]) || 0);
+  campaign.markModified('pricing');
+  campaign.extension = { status: 'applied', days: ext.days, pricing: price, orderId };
+  campaign.markModified('extension');
+  return continueCampaign(campaign, { days: ext.days, by: 'builder', reason: 'Paid to add days', paymentId, amount: Number(price.total) || 0 });
+};
+
 // ---------- New banner / video for an existing campaign ----------
 // Before launch the new media is simply used at launch. On a running
 // Facebook/Instagram ad made through the API it is swapped in automatically
@@ -442,7 +544,9 @@ const editCampaign = async (campaign, input = {}) => {
     }
   }
   if (!changed.length) throw httpError('Nothing was changed.');
-  if (campaign.startDate) campaign.endDate = new Date(new Date(campaign.startDate).getTime() + campaign.days * DAY_MS);
+  // Only when the dates were edited (a continued campaign's end date is not
+  // simply start + days).
+  if (changed.includes('dates') && campaign.startDate) campaign.endDate = new Date(new Date(campaign.startDate).getTime() + campaign.days * DAY_MS);
   // An earlier launch error (e.g. old dates) is likely fixed by the edit.
   for (const pl of campaign.platforms) if (!campaign[pl].campaignId) campaign[pl].error = '';
 
@@ -547,5 +651,6 @@ const endCampaign = async (campaign) => {
 
 module.exports = {
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign,
+  continueCampaign, extensionQuote, createExtensionOrder, verifyExtensionPayment
 };

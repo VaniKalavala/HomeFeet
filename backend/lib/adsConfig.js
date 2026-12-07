@@ -18,7 +18,10 @@ const pricing = () => ({
   minDailyBudget: num('AD_MIN_DAILY_BUDGET', 300),
   minDays: num('AD_MIN_DAYS', 1),
   maxDays: num('AD_MAX_DAYS', 60),
-  ownAccountFee: num('AD_OWN_ACCOUNT_FEE', 999)
+  ownAccountFee: num('AD_OWN_ACCOUNT_FEE', 999),
+  // Adding days to a campaign in the builder's own account (they pay Meta /
+  // Google for the ads themselves).
+  ownAccountExtendFee: num('AD_OWN_ACCOUNT_EXTEND_FEE', 0)
 });
 
 const quote = ({ mode, dailyBudget, days }) => {

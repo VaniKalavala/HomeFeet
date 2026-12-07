@@ -150,6 +150,14 @@ const setGoogleStatus = (creds, campaignId, active) => gads(creds, 'googleAds:mu
   } }]
 });
 
+// Continue the same campaign to a new end date and switch it back on.
+const extendGoogleCampaign = (creds, campaignId, endDate) => gads(creds, 'googleAds:mutate', {
+  mutateOperations: [{ campaignOperation: {
+    update: { resourceName: `customers/${creds.customerId}/campaigns/${campaignId}`, endDate: ymd(endDate), status: 'ENABLED' },
+    updateMask: 'endDate,status'
+  } }]
+});
+
 const googleResults = async (creds, campaignId) => {
   const data = await gads(creds, 'googleAds:search', {
     query: `SELECT metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign WHERE campaign.id = ${Number(campaignId)}`
@@ -169,4 +177,4 @@ const listAccessibleCustomers = async (creds) => {
   return (data.resourceNames || []).map((r) => r.split('/').pop());
 };
 
-module.exports = { launchOnGoogle, setGoogleStatus, googleResults, listAccessibleCustomers, adText, accessToken };
+module.exports = { launchOnGoogle, setGoogleStatus, extendGoogleCampaign, googleResults, listAccessibleCustomers, adText, accessToken };

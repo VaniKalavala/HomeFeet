@@ -17,7 +17,8 @@ type Campaign = {
   status: string; statusNote?: string; launchMethod?: string; leadCount: number; createdAt: string;
   mediaChange?: { status?: string; kind?: string; note?: string; at?: string | null };
   meta: PlatformResult; google: PlatformResult;
-  links?: { meta?: string; metaAd?: string; google?: string };
+  links?: { meta?: string; metaAd?: string; metaBilling?: string; google?: string };
+  extensions?: { at?: string; days?: number; by?: string; amount?: number }[];
   history?: { at?: string; reason?: string }[];
   owner?: { firstName?: string; lastName?: string; phone?: string; email?: string } | null;
 };
@@ -94,6 +95,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
         {' '}paid {rupees(c.pricing.total)} ({c.payment.status || 'not paid'}{c.payment.paymentId === 'offline' ? ', offline' : ''}) · {c.leadCount} leads in HomeFeet
         {c.launchMethod ? ` · launched ${c.launchMethod === 'api' ? 'automatically' : 'by hand'}` : ''}
         {c.history?.length ? ` · launched again ${c.history.length}×` : ''}
+        {c.extensions?.length ? ` · continued ${c.extensions.length}× (+${c.extensions.reduce((t, e) => t + (e.days || 0), 0)} days${c.extensions.some((e) => e.by === 'builder') ? ', builder paid' : ''})` : ''}
       </p>
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
       {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
@@ -158,8 +160,37 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
         {['live', 'paused', 'ended'].includes(c.status) && c.platforms.some((p) => c[p]?.campaignId) && (
           <button type="button" disabled={Boolean(busy)} onClick={() => {
             const spent = c.platforms.reduce((t, p) => t + (c[p].spend || 0), 0);
+            // Days the unspent paid budget still covers (HomeFeet account).
+            const left = c.mode === 'own_account' ? 1 : Math.max(1, Math.floor(((c.pricing?.adBudget || 0) - spent) / (c.dailyBudget || 1)));
+            const answer = window.prompt(
+              `Continue the SAME campaign for "${c.projectName}"?
+
+Same Facebook/Google campaign, ad, lead form and results – nothing new is created. `
+              + `Use this after the Facebook balance ran out (add funds first) or when it ended.
+
+Spent so far ${rupees(spent)} of ${rupees(c.pricing?.adBudget || 0)} paid ad budget.
+
+How many days to add (from today, or from the end date if it is still ahead)?`,
+              String(left)
+            );
+            if (answer === null) return;
+            const days = Math.round(Number(answer) || 0);
+            if (days < 1) { setMsg('Enter a number of days (1 or more).'); return; }
+            run('continue', () => call(`/${c._id}/continue`, 'POST', { days, reason: 'Continued by admin' }));
+          }} className={`${btn} bg-teal-600 text-white`}>{busy === 'continue' ? 'Continuing…' : 'Continue same campaign'}</button>
+        )}
+        {c.links?.metaBilling && (
+          <a href={c.links.metaBilling} target="_blank" rel="noreferrer" title="Billing & payments of this ad account" className={`${btn} flex items-center gap-1 border border-blue-300 text-blue-700`}>
+            <ExternalLink className="h-3.5 w-3.5" /> Add funds on Facebook
+          </a>
+        )}
+        {['live', 'paused', 'ended'].includes(c.status) && c.platforms.some((p) => c[p]?.campaignId) && (
+          <button type="button" disabled={Boolean(busy)} onClick={() => {
+            const spent = c.platforms.reduce((t, p) => t + (c[p].spend || 0), 0);
             const reason = window.prompt(
               `Launch "${c.projectName}" again?
+
+Only for an ad that was deleted or never ran. (Stopped because Facebook funds ran out? Cancel and use "Continue same campaign".)
 
 A new Facebook/Instagram campaign is created for ${rupees(c.dailyBudget)}/day × ${c.days} days, starting now. `
               + `The old one is switched off if it still exists. Already spent on the old one: ${rupees(spent)}.
@@ -178,7 +209,7 @@ Reason (for the record):`,
             ) : '';
             if (formId === null) return;
             run('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason, formId: formId.trim() }));
-          }} className={`${btn} bg-green-600 text-white`}>{busy === 'relaunch' ? 'Launching…' : 'Launch again'}</button>
+          }} className={`${btn} border border-green-300 text-green-700`}>{busy === 'relaunch' ? 'Launching…' : 'Launch again (new campaign)'}</button>
         )}
         {c.links?.meta && (
           <a href={c.links.meta} target="_blank" rel="noreferrer" className={`${btn} flex items-center gap-1 border border-blue-300 text-blue-700`}>

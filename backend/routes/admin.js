@@ -775,6 +775,8 @@ const adCampaignAction = (fn) => async (req, res) => {
 // launch by hand; without it HomeFeet creates the ads through the APIs.
 router.post('/ad-campaigns/:id/launch', isAdmin, adCampaignAction((c, b) => adCampaigns.launchCampaign(c, { manual: b.manual })));
 router.post('/ad-campaigns/:id/relaunch', isAdmin, adCampaignAction((c, b) => adCampaigns.relaunchCampaign(c, { reason: b.reason, formId: b.formId })));
+// Continue the SAME campaign for { days } more (after Facebook funds ran out, or it ended).
+router.post('/ad-campaigns/:id/continue', isAdmin, adCampaignAction((c, b) => adCampaigns.continueCampaign(c, { days: b.days, reason: b.reason, by: 'admin' })));
 router.post('/ad-campaigns/:id/reject', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.rejectCampaign(c, b.reason) })));
 router.post('/ad-campaigns/:id/pause', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, false)));
 router.post('/ad-campaigns/:id/resume', isAdmin, adCampaignAction((c) => adCampaigns.setActive(c, true)));

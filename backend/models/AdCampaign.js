@@ -105,6 +105,21 @@ const adCampaignSchema = new mongoose.Schema({
     default: []
   },
 
+  // "Extend / add days": the builder's pending paid extension of this same
+  // campaign (status created -> applied once paid).
+  extension: {
+    _id: false,
+    status: { type: String, default: '' },
+    days: { type: Number, default: 0 },
+    pricing: { _id: false, adBudget: Number, serviceFee: Number, gst: Number, total: Number },
+    orderId: { type: String, default: '' }
+  },
+  // Every time the same campaign was continued / extended.
+  extensions: {
+    type: [{ _id: false, at: Date, days: Number, by: String, reason: String, paymentId: String, amount: Number, endDateBefore: Date, endDateAfter: Date, errors: [String] }],
+    default: []
+  },
+
   leadCount: { type: Number, default: 0 },        // leads received in HomeFeet
   lastLeadAt: { type: Date, default: null }
 }, { timestamps: true });

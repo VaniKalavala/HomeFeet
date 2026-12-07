@@ -219,6 +219,18 @@ const replaceMetaCreative = async (creds, campaign) => {
 
 const setMetaStatus = (creds, campaignId, active) => call('POST', campaignId, { status: active ? 'ACTIVE' : 'PAUSED' }, creds.token);
 
+// Continue the SAME campaign to a new end date (after it stopped for lack of
+// funds, ended, or was paid to run longer): move the ad set's end date and
+// switch the ad, ad set and campaign back on. Same ad, form and history.
+const extendMetaCampaign = async (creds, { campaignId, adSetId, adId }, endDate) => {
+  let adSets = adSetId ? [adSetId] : [];
+  if (!adSets.length) adSets = ((await call('GET', `${campaignId}/adsets`, { fields: 'id', limit: 50 }, creds.token)).data || []).map((a) => a.id);
+  if (!adSets.length) throw new Error('This Facebook campaign has no ad set any more. Use "Launch again" instead.');
+  for (const id of adSets) await call('POST', id, { end_time: new Date(endDate).toISOString(), status: 'ACTIVE' }, creds.token);
+  if (adId) await call('POST', adId, { status: 'ACTIVE' }, creds.token);
+  await call('POST', campaignId, { status: 'ACTIVE' }, creds.token);
+};
+
 const metaResults = async (creds, campaignId) => {
   const data = await call('GET', `${campaignId}/insights`, { fields: 'spend,impressions,clicks,actions', date_preset: 'maximum' }, creds.token);
   const row = (data.data || [])[0] || {};
@@ -279,4 +291,4 @@ const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { ap
   return out;
 };
 
-module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
+module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
