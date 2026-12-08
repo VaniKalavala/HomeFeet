@@ -44,6 +44,8 @@ const saveAdLead = async (campaign, { rowKey, leadAt, name, phone, email, answer
   );
   if (!result.upsertedCount) return null;
   await AdCampaign.updateOne({ _id: campaign._id }, { $inc: { leadCount: 1 }, $set: { lastLeadAt: new Date() } });
+  // Builder team: share it with the next telecaller (round-robin).
+  await require('./teamFlow').autoAssignNewLeads(campaign.propertyId).catch((err) => console.error('[team round-robin]', err.message));
   const lead = await MarketingLead.findOne({ propertyId: campaign.propertyId, rowKey });
   // WhatsApp welcome now (the shared function never sends twice).
   require('./marketingLeadWhatsApp').sendWelcomeForLead(lead._id)

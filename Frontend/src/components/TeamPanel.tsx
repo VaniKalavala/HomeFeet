@@ -19,6 +19,7 @@ type TeamData = {
   projects: { id: string; name: string; locality: string }[];
   stats: Record<string, Stat>;
   roles: { value: string; label: string }[];
+  settings?: { roundRobin: boolean; roundRobinSince?: string; autoHandover: boolean };
 };
 
 const ROLE_HELP: Record<string, string> = {
@@ -66,6 +67,11 @@ const TeamPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
     if (!window.confirm(`Remove ${m.name} from your team? Their leads become "Not assigned" and they can no longer see your leads.`)) return;
     setBusy(true);
     try { await call(`/my-team/${m.id}`, 'DELETE'); await load(); onChanged?.(); } catch (err) { alert((err as Error).message); } finally { setBusy(false); }
+  };
+
+  const setSetting = async (key: 'roundRobin' | 'autoHandover', on: boolean) => {
+    setBusy(true);
+    try { await call('/my-team-settings', 'PATCH', { [key]: on }); await load(); } catch (err) { alert((err as Error).message); } finally { setBusy(false); }
   };
 
   if (error) return <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>;
@@ -139,6 +145,32 @@ const TeamPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
             </button>
             <button type="button" onClick={() => { setShowForm(false); setEditingId(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button>
           </div>
+        </div>
+      )}
+
+      {data.settings && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
+          <p className="mb-2 font-bold text-slate-900">Automatic work sharing</p>
+          <label className="flex items-start gap-2 py-1">
+            <input type="checkbox" className="mt-1" disabled={!canManage || busy} checked={data.settings.roundRobin} onChange={(e) => setSetting('roundRobin', e.target.checked)} />
+            <span>
+              <b>Share new leads among telecallers (round-robin)</b>
+              <span className="block text-xs text-slate-500">
+                Each new Marketing Lead goes to the next telecaller of that project, in turn. Without a telecaller it stays "Not assigned".
+                {data.settings.roundRobin && data.settings.roundRobinSince ? ` For leads from ${new Date(data.settings.roundRobinSince).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} on.` : ''}
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 py-1">
+            <input type="checkbox" className="mt-1" disabled={!canManage || busy} checked={data.settings.autoHandover} onChange={(e) => setSetting('autoHandover', e.target.checked)} />
+            <span>
+              <b>Send Site Visit leads to the Site Executive</b>
+              <span className="block text-xs text-slate-500">
+                When a lead is moved to Site Visit, it goes to the project's Site Executive (in turn if there are several).
+                The telecaller can still see it, read-only.
+              </span>
+            </span>
+          </label>
         </div>
       )}
 

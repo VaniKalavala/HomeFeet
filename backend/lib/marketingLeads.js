@@ -503,6 +503,8 @@ const syncPropertyMarketingLeads = async (propertyOrId) => {
     // Rows deleted from the sheet disappear from the dashboard too.
     // (Leads that came straight from ads are not in the sheet - keep them.)
     await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) }, source: { $nin: ['meta_ads', 'google_ads'] } });
+    // Builder team: share new leads among the project's telecallers.
+    await require('./teamFlow').autoAssignNewLeads(propertyId).catch((err) => console.error('[team round-robin]', err.message));
 
     property.marketingSheetColumnMap = usedMaps;
     property.marketingSheetHeaderSig = '';

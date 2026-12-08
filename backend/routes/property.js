@@ -12,6 +12,7 @@ const Shortlist = require('../models/Shortlist');
 const Message = require('../models/Message');
 const ContactInquiry = require('../models/ContactInquiry');
 const team = require('../lib/team');
+const teamFlow = require('../lib/teamFlow');
 const MarketingLead = require('../models/MarketingLead');
 // Sheet linking / auto-WhatsApp are admin-only (routes/admin.js); owners
 // only view and work their leads here.
@@ -1344,8 +1345,9 @@ const findOwnedMarketingLead = async (req) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) return { status: 404 };
   const lead = await MarketingLead.findById(req.params.id);
   if (!lead || !properties.some((p) => String(p._id) === lead.propertyId) || !team.canSeeLead(ws, lead)) return { status: 404 };
-  return { lead, ws };
+  return { lead, ws, readOnly: !team.canEditLead(ws, lead) };
 };
+const READ_ONLY = 'You handed this lead over: you can view it, but only the person it is assigned to can change it';
 
 // Notes: everyone edits/deletes their own; builder, admin, sales manager any.
 const mayChangeNote = (ws, note) => team.seesAll(ws) || note.createdBy === ws.actorName;
@@ -1412,16 +1414,20 @@ const serializeMarketingLead = (lead) => {
 // PATCH /api/my-marketing-leads/lead/:id/crm  { crmStage?, nextFollowUpAt? }
 router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
   try {
-    const { status, lead, ws } = await findOwnedMarketingLead(req);
+    const { status, lead, ws, readOnly } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
+    if (readOnly) return res.status(403).json({ error: READ_ONLY });
 
     let changed = false;
     if (req.body.crmStage !== undefined) {
       if (!CRM_STAGES.includes(req.body.crmStage)) return res.status(400).json({ error: 'Invalid CRM stage' });
       if (!team.canSetStage(ws, req.body.crmStage)) return res.status(403).json({ error: `A ${team.ROLE_LABEL[ws.role]} cannot move a lead to this stage` });
+      const movedToVisit = req.body.crmStage === 'site_visit' && lead.crmStage !== 'site_visit';
       if (lead.crmStage !== req.body.crmStage) team.logActivity(lead, ws, `Stage: ${req.body.crmStage.replace('_', ' ')}`);
       lead.crmStage = req.body.crmStage;
       changed = true;
+      // Builder team: Site Visit goes to the project's Site Executive.
+      if (movedToVisit) await teamFlow.handOverToSiteExecutive(lead, String(ws.builder._id), lead.propertyId).catch((err) => console.error('[team hand-over]', err.message));
     }
     if (req.body.nextFollowUpAt !== undefined) {
       const parsed = req.body.nextFollowUpAt ? new Date(req.body.nextFollowUpAt) : null;
@@ -1444,8 +1450,9 @@ router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
 // POST /api/my-marketing-leads/lead/:id/notes  { text }
 router.post('/my-marketing-leads/lead/:id/notes', async (req, res) => {
   try {
-    const { status, lead, ws } = await findOwnedMarketingLead(req);
+    const { status, lead, ws, readOnly } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
+    if (readOnly) return res.status(403).json({ error: READ_ONLY });
 
     const text = String(req.body.text || '').trim().slice(0, 1000);
     if (!text) return res.status(400).json({ error: 'Note cannot be empty' });
@@ -1463,8 +1470,9 @@ router.post('/my-marketing-leads/lead/:id/notes', async (req, res) => {
 // PATCH /api/my-marketing-leads/lead/:id/notes/:noteId  { text } - edit a note
 router.patch('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
   try {
-    const { status, lead, ws } = await findOwnedMarketingLead(req);
+    const { status, lead, ws, readOnly } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
+    if (readOnly) return res.status(403).json({ error: READ_ONLY });
 
     const note = lead.notes.id(req.params.noteId);
     if (!note) return res.status(404).json({ error: 'Note not found' });
@@ -1486,8 +1494,9 @@ router.patch('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
 // DELETE /api/my-marketing-leads/lead/:id/notes/:noteId
 router.delete('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
   try {
-    const { status, lead, ws } = await findOwnedMarketingLead(req);
+    const { status, lead, ws, readOnly } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
+    if (readOnly) return res.status(403).json({ error: READ_ONLY });
 
     const note = lead.notes.id(req.params.noteId);
     if (!note) return res.status(404).json({ error: 'Note not found' });
@@ -2117,6 +2126,7 @@ router.patch('/interests/:id/crm', async (req, res) => {
     const user = ws.builder;
     const lead = await Interest.findOne({ _id: req.params.id, userId: String(user._id), ...team.visibilityFilter(ws) }).catch(() => null);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!team.canEditLead(ws, lead)) return res.status(403).json({ error: 'You handed this lead over: you can view it, but only the person it is assigned to can change it' });
     const activity = [];
 
     const update = {};
@@ -2148,12 +2158,20 @@ router.patch('/interests/:id/crm', async (req, res) => {
     if (activity.length) {
       update.$push = { activity: { $each: activity.map((text) => ({ at: new Date(), by: ws.actorName, text })), $slice: -50 } };
     }
-    const interest = await Interest.findOneAndUpdate(
+    let interest = await Interest.findOneAndUpdate(
       { _id: lead._id },
       update,
       { new: true }
     ).populate('propertyId');
     if (!interest) return res.status(404).json({ error: 'Lead not found' });
+    // Builder team: Site Visit goes to a Site Executive (one who works on all projects).
+    if (update.crmStage === 'site_visit' && lead.crmStage !== 'site_visit') {
+      const fresh = await Interest.findById(lead._id);
+      if (await teamFlow.handOverToSiteExecutive(fresh, String(user._id), null).catch(() => '')) {
+        await fresh.save();
+        interest = await Interest.findById(lead._id).populate('propertyId');
+      }
+    }
 
     res.json({ success: true, interest: serializeInterestForUser(interest, user) });
   } catch (err) {
@@ -2174,7 +2192,7 @@ router.post('/interests/:id/notes', async (req, res) => {
     if (text.length > 1000) return res.status(400).json({ error: 'Note is too long (max 1000 characters)' });
 
     const interest = await Interest.findOneAndUpdate(
-      { _id: mongoose.Types.ObjectId.isValid(req.params.id) ? req.params.id : null, userId: user._id.toString(), ...team.visibilityFilter(ws) },
+      { _id: mongoose.Types.ObjectId.isValid(req.params.id) ? req.params.id : null, userId: user._id.toString(), ...team.editFilter(ws) },
       {
         $push: {
           notes: {

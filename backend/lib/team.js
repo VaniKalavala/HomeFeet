@@ -68,11 +68,16 @@ const workspaceProperties = async (ws, select = 'projectName locality city marke
   return properties;
 };
 
-// Lead (MarketingLead or Interest) visible to this person?
-const canSeeLead = (ws, lead) => seesAll(ws) || (ws.memberId && String(lead.assignedTo || '') === ws.memberId);
+// Lead (MarketingLead or Interest) visible to this person? Their own leads,
+// plus (read-only) leads they handed over.
+const canSeeLead = (ws, lead) => seesAll(ws)
+  || (ws.memberId && (String(lead.assignedTo || '') === ws.memberId || (lead.pastAssignees || []).includes(ws.memberId)));
+// May change it (stage, follow-up, notes)?
+const canEditLead = (ws, lead) => seesAll(ws) || (ws.memberId && String(lead.assignedTo || '') === ws.memberId);
 
-// Mongo filter part for the leads this person sees.
-const visibilityFilter = (ws) => (seesAll(ws) ? {} : { assignedTo: ws.memberId || '__none__' });
+// Mongo filter part for the leads this person sees / may change.
+const visibilityFilter = (ws) => (seesAll(ws) ? {} : { $or: [{ assignedTo: ws.memberId || '__none__' }, { pastAssignees: ws.memberId || '__none__' }] });
+const editFilter = (ws) => (seesAll(ws) ? {} : { assignedTo: ws.memberId || '__none__' });
 
 const logActivity = (lead, ws, text) => {
   lead.activity = [...(lead.activity || []), { at: new Date(), by: ws.actorName, text: String(text).slice(0, 200) }].slice(-50);
@@ -110,6 +115,6 @@ const publicWorkspace = (ws) => ({
 
 module.exports = {
   ROLES, ROLE_LABEL, STAGES_FOR, canManageTeam, canAssign, seesAll, canSetStage, cleanPhone, personName,
-  activeMemberByPhone, workspaceOf, workspaceFromReq, workspaceProperties, canSeeLead, visibilityFilter,
+  activeMemberByPhone, workspaceOf, workspaceFromReq, workspaceProperties, canSeeLead, canEditLead, visibilityFilter, editFilter,
   logActivity, assignees, resolveAssignee, publicWorkspace
 };

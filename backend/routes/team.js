@@ -7,6 +7,7 @@ const MarketingLead = require('../models/MarketingLead');
 const Interest = require('../models/Interest');
 const Property = require('../models/Property');
 const team = require('../lib/team');
+const teamFlow = require('../lib/teamFlow');
 
 const router = express.Router();
 
@@ -36,6 +37,7 @@ const memberJson = (m) => ({
 router.get('/my-team', withWorkspace(async (_req, res, ws) => {
   if (!team.seesAll(ws)) throw httpError('Only the builder, admin or sales manager can see the team', 403);
   const builderId = String(ws.builder._id);
+  const settings = await teamFlow.ensureSettings(builderId);
   const members = await TeamMember.find({ builderUserId: builderId, active: true }).sort({ role: 1, name: 1 });
   const properties = await team.workspaceProperties({ ...ws, member: null }, 'projectName locality');
   const propertyIds = properties.map((p) => String(p._id));
@@ -63,8 +65,23 @@ router.get('/my-team', withWorkspace(async (_req, res, ws) => {
     members: members.map(memberJson),
     projects: properties.map((p) => ({ id: String(p._id), name: p.projectName || 'Untitled Project', locality: p.locality || '' })),
     stats,
+    settings: { roundRobin: settings.roundRobin, roundRobinSince: settings.roundRobinSince, autoHandover: settings.autoHandover },
     roles: team.ROLES.map((r) => ({ value: r, label: team.ROLE_LABEL[r] }))
   });
+}));
+
+// PATCH /api/my-team-settings  { roundRobin?, autoHandover? }
+router.patch('/my-team-settings', withWorkspace(async (req, res, ws) => {
+  if (!team.canManageTeam(ws)) throw httpError('Only the builder or a team admin can change this', 403);
+  const settings = await teamFlow.ensureSettings(ws.builder._id);
+  if (req.body?.roundRobin !== undefined) {
+    const on = Boolean(req.body.roundRobin);
+    if (on && !settings.roundRobin) settings.roundRobinSince = new Date(); // only leads from now on
+    settings.roundRobin = on;
+  }
+  if (req.body?.autoHandover !== undefined) settings.autoHandover = Boolean(req.body.autoHandover);
+  await settings.save();
+  res.json({ settings: { roundRobin: settings.roundRobin, roundRobinSince: settings.roundRobinSince, autoHandover: settings.autoHandover } });
 }));
 
 const readMemberBody = async (ws, body, existing) => {
@@ -94,7 +111,10 @@ router.post('/my-team', withWorkspace(async (req, res, ws) => {
   // Someone who lists their own projects cannot be an employee (they would lose their own leads view).
   if (await Property.exists({ phone })) throw httpError('This number has its own projects on HomeFeet, so it cannot be added as an employee');
   const member = await TeamMember.create({ ...fields, phone, builderUserId: String(ws.builder._id), addedBy: ws.actorName });
-  res.status(201).json({ member: memberJson(member) });
+  await teamFlow.ensureSettings(ws.builder._id);
+  // A new telecaller picks up new leads that were waiting with nobody.
+  const autoAssigned = member.role === 'telecaller' ? await teamFlow.autoAssignForBuilder(ws.builder._id).catch(() => 0) : 0;
+  res.status(201).json({ member: memberJson(member), autoAssigned });
 }));
 
 // PATCH /api/my-team/:id  { name?, role?, projectIds? }

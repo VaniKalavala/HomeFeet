@@ -43,6 +43,8 @@ const interestSchema = new mongoose.Schema({
   assignedToName: { type: String, default: '' },
   assignedAt: { type: Date, default: null },
   assignedBy: { type: String, default: '' },
+  // Team members who handed it over (e.g. telecaller -> site executive): read-only.
+  pastAssignees: { type: [String], default: [], index: true },
   activity: { type: [{ _id: false, at: Date, by: String, text: String }], default: [] },
   followUpNote: { type: String, default: '' }
 });

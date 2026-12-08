@@ -1563,6 +1563,8 @@ const Dashboard: React.FC = () => {
                     const isSaving = savingLeadId === lead._id;
                     const followUpDue = Boolean(lead.nextFollowUpAt) && new Date(lead.nextFollowUpAt) <= new Date();
                     const stage = lead.crmStage || 'new';
+                    // A lead this team member handed over: view only.
+                    const leadReadOnly = Boolean(workspace && !workspace.seesAll && lead.assignedTo !== workspace.memberId);
                     return (
                       <div
                         key={lead._id}
@@ -1595,7 +1597,7 @@ const Dashboard: React.FC = () => {
                           </div>
                           <select
                             value={stage}
-                            disabled={isSaving}
+                            disabled={isSaving || leadReadOnly}
                             onChange={(e) => updateLeadCrm(lead._id, { crmStage: e.target.value })}
                             className={`rounded-full border px-3 py-1.5 text-xs font-bold uppercase tracking-wide disabled:cursor-not-allowed disabled:opacity-60 ${CRM_STAGE_STYLES[stage] || CRM_STAGE_STYLES.new}`}
                           >
@@ -1616,6 +1618,10 @@ const Dashboard: React.FC = () => {
                             <option value="">👤 Not assigned</option>
                             {assignees.map((a) => <option key={a.id} value={a.id}>👤 {a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
                           </select>
+                        ) : leadReadOnly ? (
+                          <span className="mt-2 inline-block rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                            ↪ Handed over to {lead.assignedToName || 'someone'} · view only
+                          </span>
                         ) : lead.assignedToName ? (
                           <span className="mt-2 inline-block rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
                             👤 {lead.assignedTo === workspace?.memberId ? 'You' : lead.assignedToName}
@@ -1628,7 +1634,7 @@ const Dashboard: React.FC = () => {
                             <input
                               type="date"
                               value={lead.nextFollowUpAt ? String(lead.nextFollowUpAt).slice(0, 10) : ''}
-                              disabled={isSaving}
+                              disabled={isSaving || leadReadOnly}
                               onChange={(e) => updateLeadCrm(lead._id, { nextFollowUpAt: e.target.value || null })}
                               className="rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                             />
@@ -1649,7 +1655,7 @@ const Dashboard: React.FC = () => {
                           </div>
                         )}
 
-                        <div className="mt-3 flex gap-2">
+                        {!leadReadOnly && <div className="mt-3 flex gap-2">
                           <input
                             type="text"
                             value={noteDraftByLead[lead._id] || ''}
@@ -1666,7 +1672,7 @@ const Dashboard: React.FC = () => {
                           >
                             Add Note
                           </button>
-                        </div>
+                        </div>}
                       </div>
                     );
                   })}

@@ -14,7 +14,9 @@ const teamMemberSchema = new mongoose.Schema({
   active: { type: Boolean, default: true },
   userId: { type: String, default: '' },             // their HomeFeet account, once they log in
   addedBy: { type: String, default: '' },
-  lastSeenAt: { type: Date, default: null }
+  lastSeenAt: { type: Date, default: null },
+  // Round-robin / hand-over: who got an automatic lead longest ago gets the next.
+  lastAutoAssignedAt: { type: Date, default: null }
 }, { timestamps: true });
 
 // One active builder per mobile number.

@@ -112,6 +112,7 @@ export interface MarketingLead {
   assignedTo?: string;
   assignedToName?: string;
   assignedAt?: string | null;
+  pastAssignees?: string[];
   activity?: { at?: string; by?: string; text?: string }[];
 }
 
@@ -179,6 +180,10 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkTo, setBulkTo] = useState('');
   const [assigning, setAssigning] = useState(false);
+  // A lead I handed over (e.g. to the Site Executive): view only.
+  const isReadOnly = (lead: MarketingLead) => Boolean(workspace && !workspace.seesAll && lead.assignedTo !== myId);
+  // Notes: my own, or any for builder / admin / sales manager.
+  const mayChangeNote = (lead: MarketingLead, createdBy?: string) => !isReadOnly(lead) && (!workspace || workspace.seesAll || createdBy === workspace.name);
   const assigneesFor = (lead: MarketingLead) => assignees.filter((a) => !a.projectIds.length || a.projectIds.includes(lead.propertyId));
   const assign = async (leadIds: string[], assignTo: string) => {
     if (!leadIds.length) return;
@@ -264,8 +269,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
       if (assigneeFilter === 'none' && lead.assignedTo) return false;
       if (!['all', 'me', 'none'].includes(assigneeFilter) && lead.assignedTo !== assigneeFilter) return false;
       // My Tasks: my leads that are new or whose follow-up has come.
-      if (myTasks && (!(lead.assignedTo === myId || (workspace?.isTeamMember && !workspace.seesAll))
-        || !(isFollowUpDue(lead) || (lead.crmStage || 'new') === 'new'))) return false;
+      if (myTasks && (lead.assignedTo !== myId || !(isFollowUpDue(lead) || (lead.crmStage || 'new') === 'new'))) return false;
       if (campaignFilter !== 'all' && !(lead.campaigns || []).includes(campaignFilter)) return false;
       const key = dayKey(lead.leadAt);
       if (fromDate && (key === 'undated' || key < fromDate)) return false;
@@ -632,7 +636,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-sm">
                       <select
                         value={lead.crmStage || 'new'}
-                        disabled={savingId === lead._id}
+                        disabled={savingId === lead._id || isReadOnly(lead)}
                         onChange={(e) => saveLead(lead._id, 'crm', { crmStage: e.target.value })}
                         className={`rounded-full border px-2.5 py-1 text-xs font-bold ${CRM_STAGE_STYLES[lead.crmStage || 'new']}`}
                       >
@@ -653,6 +657,10 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           <option value="">👤 Not assigned</option>
                           {assigneesFor(lead).map((a) => <option key={a.id} value={a.id}>👤 {a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
                         </select>
+                      ) : isReadOnly(lead) ? (
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600" title="You handed this lead over. You can see it, but only they can change it.">
+                          ↪ Handed over to {lead.assignedToName || 'someone'} · view only
+                        </span>
                       ) : lead.assignedToName ? (
                         <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">👤 {lead.assignedTo === myId ? 'You' : lead.assignedToName}</span>
                       ) : null}
@@ -661,7 +669,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         <input
                           type="date"
                           value={toDateInput(lead.nextFollowUpAt)}
-                          disabled={savingId === lead._id}
+                          disabled={savingId === lead._id || isReadOnly(lead)}
                           onChange={(e) => saveLead(lead._id, 'crm', {
                             nextFollowUpAt: e.target.value ? `${e.target.value}T10:00:00+05:30` : null
                           })}
@@ -749,7 +757,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                                     })}
                                     {note.editedAt && ' · edited'}
                                   </span>
-                                  {note._id && !isEditing && (
+                                  {note._id && !isEditing && mayChangeNote(lead, note.createdBy) && (
                                     <>
                                       <button
                                         type="button"
@@ -777,7 +785,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                             );
                           })
                         )}
-                        <div className="flex gap-2">
+                        {!isReadOnly(lead) && <div className="flex gap-2">
                           <input
                             value={noteDraft[lead._id] || ''}
                             onChange={(e) => setNoteDraft((prev) => ({ ...prev, [lead._id]: e.target.value }))}
@@ -793,7 +801,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           >
                             Add
                           </button>
-                        </div>
+                        </div>}
                         {(lead.activity || []).length > 0 && (
                           <div className="border-t border-slate-200 pt-1.5">
                             <p className="text-xs font-bold text-slate-500">History</p>
