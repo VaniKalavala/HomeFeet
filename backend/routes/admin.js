@@ -793,6 +793,20 @@ router.post('/ad-campaigns/builder-pages/:userId/check', isAdmin, async (req, re
     res.json({ page: await builderPage.checkPage(doc) });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+// Add / change a builder's Page for them ({ input: Page link or id }), or remove it.
+router.post('/ad-campaigns/builder-pages/:userId', isAdmin, async (req, res) => {
+  try {
+    const builderPage = require('../lib/builderPage');
+    res.json({ page: builderPage.publicPage(await builderPage.savePage(req.params.userId, req.body?.input)) });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+router.delete('/ad-campaigns/builder-pages/:userId', isAdmin, async (req, res) => {
+  try {
+    const doc = await require('../lib/builderPage').getPage(req.params.userId);
+    if (doc) await doc.deleteOne();
+    res.json({ success: true });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 // Switch the builder's Page on/off for their next campaigns (same as the builder's checkbox).
 router.post('/ad-campaigns/builder-pages/:userId/use', isAdmin, async (req, res) => {
   try {

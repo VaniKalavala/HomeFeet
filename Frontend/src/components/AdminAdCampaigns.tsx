@@ -294,7 +294,7 @@ const PAGE_LABEL: Record<string, string> = {
   shared: 'Ready ✓', needs_assign: 'Shared – assign to system user', missing_permission: 'No "Ads" access', not_shared: 'Not shared yet', pending: 'Not checked'
 };
 
-type PageActions = { busy: string; check: (userId: string) => void; setUse: (userId: string, on: boolean) => void };
+type PageActions = { busy: string; check: (userId: string) => void; setUse: (userId: string, on: boolean) => void; save: (userId: string, current?: string) => void; remove: (userId: string) => void };
 
 // The builder's own Facebook Page, under each of their campaigns.
 const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: PageActions }> = ({ c, page, pages }) => {
@@ -322,8 +322,15 @@ const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: Pag
           )}
           {page.leadsError && <span className="text-amber-700">{page.leadsError}</span>}
           <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.check(page.userId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === page.userId ? 'Checking…' : 'Check again'}</button>
+          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.save(page.userId, page.link || page.input)} className="font-semibold text-slate-700 hover:underline disabled:opacity-50">Change Page</button>
+          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.remove(page.userId)} className="font-semibold text-red-600 hover:underline disabled:opacity-50">Remove</button>
         </>
-      ) : <span className="text-slate-500">none</span>}
+      ) : (
+        <>
+          <span className="text-slate-500">none</span>
+          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.save(c.ownerUserId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === c.ownerUserId ? 'Checking…' : '+ Add builder's Page'}</button>
+        </>
+      )}
       {note && <span className={`w-full ${willUse || (created && c.metaPage?.id) ? 'text-green-700' : 'text-slate-600'}`}>{note}</span>}
       {page?.status === 'needs_assign' && (
         <p className="w-full text-red-700">
@@ -439,7 +446,14 @@ const AdminAdCampaigns: React.FC = () => {
   const pages: PageActions = {
     busy: pageBusy,
     check: (userId) => pageAction(userId, () => call(`/builder-pages/${userId}/check`, 'POST')),
-    setUse: (userId, on) => pageAction(userId, () => call(`/builder-pages/${userId}/use`, 'POST', { useForAds: on }))
+    setUse: (userId, on) => pageAction(userId, () => call(`/builder-pages/${userId}/use`, 'POST', { useForAds: on })),
+    save: (userId, current) => {
+      const input = window.prompt("Builder's Facebook Page link or Page ID (e.g. https://www.facebook.com/YourPage or 1523707817492175):", current || '');
+      if (input && input.trim()) pageAction(userId, () => call(`/builder-pages/${userId}`, 'POST', { input: input.trim() }));
+    },
+    remove: (userId) => {
+      if (window.confirm("Remove this builder's Page? New campaigns will run under HomeFeet's Page. Running ads keep their Page.")) pageAction(userId, () => call(`/builder-pages/${userId}`, 'DELETE'));
+    }
   };
   const pageOf = Object.fromEntries(pageRows.map((r) => [r.userId, r]));
   const load = async () => {
