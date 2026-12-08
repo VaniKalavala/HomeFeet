@@ -722,6 +722,10 @@ const AdCampaign = require('../models/AdCampaign');
 const { readiness: adsReadiness, pricing: adsPricing, API_ORIGIN: adsApiOrigin } = require('../lib/adsConfig');
 
 // What is set up on the server + the webhook URLs to paste into Meta/Google.
+// Is there enough money on HomeFeet's Meta ad account for the live campaigns?
+router.get('/ad-campaigns/meta-funds', isAdmin, async (_req, res) => {
+  try { res.json(await require('../lib/metaFunds').fundsSummary()); } catch (err) { res.status(500).json({ error: err.message }); }
+});
 router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
   res.json({
     readiness: adsReadiness(),
