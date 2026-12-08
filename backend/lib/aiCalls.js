@@ -103,6 +103,17 @@ const builderNameOf = async (userId) => {
 
 const pushActivity = (text) => ({ $push: { activity: { $each: [{ at: new Date(), by: 'AI call', text }], $slice: -50 } } });
 
+// Sarvam's reason for refusing a request, readable.
+const sarvamError = (data, raw) => {
+  const d = data?.detail ?? data?.error ?? data?.message ?? data?.errors;
+  if (Array.isArray(d)) {
+    return d.map((e) => (typeof e === 'string' ? e : `${(e.loc || []).filter((x) => x !== 'body').join('.')}${e.loc ? ': ' : ''}${e.msg || e.message || JSON.stringify(e)}`)).join('; ');
+  }
+  if (d && typeof d === 'object') return d.message || d.msg || JSON.stringify(d);
+  if (d) return String(d);
+  return String(raw || 'no details').replace(/\s+/g, ' ').slice(0, 300);
+};
+
 // Ask Sarvam to call. Returns the AiCall document.
 const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now = new Date() }) => {
   const s = sarvam();
@@ -136,16 +147,15 @@ const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now =
       headers: { 'X-API-Key': s.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.attempt_id) {
-      const msg = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join('; ') : (data.detail || data.message || `HTTP ${res.status}`);
-      throw new Error(String(msg).slice(0, 300));
-    }
+    const raw = await res.text().catch(() => '');
+    let data = {};
+    try { data = JSON.parse(raw); } catch { /* not JSON */ }
+    if (!res.ok || !data.attempt_id) throw new Error(`HTTP ${res.status}: ${sarvamError(data, raw)}`.slice(0, 500));
     call.attemptId = String(data.attempt_id);
     await call.save();
   } catch (err) {
     call.status = 'failed';
-    call.failureReason = `Could not start the call: ${err.message}`;
+    call.failureReason = `Could not start the call: ${err.message}`.slice(0, 500);
     call.endedAt = new Date();
     await call.save();
     await AiCallSettings.updateOne({ builderUserId: settings.builderUserId }, { $set: { lastError: call.failureReason } });
