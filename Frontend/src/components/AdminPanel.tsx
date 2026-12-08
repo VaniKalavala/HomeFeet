@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, RefreshCw, Search, Star, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { BadgeCheck, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
-import AdminAdCampaigns from './AdminAdCampaigns';
+import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
 
 interface Property {
@@ -1065,7 +1065,7 @@ const AdminPanel: React.FC = () => {
       setInvitingContactId('');
     }
   };
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns'>('properties');
+  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds'>('properties');
   // Ad campaigns waiting for review, for the count on the Ad Campaigns tab.
   const [adReviewCount, setAdReviewCount] = useState(0);
   useEffect(() => {
@@ -2244,7 +2244,8 @@ const AdminPanel: React.FC = () => {
             { key: 'loginHistory', label: 'Logins', icon: History, count: 0 },
             { key: 'ownerContactAccess', label: 'Owner Access', icon: KeyRound, count: 0 },
             { key: 'plans', label: 'Plans', icon: CreditCard, count: 0 },
-            { key: 'adCampaigns', label: 'Ad Campaigns', icon: Megaphone, count: adReviewCount }
+            { key: 'adCampaigns', label: 'Ad Campaigns', icon: Megaphone, count: adReviewCount },
+            { key: 'metaFunds', label: 'Meta Fund Info', icon: Wallet, count: 0 }
           ] as const).map((tab) => {
             const active = activeAdminPage === tab.key;
             const Icon = tab.icon;
@@ -4385,6 +4386,10 @@ const AdminPanel: React.FC = () => {
 
         {activeAdminPage === 'adCampaigns' && (
           <div className="mb-6"><AdminAdCampaigns /></div>
+        )}
+
+        {activeAdminPage === 'metaFunds' && (
+          <div className="mb-6"><MetaFundsPanel /></div>
         )}
 
         {/* Properties List */}

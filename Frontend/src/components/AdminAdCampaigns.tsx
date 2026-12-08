@@ -292,7 +292,7 @@ type MetaFunds = {
 const LEVEL_CLS: Record<string, string> = {
   red: 'border-red-300 bg-red-50', amber: 'border-amber-300 bg-amber-50', ok: 'border-slate-200 bg-white', unknown: 'border-slate-200 bg-white'
 };
-const MetaFundsPanel: React.FC = () => {
+export const MetaFundsPanel: React.FC = () => {
   const [f, setF] = useState<MetaFunds | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -301,7 +301,7 @@ const MetaFundsPanel: React.FC = () => {
     try { setF(await call('/meta-funds')); setError(''); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   useEffect(() => { load(); }, []);
-  if (!f) return error ? <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">Meta funds: {error}</p> : null;
+  if (!f) return error ? <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">Meta funds: {error}</p> : <p className="text-sm text-slate-500">Reading HomeFeet's Meta ad account…</p>;
   const a = f.account;
   const row = (label: string, value: React.ReactNode, note?: string) => (
     <p className="flex flex-wrap gap-x-2"><span className="w-64 text-slate-600">{label}</span><b className="text-slate-900">{value}</b>{note && <span className="text-slate-500">{note}</span>}</p>
@@ -577,8 +577,6 @@ const AdminAdCampaigns: React.FC = () => {
           <p className="mt-2 text-xs text-slate-500">Pricing: {setup.pricing.serviceFeePercent}% fee + {setup.pricing.gstPercent}% GST on the fee · min ₹{setup.pricing.minDailyBudget}/day · {setup.pricing.minDays}–{setup.pricing.maxDays} days · own-account fee ₹{setup.pricing.ownAccountFee}</p>
         </div>
       )}
-
-      <MetaFundsPanel />
 
       <BuilderPagesPanel businessId={businessId} rows={pageRows} campaigns={campaigns || []} pages={pages} />
 
