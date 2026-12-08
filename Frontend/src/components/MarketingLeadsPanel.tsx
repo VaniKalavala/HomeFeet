@@ -109,7 +109,21 @@ export interface MarketingLead {
   nextFollowUpAt?: string | null;
   whatsappMessageCount?: number;
   notes?: { _id?: string; text: string; createdAt: string; createdBy?: string; editedAt?: string | null }[];
+  assignedTo?: string;
+  assignedToName?: string;
+  assignedAt?: string | null;
+  activity?: { at?: string; by?: string; text?: string }[];
 }
+
+// Who is working: the builder, or one of the builder's team members.
+export interface Workspace {
+  role: string; roleLabel: string; memberId: string; name: string; builderName: string;
+  isTeamMember: boolean; canManageTeam: boolean; canAssign: boolean; seesAll: boolean; stages: string[];
+}
+export interface Assignee { id: string; name: string; role: string; projectIds: string[] }
+export const ROLE_SHORT: Record<string, string> = {
+  owner: 'Builder', admin: 'Admin', sales_manager: 'Sales Manager', telecaller: 'Telecaller', site_executive: 'Site Executive'
+};
 
 const shortDate = (value: string) =>
   new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
@@ -121,6 +135,9 @@ interface Props {
   projectFilter: string;
   onProjectFilterChange: (propertyId: string) => void;
   onLeadUpdated: (lead: MarketingLead) => void;
+  workspace?: Workspace | null;
+  assignees?: Assignee[];
+  onLeadsUpdated?: (leads: MarketingLead[]) => void;
 }
 
 const IST = 'Asia/Kolkata';
@@ -153,8 +170,38 @@ const timeLabel = (value?: string | null) => {
 };
 
 const MarketingLeadsPanel: React.FC<Props> = ({
-  projects, leads, loading, projectFilter, onProjectFilterChange, onLeadUpdated
+  projects, leads, loading, projectFilter, onProjectFilterChange, onLeadUpdated, workspace, assignees = [], onLeadsUpdated
 }) => {
+  const canAssign = Boolean(workspace?.canAssign);
+  const myId = workspace?.isTeamMember ? workspace.memberId : 'owner';
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [myTasks, setMyTasks] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkTo, setBulkTo] = useState('');
+  const [assigning, setAssigning] = useState(false);
+  const assigneesFor = (lead: MarketingLead) => assignees.filter((a) => !a.projectIds.length || a.projectIds.includes(lead.propertyId));
+  const assign = async (leadIds: string[], assignTo: string) => {
+    if (!leadIds.length) return;
+    setAssigning(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/my-marketing-leads/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ leadIds, assignTo })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to assign');
+      if (onLeadsUpdated) onLeadsUpdated(data.leads || []);
+      else (data.leads || []).forEach(onLeadUpdated);
+      if (data.skipped?.length) alert(`Not assigned (person does not work on that project): ${data.skipped.join(', ')}`);
+      setSelected(new Set());
+    } catch (err: any) {
+      alert(err.message || 'Failed to assign');
+    } finally {
+      setAssigning(false);
+    }
+  };
   const [campaignFilter, setCampaignFilter] = useState('all');
   const campaignOptions = useMemo(
     () => Array.from(new Set(leads.flatMap((l) => l.campaigns || []))).sort(),
@@ -213,6 +260,12 @@ const MarketingLeadsPanel: React.FC<Props> = ({
       if (repeatedOnly && !lead.isRepeated) return false;
       if (stageFilter !== 'all' && (lead.crmStage || 'new') !== stageFilter) return false;
       if (dueOnly && !isFollowUpDue(lead)) return false;
+      if (assigneeFilter === 'me' && (lead.assignedTo || '') !== myId) return false;
+      if (assigneeFilter === 'none' && lead.assignedTo) return false;
+      if (!['all', 'me', 'none'].includes(assigneeFilter) && lead.assignedTo !== assigneeFilter) return false;
+      // My Tasks: my leads that are new or whose follow-up has come.
+      if (myTasks && (!(lead.assignedTo === myId || (workspace?.isTeamMember && !workspace.seesAll))
+        || !(isFollowUpDue(lead) || (lead.crmStage || 'new') === 'new'))) return false;
       if (campaignFilter !== 'all' && !(lead.campaigns || []).includes(campaignFilter)) return false;
       const key = dayKey(lead.leadAt);
       if (fromDate && (key === 'undated' || key < fromDate)) return false;
@@ -221,7 +274,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
       return [lead.name, lead.phone, lead.email, lead.feedback, ...(lead.answers || []).map((a) => a.value)]
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
-  }, [leads, projectFilter, search, fromDate, toDate, repeatedOnly, stageFilter, dueOnly, campaignFilter]);
+  }, [leads, projectFilter, search, fromDate, toDate, repeatedOnly, stageFilter, dueOnly, campaignFilter, assigneeFilter, myTasks, myId, workspace]);
 
   // Leads arrive newest-first from the API; keep that order inside each day.
   const groups = useMemo(() => {
@@ -335,10 +388,30 @@ const MarketingLeadsPanel: React.FC<Props> = ({
             <input type="checkbox" checked={repeatedOnly} onChange={(e) => setRepeatedOnly(e.target.checked)} className="accent-red-600" />
             Repeated only
           </label>
-          {(search || fromDate || toDate || repeatedOnly || dueOnly || stageFilter !== 'all' || campaignFilter !== 'all') && (
+          <button
+            type="button"
+            onClick={() => setMyTasks(!myTasks)}
+            aria-pressed={myTasks}
+            className={`rounded-full px-3 py-1.5 text-sm font-bold ${myTasks ? 'bg-teal-600 text-white' : 'border border-teal-600 text-teal-700 hover:bg-teal-50'}`}
+          >
+            My Tasks
+          </button>
+          {canAssign && assignees.length > 1 && (
+            <select
+              value={assigneeFilter}
+              onChange={(e) => setAssigneeFilter(e.target.value)}
+              className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700"
+            >
+              <option value="all">Everyone's leads</option>
+              <option value="me">Assigned to me</option>
+              <option value="none">Not assigned</option>
+              {assignees.filter((a) => a.id !== myId).map((a) => <option key={a.id} value={a.id}>{a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
+            </select>
+          )}
+          {(search || fromDate || toDate || repeatedOnly || dueOnly || myTasks || stageFilter !== 'all' || campaignFilter !== 'all' || assigneeFilter !== 'all') && (
             <button type="button" onClick={() => {
               setSearch(''); setFromDate(''); setToDate(''); setRepeatedOnly(false); setDueOnly(false);
-              setStageFilter('all'); setCampaignFilter('all');
+              setStageFilter('all'); setCampaignFilter('all'); setAssigneeFilter('all'); setMyTasks(false);
             }}
               className="text-sm font-semibold text-teal-700 hover:underline">
               Reset
@@ -379,9 +452,41 @@ const MarketingLeadsPanel: React.FC<Props> = ({
         })}
       </div>
 
+      {canAssign && assignees.length > 1 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+          <label className="flex items-center gap-1.5 font-semibold text-slate-600">
+            <input
+              type="checkbox"
+              checked={filtered.length > 0 && filtered.every((l) => selected.has(l._id))}
+              onChange={(e) => setSelected(e.target.checked ? new Set(filtered.map((l) => l._id)) : new Set())}
+            />
+            Select all shown ({filtered.length})
+          </label>
+          {selected.size > 0 && (
+            <>
+              <span className="font-bold text-slate-900">{selected.size} selected</span>
+              <select value={bulkTo} onChange={(e) => setBulkTo(e.target.value)} className="rounded-full border border-slate-300 px-3 py-1 text-sm">
+                <option value="">Assign to…</option>
+                {assignees.map((a) => <option key={a.id} value={a.id}>{a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
+                <option value="__none">Remove assignment</option>
+              </select>
+              <button
+                type="button"
+                disabled={!bulkTo || assigning}
+                onClick={() => assign([...selected], bulkTo === '__none' ? '' : bulkTo)}
+                className="rounded-full bg-teal-600 px-3 py-1 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {assigning ? 'Assigning…' : 'Assign'}
+              </button>
+              <button type="button" onClick={() => setSelected(new Set())} className="text-sm font-semibold text-slate-500 hover:underline">Clear</button>
+            </>
+          )}
+        </div>
+      )}
+
       {groups.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
-          No leads match these filters.
+          {myTasks ? 'No tasks right now: no new leads and no follow-ups due. 🎉' : 'No leads match these filters.'}
         </div>
       ) : (
         <div className="space-y-5">
@@ -403,6 +508,18 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
+                          {canAssign && assignees.length > 1 && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${lead.name || 'lead'}`}
+                              checked={selected.has(lead._id)}
+                              onChange={(e) => setSelected((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(lead._id); else next.delete(lead._id);
+                                return next;
+                              })}
+                            />
+                          )}
                           <p className="truncate font-bold text-slate-950">{lead.name || 'Unnamed lead'}</p>
                           {/* Campaign = the sheet tab the lead came from (e.g. "Diwali Offer Leads"). */}
                           {(lead.campaigns || []).map((c) => (
@@ -519,8 +636,26 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         onChange={(e) => saveLead(lead._id, 'crm', { crmStage: e.target.value })}
                         className={`rounded-full border px-2.5 py-1 text-xs font-bold ${CRM_STAGE_STYLES[lead.crmStage || 'new']}`}
                       >
-                        {CRM_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                        {CRM_STAGES.map((s) => (
+                          <option key={s.value} value={s.value} disabled={Boolean(workspace) && !workspace!.stages.includes(s.value) && s.value !== (lead.crmStage || 'new')}>
+                            {s.label}
+                          </option>
+                        ))}
                       </select>
+                      {canAssign && assignees.length > 1 ? (
+                        <select
+                          value={lead.assignedTo || ''}
+                          disabled={assigning}
+                          onChange={(e) => assign([lead._id], e.target.value)}
+                          title="Assigned to"
+                          className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${lead.assignedTo ? 'border-teal-300 bg-teal-50 text-teal-800' : 'border-dashed border-slate-300 text-slate-500'}`}
+                        >
+                          <option value="">👤 Not assigned</option>
+                          {assigneesFor(lead).map((a) => <option key={a.id} value={a.id}>👤 {a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
+                        </select>
+                      ) : lead.assignedToName ? (
+                        <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">👤 {lead.assignedTo === myId ? 'You' : lead.assignedToName}</span>
+                      ) : null}
                       <label className="flex items-center gap-1 text-xs font-semibold text-slate-500">
                         <BellRing className="h-3.5 w-3.5" /> Follow-up
                         <input
@@ -659,6 +794,16 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                             Add
                           </button>
                         </div>
+                        {(lead.activity || []).length > 0 && (
+                          <div className="border-t border-slate-200 pt-1.5">
+                            <p className="text-xs font-bold text-slate-500">History</p>
+                            {[...(lead.activity || [])].reverse().slice(0, 8).map((a, i) => (
+                              <p key={i} className="text-xs text-slate-600">
+                                {a.text} <span className="text-slate-400">· {a.by}{a.at ? ` · ${shortDate(a.at)} ${timeLabel(a.at)}` : ''}</span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

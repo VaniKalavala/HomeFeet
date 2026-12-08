@@ -37,6 +37,13 @@ const interestSchema = new mongoose.Schema({
     createdBy: { type: String, default: '' }
   }],
   nextFollowUpAt: { type: Date, default: null, index: true },
+  // Builder team: who works this lead ('' = not assigned, 'owner' = the
+  // builder, else a TeamMember id) and what happened to it.
+  assignedTo: { type: String, default: '', index: true },
+  assignedToName: { type: String, default: '' },
+  assignedAt: { type: Date, default: null },
+  assignedBy: { type: String, default: '' },
+  activity: { type: [{ _id: false, at: Date, by: String, text: String }], default: [] },
   followUpNote: { type: String, default: '' }
 });
 

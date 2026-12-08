@@ -11,6 +11,7 @@ const Interest = require('../models/Interest');
 const Shortlist = require('../models/Shortlist');
 const Message = require('../models/Message');
 const ContactInquiry = require('../models/ContactInquiry');
+const team = require('../lib/team');
 const MarketingLead = require('../models/MarketingLead');
 // Sheet linking / auto-WhatsApp are admin-only (routes/admin.js); owners
 // only view and work their leads here.
@@ -1253,26 +1254,21 @@ router.get('/user-properties', async (req, res) => {
 
 // Marketing leads (imported from the admin-linked Google Sheet) for the
 // projects this user owns - same ownership rule as /user-properties.
+// The builder's projects for whoever is logged in: the builder himself, or
+// one of his team members (only the projects they work on).
 const findOwnedProperties = async (req) => {
-  const token = req.headers.authorization?.split(' ')[1];
-  if (!token) return { status: 401 };
-  const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-  const user = await User.findById(decoded.id);
-  if (!user) return { status: 404 };
-  const ownerMatch = [{ userId: user._id.toString() }];
-  if (user.phone) ownerMatch.push({ phone: user.phone });
-  const properties = await Property.find({ $or: ownerMatch })
-    .select('projectName locality city marketingSheetUrl marketingSheetSyncedAt marketingSheetLeadCount');
-  return { properties };
+  const { status, ws } = await team.workspaceFromReq(req);
+  if (status) return { status };
+  return { properties: await team.workspaceProperties(ws), ws };
 };
 
 // GET /api/my-marketing-leads/whatsapp-conversations/:propertyId - the
 // WhatsApp conversations (customers + builder) of one of the owner's projects.
 router.get('/my-marketing-leads/whatsapp-conversations/:propertyId', async (req, res) => {
   try {
-    const { status, properties } = await findOwnedProperties(req);
+    const { status, properties, ws } = await findOwnedProperties(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'User not found' });
-    if (!properties.some((p) => String(p._id) === String(req.params.propertyId))) {
+    if (!team.seesAll(ws) || !properties.some((p) => String(p._id) === String(req.params.propertyId))) {
       return res.status(404).json({ error: 'Project not found' });
     }
     res.json(await buildConversations(req.params.propertyId));
@@ -1286,7 +1282,7 @@ router.get('/my-marketing-leads/whatsapp-conversations/:propertyId', async (req,
 // GET /api/my-marketing-leads
 router.get('/my-marketing-leads', async (req, res) => {
   try {
-    const { status, properties } = await findOwnedProperties(req);
+    const { status, properties, ws } = await findOwnedProperties(req);
     if (status) return res.status(status).json({ error: 'Unauthorized' });
 
     // Projects with a leads sheet, or with leads from HomeFeet ad campaigns.
@@ -1295,7 +1291,7 @@ router.get('/my-marketing-leads', async (req, res) => {
       source: { $in: ['meta_ads', 'google_ads'] }
     }));
     const linked = properties.filter((p) => p.marketingSheetUrl || withAdLeads.has(String(p._id)));
-    const leads = await MarketingLead.find({ propertyId: { $in: linked.map((p) => String(p._id)) } })
+    const leads = await MarketingLead.find({ propertyId: { $in: linked.map((p) => String(p._id)) }, ...team.visibilityFilter(ws) })
       .sort({ leadAt: -1, createdAt: -1 })
       .select('-rowKey -__v')
       .lean();
@@ -1312,7 +1308,9 @@ router.get('/my-marketing-leads', async (req, res) => {
         syncedAt: p.marketingSheetSyncedAt,
         leadCount: p.marketingSheetLeadCount
       })),
-      leads
+      leads,
+      workspace: team.publicWorkspace(ws),
+      assignees: await team.assignees(ws)
     });
   } catch (err) {
     console.error('Error fetching marketing leads:', err);
@@ -1338,15 +1336,49 @@ const runAutoWhatsAppFromCron = (req, res) => {
 router.get('/marketing-leads/run-auto-whatsapp', runAutoWhatsAppFromCron);
 router.post('/marketing-leads/run-auto-whatsapp', runAutoWhatsAppFromCron);
 
-// Marketing-lead CRM: only the owner of the lead's project can manage it.
+// Marketing-lead CRM: the owner of the lead's project, or a team member who
+// may see it (admin / sales manager: all; others: leads assigned to them).
 const findOwnedMarketingLead = async (req) => {
-  const { status, properties } = await findOwnedProperties(req);
+  const { status, properties, ws } = await findOwnedProperties(req);
   if (status) return { status };
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) return { status: 404 };
   const lead = await MarketingLead.findById(req.params.id);
-  if (!lead || !properties.some((p) => String(p._id) === lead.propertyId)) return { status: 404 };
-  return { lead };
+  if (!lead || !properties.some((p) => String(p._id) === lead.propertyId) || !team.canSeeLead(ws, lead)) return { status: 404 };
+  return { lead, ws };
 };
+
+// Notes: everyone edits/deletes their own; builder, admin, sales manager any.
+const mayChangeNote = (ws, note) => team.seesAll(ws) || note.createdBy === ws.actorName;
+
+// POST /api/my-marketing-leads/assign  { leadIds: [], assignTo: '' | 'owner' | memberId }
+router.post('/my-marketing-leads/assign', async (req, res) => {
+  try {
+    const { status, properties, ws } = await findOwnedProperties(req);
+    if (status) return res.status(status).json({ error: 'Unauthorized' });
+    if (!team.canAssign(ws)) return res.status(403).json({ error: 'Only the builder, admin or sales manager can assign leads' });
+    const ids = (Array.isArray(req.body.leadIds) ? req.body.leadIds : []).filter((id) => mongoose.Types.ObjectId.isValid(id)).slice(0, 500);
+    if (!ids.length) return res.status(400).json({ error: 'Choose leads to assign' });
+    const who = await team.resolveAssignee(ws, String(req.body.assignTo || ''));
+    if (who.error) return res.status(400).json({ error: who.error });
+    const leads = await MarketingLead.find({ _id: { $in: ids }, propertyId: { $in: properties.map((p) => String(p._id)) } });
+    const skipped = [];
+    for (const lead of leads) {
+      if (who.projectIds?.length && !who.projectIds.includes(lead.propertyId)) { skipped.push(lead.name || lead.phone); continue; }
+      if (lead.assignedTo === who.id) continue;
+      lead.assignedTo = who.id;
+      lead.assignedToName = who.name;
+      lead.assignedAt = who.id ? new Date() : null;
+      lead.assignedBy = ws.actorName;
+      team.logActivity(lead, ws, who.id ? `Assigned to ${who.name}` : 'Unassigned');
+      await lead.save();
+    }
+    const fresh = await MarketingLead.find({ _id: { $in: leads.map((l) => l._id) } }).select('-rowKey -__v').lean();
+    res.json({ success: true, leads: fresh, skipped });
+  } catch (err) {
+    console.error('Marketing lead assign error:', err);
+    res.status(500).json({ error: 'Failed to assign leads' });
+  }
+});
 
 // GET /api/my-marketing-leads/lead/:id/whatsapp - this lead's WhatsApp
 // messages with HomeFeet (welcome, reminders, their replies).
@@ -1380,18 +1412,21 @@ const serializeMarketingLead = (lead) => {
 // PATCH /api/my-marketing-leads/lead/:id/crm  { crmStage?, nextFollowUpAt? }
 router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
   try {
-    const { status, lead } = await findOwnedMarketingLead(req);
+    const { status, lead, ws } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
 
     let changed = false;
     if (req.body.crmStage !== undefined) {
       if (!CRM_STAGES.includes(req.body.crmStage)) return res.status(400).json({ error: 'Invalid CRM stage' });
+      if (!team.canSetStage(ws, req.body.crmStage)) return res.status(403).json({ error: `A ${team.ROLE_LABEL[ws.role]} cannot move a lead to this stage` });
+      if (lead.crmStage !== req.body.crmStage) team.logActivity(lead, ws, `Stage: ${req.body.crmStage.replace('_', ' ')}`);
       lead.crmStage = req.body.crmStage;
       changed = true;
     }
     if (req.body.nextFollowUpAt !== undefined) {
       const parsed = req.body.nextFollowUpAt ? new Date(req.body.nextFollowUpAt) : null;
       if (parsed && Number.isNaN(parsed.getTime())) return res.status(400).json({ error: 'Invalid follow-up date' });
+      team.logActivity(lead, ws, parsed ? `Follow-up: ${parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}` : 'Follow-up cleared');
       lead.nextFollowUpAt = parsed;
       changed = true;
     }
@@ -1409,17 +1444,13 @@ router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
 // POST /api/my-marketing-leads/lead/:id/notes  { text }
 router.post('/my-marketing-leads/lead/:id/notes', async (req, res) => {
   try {
-    const { status, lead } = await findOwnedMarketingLead(req);
+    const { status, lead, ws } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
 
     const text = String(req.body.text || '').trim().slice(0, 1000);
     if (!text) return res.status(400).json({ error: 'Note cannot be empty' });
 
-    const token = req.headers.authorization.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-    const user = await User.findById(decoded.id).select('firstName lastName phone');
-    const author = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.phone || '';
-    lead.notes.push({ text, createdBy: author });
+    lead.notes.push({ text, createdBy: ws.actorName });
     await lead.save();
     await syncLeadToSheet(lead);
     res.json({ success: true, lead: serializeMarketingLead(lead) });
@@ -1432,11 +1463,12 @@ router.post('/my-marketing-leads/lead/:id/notes', async (req, res) => {
 // PATCH /api/my-marketing-leads/lead/:id/notes/:noteId  { text } - edit a note
 router.patch('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
   try {
-    const { status, lead } = await findOwnedMarketingLead(req);
+    const { status, lead, ws } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
 
     const note = lead.notes.id(req.params.noteId);
     if (!note) return res.status(404).json({ error: 'Note not found' });
+    if (!mayChangeNote(ws, note)) return res.status(403).json({ error: 'You can only change your own notes' });
     const text = String(req.body.text || '').trim().slice(0, 1000);
     if (!text) return res.status(400).json({ error: 'Note cannot be empty' });
 
@@ -1454,11 +1486,12 @@ router.patch('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
 // DELETE /api/my-marketing-leads/lead/:id/notes/:noteId
 router.delete('/my-marketing-leads/lead/:id/notes/:noteId', async (req, res) => {
   try {
-    const { status, lead } = await findOwnedMarketingLead(req);
+    const { status, lead, ws } = await findOwnedMarketingLead(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'Lead not found' });
 
     const note = lead.notes.id(req.params.noteId);
     if (!note) return res.status(404).json({ error: 'Note not found' });
+    if (!mayChangeNote(ws, note)) return res.status(403).json({ error: 'You can only delete your own notes' });
     note.deleteOne();
     await lead.save();
     await syncLeadToSheet(lead);
@@ -2017,6 +2050,14 @@ router.get('/my-interests', async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const direction = String(req.query.as || '').toLowerCase();
+    const ws = await team.workspaceOf(user);
+    if (ws.role !== 'owner') {
+      // Team member: the builder's Direct Leads they may work on.
+      const teamLeads = await Interest.find({ userId: String(ws.builder._id), ...team.visibilityFilter(ws) })
+        .populate('propertyId')
+        .sort({ timestamp: -1 });
+      return res.json(teamLeads.map((interest) => serializeInterestForUser(interest, ws.builder)));
+    }
     const query = direction === 'buyer'
       ? { userId: user._id.toString() }
       : direction === 'owner'
@@ -2036,6 +2077,34 @@ router.get('/my-interests', async (req, res) => {
 
 const CRM_STAGES = ['new', 'contacted', 'site_visit', 'negotiation', 'won', 'lost'];
 
+// POST /api/interests/assign  { leadIds: [], assignTo: '' | 'owner' | memberId } - Direct Leads
+router.post('/interests/assign', async (req, res) => {
+  try {
+    const { status, ws } = await team.workspaceFromReq(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'User not found' });
+    if (!team.canAssign(ws)) return res.status(403).json({ error: 'Only the builder, admin or sales manager can assign leads' });
+    const ids = (Array.isArray(req.body.leadIds) ? req.body.leadIds : []).filter((id) => mongoose.Types.ObjectId.isValid(id)).slice(0, 500);
+    if (!ids.length) return res.status(400).json({ error: 'Choose leads to assign' });
+    const who = await team.resolveAssignee(ws, String(req.body.assignTo || ''));
+    if (who.error) return res.status(400).json({ error: who.error });
+    const leads = await Interest.find({ _id: { $in: ids }, userId: String(ws.builder._id) });
+    for (const lead of leads) {
+      if (lead.assignedTo === who.id) continue;
+      lead.assignedTo = who.id;
+      lead.assignedToName = who.name;
+      lead.assignedAt = who.id ? new Date() : null;
+      lead.assignedBy = ws.actorName;
+      team.logActivity(lead, ws, who.id ? `Assigned to ${who.name}` : 'Unassigned');
+      await lead.save();
+    }
+    const fresh = await Interest.find({ _id: { $in: leads.map((l) => l._id) } }).populate('propertyId');
+    res.json({ success: true, interests: fresh.map((i) => serializeInterestForUser(i, ws.builder)) });
+  } catch (err) {
+    console.error('Direct lead assign error:', err);
+    res.status(500).json({ error: 'Failed to assign leads' });
+  }
+});
+
 // PATCH /api/interests/:id/crm - the requester's own lead-pipeline
 // tracking (stage + follow-up reminder) for one of their Interest
 // records. Only the requester who created the lead can manage it - this
@@ -2043,17 +2112,22 @@ const CRM_STAGES = ['new', 'contacted', 'site_visit', 'negotiation', 'won', 'los
 // controls, and it never touches the real `status`/contact-unlock logic.
 router.patch('/interests/:id/crm', async (req, res) => {
   try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-    const user = await User.findById(decoded.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    const { status, ws } = await team.workspaceFromReq(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'User not found' });
+    const user = ws.builder;
+    const lead = await Interest.findOne({ _id: req.params.id, userId: String(user._id), ...team.visibilityFilter(ws) }).catch(() => null);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const activity = [];
 
     const update = {};
     if (req.body.crmStage !== undefined) {
       if (!CRM_STAGES.includes(req.body.crmStage)) {
         return res.status(400).json({ error: 'Invalid CRM stage' });
       }
+      if (!team.canSetStage(ws, req.body.crmStage)) {
+        return res.status(403).json({ error: `A ${team.ROLE_LABEL[ws.role]} cannot move a lead to this stage` });
+      }
+      if (lead.crmStage !== req.body.crmStage) activity.push(`Stage: ${req.body.crmStage.replace('_', ' ')}`);
       update.crmStage = req.body.crmStage;
     }
     if (req.body.nextFollowUpAt !== undefined) {
@@ -2061,6 +2135,7 @@ router.patch('/interests/:id/crm', async (req, res) => {
       if (parsed && Number.isNaN(parsed.getTime())) {
         return res.status(400).json({ error: 'Invalid follow-up date' });
       }
+      activity.push(parsed ? `Follow-up: ${parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}` : 'Follow-up cleared');
       update.nextFollowUpAt = parsed;
     }
     if (req.body.followUpNote !== undefined) {
@@ -2070,8 +2145,11 @@ router.patch('/interests/:id/crm', async (req, res) => {
       return res.status(400).json({ error: 'Nothing to update' });
     }
 
+    if (activity.length) {
+      update.$push = { activity: { $each: activity.map((text) => ({ at: new Date(), by: ws.actorName, text })), $slice: -50 } };
+    }
     const interest = await Interest.findOneAndUpdate(
-      { _id: req.params.id, userId: user._id.toString() },
+      { _id: lead._id },
       update,
       { new: true }
     ).populate('propertyId');
@@ -2087,24 +2165,22 @@ router.patch('/interests/:id/crm', async (req, res) => {
 // POST /api/interests/:id/notes - append a note to a lead's activity log.
 router.post('/interests/:id/notes', async (req, res) => {
   try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Unauthorized' });
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-    const user = await User.findById(decoded.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    const { status, ws } = await team.workspaceFromReq(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Unauthorized' : 'User not found' });
+    const user = ws.builder;
 
     const text = String(req.body.text || '').trim();
     if (!text) return res.status(400).json({ error: 'Note text is required' });
     if (text.length > 1000) return res.status(400).json({ error: 'Note is too long (max 1000 characters)' });
 
     const interest = await Interest.findOneAndUpdate(
-      { _id: req.params.id, userId: user._id.toString() },
+      { _id: mongoose.Types.ObjectId.isValid(req.params.id) ? req.params.id : null, userId: user._id.toString(), ...team.visibilityFilter(ws) },
       {
         $push: {
           notes: {
             text,
             createdAt: new Date(),
-            createdBy: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone || ''
+            createdBy: ws.actorName
           }
         }
       },

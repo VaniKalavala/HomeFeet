@@ -9,6 +9,7 @@ const bcrypt = require('bcryptjs');
 const { keyId, keySecret, razorpayApi, isRazorpayConfigured } = require('../config/razorpay.config');
 
 const User = require('../models/User');
+const TeamMember = require('../models/TeamMember');
 const OTP = require('../models/OTP');
 const MembershipPayment = require('../models/MembershipPayment');
 const OwnerPlanPayment = require('../models/OwnerPlanPayment');
@@ -331,6 +332,23 @@ router.post('/verify-otp', async (req, res) => {
         token,
         user: publicUser(existingUser)
       });
+    }
+
+    // A builder's employee logging in for the first time: make their account
+    // from the team entry and log them straight in (no sign-up form).
+    const teamEntry = await TeamMember.findOne({ phone, active: true }).catch(() => null);
+    if (teamEntry) {
+      const [firstName, ...rest] = String(teamEntry.name || 'Team member').trim().split(/\s+/);
+      const newUser = await User.create({
+        phone, firstName, lastName: rest.join(' '), accountType: 'owner',
+        builderVerificationStatus: 'not_required', isVerified: true
+      });
+      teamEntry.userId = String(newUser._id);
+      await teamEntry.save().catch(() => {});
+      await OTP.deleteMany({ phone });
+      const token = jwt.sign({ id: newUser._id, phone: newUser.phone }, process.env.JWT_SECRET || 'secret', { expiresIn: '7d' });
+      recordLogin(newUser, req, 'otp');
+      return res.json({ success: true, userExists: true, token, user: publicUser(newUser) });
     }
 
     // New user → front-end will collect details

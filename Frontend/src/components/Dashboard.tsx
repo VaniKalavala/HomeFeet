@@ -3,7 +3,8 @@ import { useNavigate, Link } from 'react-router-dom';
 import { AlertCircle, Check, KeyRound, Lock, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
 import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
-import MarketingLeadsPanel, { MarketingLead, MarketingProject } from './MarketingLeadsPanel';
+import MarketingLeadsPanel, { MarketingLead, MarketingProject, Workspace, Assignee, ROLE_SHORT } from './MarketingLeadsPanel';
+import TeamPanel from './TeamPanel';
 import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
@@ -100,7 +101,7 @@ const Dashboard: React.FC = () => {
   const paymentInProgressRef = useRef(false);
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => (new URLSearchParams(window.location.search).get('adsConnect') ? 'adCampaigns' : 'posted')
   );
@@ -173,6 +174,10 @@ const Dashboard: React.FC = () => {
   // Marketing leads imported from the admin-linked Google Sheet per project.
   const [marketingProjects, setMarketingProjects] = useState<MarketingProject[]>([]);
   const [marketingLeads, setMarketingLeads] = useState<MarketingLead[]>([]);
+  // Builder team: who is working (builder or employee) and who leads can be assigned to.
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const isTeamMember = Boolean(workspace?.isTeamMember);
   const [loadingMarketingLeads, setLoadingMarketingLeads] = useState(true);
   const [marketingProjectFilter, setMarketingProjectFilter] = useState('all');
 
@@ -402,10 +407,33 @@ const Dashboard: React.FC = () => {
       const data = await res.json();
       setMarketingProjects(Array.isArray(data.projects) ? data.projects : []);
       setMarketingLeads(Array.isArray(data.leads) ? data.leads : []);
+      if (data.workspace) setWorkspace(data.workspace);
+      setAssignees(Array.isArray(data.assignees) ? data.assignees : []);
     } catch (err) {
       console.error('Error fetching marketing leads:', err);
     } finally {
       setLoadingMarketingLeads(false);
+    }
+  };
+
+  useEffect(() => {
+    if (workspace?.isTeamMember && !['marketingLeads', 'myLeads', 'team'].includes(activeTab)) setActiveTab('marketingLeads');
+  }, [workspace]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const assignDirectLead = async (id: string, assignTo: string) => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/interests/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ leadIds: [id], assignTo })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to assign');
+      const byId = Object.fromEntries((data.interests || []).map((i: any) => [i._id, i]));
+      setMyLeads((prev) => prev.map((lead) => byId[lead._id] || lead));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to assign');
     }
   };
 
@@ -836,7 +864,24 @@ const Dashboard: React.FC = () => {
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8">
         <ListingsSidebar activePage="dashboard" flush />
         <main className="min-w-0 flex-1">
+          {isTeamMember && workspace && (
+            <div className="mb-3 rounded-lg bg-teal-50 px-4 py-2 text-sm text-teal-900 ring-1 ring-teal-200">
+              Working for <b>{workspace.builderName}</b> as <b>{workspace.roleLabel}</b>
+              {!workspace.seesAll && ' · you see the leads assigned to you'}
+            </div>
+          )}
           <div className="mb-6 flex flex-wrap items-end gap-2 border-b border-slate-200">
+            {isTeamMember ? (
+              <>
+                {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
+                  ...(workspace?.seesAll ? [['team', 'Team']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
+                  <button key={key} type="button" onClick={() => setActiveTab(key)}
+                    className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
+                    {label}
+                  </button>
+                ))}
+              </>
+            ) : (<>
             {accountType === 'buyer' ? (
               <>
                 <button
@@ -933,7 +978,19 @@ const Dashboard: React.FC = () => {
                 Social Media Marketing Plans
               </button>
             )}
-            {activeTab === 'posted' && (
+            {accountType === 'builder' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('team')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'team' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Team
+              </button>
+            )}
+            </>)}
+            {activeTab === 'posted' && !isTeamMember && (
               <button
                 type="button"
                 onClick={() => navigate('/post-property')}
@@ -1468,10 +1525,20 @@ const Dashboard: React.FC = () => {
               onLeadUpdated={(updated) =>
                 setMarketingLeads((prev) => prev.map((l) => (l._id === updated._id ? updated : l)))
               }
+              workspace={workspace}
+              assignees={assignees}
+              onLeadsUpdated={(updated) => {
+                const byId = Object.fromEntries(updated.map((l) => [l._id, l]));
+                setMarketingLeads((prev) => prev.map((l) => byId[l._id] || l));
+              }}
             />
           )}
 
-          {activeTab === 'myLeads' && accountType === 'builder' && (
+          {activeTab === 'team' && (accountType === 'builder' || workspace?.seesAll) && (
+            <TeamPanel onChanged={fetchMarketingLeads} />
+          )}
+
+          {activeTab === 'myLeads' && (accountType === 'builder' || isTeamMember) && (
             <div>
               <h1 className="text-2xl font-black text-slate-950">Direct Leads</h1>
               <p className="mt-1 text-sm text-slate-600">
@@ -1533,10 +1600,27 @@ const Dashboard: React.FC = () => {
                             className={`rounded-full border px-3 py-1.5 text-xs font-bold uppercase tracking-wide disabled:cursor-not-allowed disabled:opacity-60 ${CRM_STAGE_STYLES[stage] || CRM_STAGE_STYLES.new}`}
                           >
                             {CRM_STAGE_OPTIONS.map((option) => (
-                              <option key={option.value} value={option.value}>{option.label}</option>
+                              <option key={option.value} value={option.value}
+                                disabled={Boolean(workspace) && !workspace!.stages.includes(option.value) && option.value !== stage}>
+                                {option.label}
+                              </option>
                             ))}
                           </select>
                         </div>
+                        {workspace?.canAssign && assignees.length > 1 ? (
+                          <select
+                            value={lead.assignedTo || ''}
+                            onChange={(e) => assignDirectLead(lead._id, e.target.value)}
+                            className={`mt-2 rounded-full border px-2.5 py-1 text-xs font-semibold ${lead.assignedTo ? 'border-teal-300 bg-teal-50 text-teal-800' : 'border-dashed border-slate-300 text-slate-500'}`}
+                          >
+                            <option value="">👤 Not assigned</option>
+                            {assignees.map((a) => <option key={a.id} value={a.id}>👤 {a.name} · {ROLE_SHORT[a.role] || a.role}</option>)}
+                          </select>
+                        ) : lead.assignedToName ? (
+                          <span className="mt-2 inline-block rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
+                            👤 {lead.assignedTo === workspace?.memberId ? 'You' : lead.assignedToName}
+                          </span>
+                        ) : null}
 
                         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
                           <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
