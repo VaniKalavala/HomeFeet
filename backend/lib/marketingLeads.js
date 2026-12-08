@@ -505,6 +505,7 @@ const syncPropertyMarketingLeads = async (propertyOrId) => {
     await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) }, source: { $nin: ['meta_ads', 'google_ads'] } });
     // Builder team: share new leads among the project's telecallers.
     await require('./teamFlow').autoAssignNewLeads(propertyId).catch((err) => console.error('[team round-robin]', err.message));
+    setImmediate(() => require('./aiCalls').runAiCallCycle().catch(() => {}));
 
     property.marketingSheetColumnMap = usedMaps;
     property.marketingSheetHeaderSig = '';

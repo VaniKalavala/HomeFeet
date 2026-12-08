@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BellRing, CalendarDays, Handshake, Mail, MapPinned, MessageCircle, MessageSquareText, Pencil, Phone, PhoneCall, Search, Sparkles, StickyNote, ThumbsDown, Trash2, Trophy, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { LeadWhatsAppThread } from './WhatsAppConversations';
+import { AiCallBadge, LeadAiCalls, type AiCallingInfo, type LeadAiCall } from './AiCalling';
 
 // Same pipeline stages as the builder "Direct Leads" CRM.
 const CRM_STAGES: { value: string; label: string }[] = [
@@ -114,6 +115,7 @@ export interface MarketingLead {
   assignedAt?: string | null;
   pastAssignees?: string[];
   activity?: { at?: string; by?: string; text?: string }[];
+  aiCall?: LeadAiCall;
 }
 
 // Who is working: the builder, or one of the builder's team members.
@@ -139,6 +141,7 @@ interface Props {
   workspace?: Workspace | null;
   assignees?: Assignee[];
   onLeadsUpdated?: (leads: MarketingLead[]) => void;
+  aiCalling?: AiCallingInfo | null;
 }
 
 const IST = 'Asia/Kolkata';
@@ -171,8 +174,9 @@ const timeLabel = (value?: string | null) => {
 };
 
 const MarketingLeadsPanel: React.FC<Props> = ({
-  projects, leads, loading, projectFilter, onProjectFilterChange, onLeadUpdated, workspace, assignees = [], onLeadsUpdated
+  projects, leads, loading, projectFilter, onProjectFilterChange, onLeadUpdated, workspace, assignees = [], onLeadsUpdated, aiCalling
 }) => {
+  const [openAiId, setOpenAiId] = useState('');
   const canAssign = Boolean(workspace?.canAssign);
   const myId = workspace?.isTeamMember ? workspace.memberId : 'owner';
   const [assigneeFilter, setAssigneeFilter] = useState('all');
@@ -679,6 +683,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                       {isFollowUpDue(lead) && (
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Follow-up due</span>
                       )}
+                      <AiCallBadge aiCall={lead.aiCall} />
                       {lead.sheetSyncStatus === 'ok' && (
                         <span title={lead.sheetSyncMessage} className="ml-auto text-xs font-semibold text-green-700">✓ Saved to sheet</span>
                       )}
@@ -701,7 +706,24 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                       >
                         <StickyNote className="h-3.5 w-3.5" /> Notes ({lead.notes?.length || 0})
                       </button>
+                      {(aiCalling?.enabled || (lead.aiCall?.attempts || 0) > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenAiId(openAiId === lead._id ? '' : lead._id)}
+                          className="flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline"
+                        >
+                          🤖 AI calls ({lead.aiCall?.attempts || 0})
+                        </button>
+                      )}
                     </div>
+
+                    {openAiId === lead._id && (
+                      <LeadAiCalls
+                        leadId={lead._id}
+                        canCall={Boolean(aiCalling?.active) && !isReadOnly(lead) && (!workspace || workspace.seesAll || lead.assignedTo === myId)}
+                        onLeadUpdated={onLeadUpdated}
+                      />
+                    )}
 
                     {openChatId === lead._id && <LeadWhatsAppThread leadId={lead._id} leadName={lead.name} />}
 

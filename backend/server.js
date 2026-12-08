@@ -84,6 +84,7 @@ app.use('/api/builder-logos', builderLogoRoutes);
 // Apply routes
 app.use('/api', authRoutes);
 app.use('/api', require('./routes/team'));
+app.use('/api', require('./routes/aiCalls'));
 app.use('/api', propertyRoutes);
 app.use('/api', analyzeFloorPlanRoute);
 
@@ -465,6 +466,7 @@ app.get('/health', (req, res) => {
 const PORT = process.env.PORT || 5174;
 // Every 30 min: re-import leads sheets and WhatsApp new leads (projects that opted in).
 require('./lib/marketingLeadWhatsApp').startAutoWhatsAppScheduler();
+require('./lib/aiCalls').startAiCallScheduler();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log('🚀 Server running on http://localhost:5174');

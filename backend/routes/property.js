@@ -13,6 +13,7 @@ const Message = require('../models/Message');
 const ContactInquiry = require('../models/ContactInquiry');
 const team = require('../lib/team');
 const teamFlow = require('../lib/teamFlow');
+const AiCallSettings = require('../models/AiCallSettings');
 const MarketingLead = require('../models/MarketingLead');
 // Sheet linking / auto-WhatsApp are admin-only (routes/admin.js); owners
 // only view and work their leads here.
@@ -1311,7 +1312,11 @@ router.get('/my-marketing-leads', async (req, res) => {
       })),
       leads,
       workspace: team.publicWorkspace(ws),
-      assignees: await team.assignees(ws)
+      assignees: await team.assignees(ws),
+      aiCalling: await (async () => {
+        const s = await AiCallSettings.findOne({ builderUserId: String(ws.builder._id) }).lean();
+        return { enabled: Boolean(s?.enabled), active: Boolean(s?.enabled && !s.paused && s.minutesBalance > 0), minutesBalance: s?.minutesBalance || 0 };
+      })()
     });
   } catch (err) {
     console.error('Error fetching marketing leads:', err);

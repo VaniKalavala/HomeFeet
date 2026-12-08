@@ -722,6 +722,61 @@ const AdCampaign = require('../models/AdCampaign');
 const { readiness: adsReadiness, pricing: adsPricing, API_ORIGIN: adsApiOrigin } = require('../lib/adsConfig');
 
 // What is set up on the server + the webhook URLs to paste into Meta/Google.
+// ---------- AI calling (Sarvam): activate per builder once paid ----------
+const aiCallsLib = () => require('../lib/aiCalls');
+const AiCallSettingsModel = () => require('../models/AiCallSettings');
+router.get('/ai-calling', isAdmin, async (_req, res) => {
+  try {
+    const all = await AiCallSettingsModel().find({}).sort({ updatedAt: -1 }).lean();
+    const users = await User.find({ _id: { $in: all.map((s) => s.builderUserId) } }).select('firstName lastName phone builderCompanyName').lean().catch(() => []);
+    const byId = Object.fromEntries(users.map((u) => [String(u._id), u]));
+    const AiCall = require('../models/AiCall');
+    const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const usage = await AiCall.aggregate([
+      { $match: { startedAt: { $gte: since } } },
+      { $group: { _id: '$builderUserId', calls: { $sum: 1 }, connected: { $sum: { $cond: [{ $eq: ['$status', 'connected'] }, 1, 0] } }, minutes: { $sum: '$minutes' } } }
+    ]);
+    const usageOf = Object.fromEntries(usage.map((u) => [u._id, u]));
+    res.json({
+      missing: aiCallsLib().missingConfig(),
+      webhookUrl: aiCallsLib().webhookUrl().replace(/key=[^&]*/, 'key=AI_CALLS_WEBHOOK_KEY'),
+      builders: all.map((s) => ({ ...aiCallsLib().publicSettings(s), builderUserId: s.builderUserId, topUps: s.topUps || [], owner: byId[s.builderUserId] || null, last30Days: usageOf[s.builderUserId] || { calls: 0, connected: 0, minutes: 0 } }))
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// POST /api/admin/ai-calling  { phone } - add a builder (by mobile) to the list.
+router.post('/ai-calling', isAdmin, async (req, res) => {
+  try {
+    const phone = String(req.body?.phone || '').replace(/\D/g, '').slice(-10);
+    const user = /^\d{10}$/.test(phone) ? await User.findOne({ phone }) : null;
+    if (!user) return res.status(404).json({ error: 'No HomeFeet account with that mobile number' });
+    const s = await AiCallSettingsModel().findOneAndUpdate({ builderUserId: String(user._id) }, { $setOnInsert: { builderUserId: String(user._id) } }, { upsert: true, new: true });
+    res.json({ settings: aiCallsLib().publicSettings(s) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// PATCH /api/admin/ai-calling/:builderUserId  { enabled?, addMinutes?, amount?, note?, pricePerMinute?, maxAttempts? }
+router.patch('/ai-calling/:builderUserId', isAdmin, async (req, res) => {
+  try {
+    const s = await AiCallSettingsModel().findOne({ builderUserId: String(req.params.builderUserId) });
+    if (!s) return res.status(404).json({ error: 'Not found' });
+    const b = req.body || {};
+    if (b.enabled !== undefined) {
+      const on = Boolean(b.enabled);
+      if (on && !s.enabled) s.enabledAt = new Date(); // only leads from now on are called
+      s.enabled = on;
+    }
+    const add = Math.round(Number(b.addMinutes) || 0);
+    if (add) {
+      s.minutesBalance += add;
+      s.topUps.push({ at: new Date(), minutes: add, amount: Number(b.amount) || 0, by: 'admin', note: String(b.note || '').slice(0, 120) });
+    }
+    if (b.pricePerMinute !== undefined) s.pricePerMinute = Math.max(0, Number(b.pricePerMinute) || 0);
+    if (b.maxAttempts !== undefined) s.maxAttempts = Math.min(5, Math.max(1, Math.round(Number(b.maxAttempts) || 3)));
+    await s.save();
+    res.json({ settings: aiCallsLib().publicSettings(s) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // Is there enough money on HomeFeet's Meta ad account for the live campaigns?
 router.get('/ad-campaigns/meta-funds', isAdmin, async (_req, res) => {
   try { res.json(await require('../lib/metaFunds').fundsSummary()); } catch (err) { res.status(500).json({ error: err.message }); }

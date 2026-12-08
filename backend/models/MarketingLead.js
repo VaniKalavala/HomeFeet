@@ -41,6 +41,20 @@ const marketingLeadSchema = new mongoose.Schema({
   assignedBy: { type: String, default: '' },
   // Team members who handed it over (e.g. telecaller -> site executive): read-only.
   pastAssignees: { type: [String], default: [], index: true },
+  // AI calling (Sarvam): where this lead is in the AI call flow.
+  //   state: '' (not yet) | calling | retry | done
+  aiCall: {
+    _id: false,
+    state: { type: String, default: '' },
+    attempts: { type: Number, default: 0 },
+    lastAttemptAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: null },
+    lastStatus: { type: String, default: '' },
+    outcome: { type: String, default: '' },
+    summary: { type: String, default: '' },
+    needsHuman: { type: Boolean, default: false },
+    reason: { type: String, default: '' }
+  },
   activity: { type: [{ _id: false, at: Date, by: String, text: String }], default: [] },
   notes: [{
     text: { type: String, required: true },

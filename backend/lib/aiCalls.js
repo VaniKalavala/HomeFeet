@@ -1,0 +1,370 @@
+// AI calling with a Sarvam voice agent.
+//
+// New Marketing Leads of builders with AI calling switched on (and minutes
+// left) get a phone call from the AI within minutes, only between the
+// builder's calling hours (IST). Not answered -> tried again (max 3). The
+// result comes back on our webhook and updates the lead:
+//   site_visit      -> stage Site Visit + visit date (goes to the Site Executive)
+//   interested /
+//   callback        -> stage Contacted + follow-up date
+//   not_interested  -> stage Not Interested
+//   wants_human /
+//   unknown / not reached -> "Telecaller to call": follow-up today, telecaller
+//
+// The Sarvam agent (built in Sarvam's dashboard) receives these variables:
+//   customer_name, project_name, project_location, project_facts, builder_name, language
+// and must set these at the end of the call:
+//   outcome (site_visit | interested | callback | not_interested | wants_human),
+//   visit_date (YYYY-MM-DD), callback_date (YYYY-MM-DD), bhk, budget, summary
+const AiCall = require('../models/AiCall');
+const AiCallSettings = require('../models/AiCallSettings');
+const MarketingLead = require('../models/MarketingLead');
+const Property = require('../models/Property');
+const User = require('../models/User');
+
+const env = (key, fallback = '') => String(process.env[key] ?? fallback).trim();
+const IST_MS = 5.5 * 3600 * 1000;
+const LANGUAGES = ['Telugu', 'English', 'Hindi'];
+const OUTCOMES = ['site_visit', 'interested', 'callback', 'not_interested', 'wants_human'];
+
+const sarvam = () => ({
+  apiKey: env('SARVAM_API_KEY'),
+  orgId: env('SARVAM_ORG_ID'),
+  workspaceId: env('SARVAM_WORKSPACE_ID'),
+  appId: env('SARVAM_APP_ID'),
+  appVersion: Number(env('SARVAM_APP_VERSION', '1')) || 1,
+  connectionId: env('SARVAM_CONNECTION_ID'),
+  agentPhone: env('SARVAM_AGENT_PHONE'),
+  concurrency: Math.max(1, Number(env('SARVAM_CONCURRENCY', '4')) || 4)
+});
+const API_ORIGIN = () => env('API_PUBLIC_ORIGIN', 'https://homefeet.onrender.com').replace(/\/$/, '');
+const webhookKey = () => env('AI_CALLS_WEBHOOK_KEY');
+const webhookUrl = () => `${API_ORIGIN()}/api/ai-calls/webhook?key=${encodeURIComponent(webhookKey())}`;
+
+// What is still missing on the server for AI calls.
+const missingConfig = () => {
+  const s = sarvam();
+  return [
+    ['SARVAM_API_KEY', s.apiKey], ['SARVAM_ORG_ID', s.orgId], ['SARVAM_WORKSPACE_ID', s.workspaceId],
+    ['SARVAM_APP_ID', s.appId], ['SARVAM_CONNECTION_ID', s.connectionId], ['SARVAM_AGENT_PHONE', s.agentPhone],
+    ['AI_CALLS_WEBHOOK_KEY', webhookKey()]
+  ].filter(([, v]) => !v).map(([k]) => k);
+};
+const isReady = () => missingConfig().length === 0;
+
+// "+91 98666 77191", "919866677191", "9866677191" -> "+919866677191"
+const toE164 = (phone) => {
+  const d = String(phone || '').replace(/\D/g, '');
+  const last10 = d.slice(-10);
+  return /^[6-9]\d{9}$/.test(last10) ? `+91${last10}` : '';
+};
+
+const istHour = (t) => new Date(t.getTime() + IST_MS).getUTCHours();
+const inHours = (t, s) => { const h = istHour(t); return h >= s.startHour && h < s.endHour; };
+// IST hour:minute on the IST day of t, as a Date.
+const atIst = (t, hour, minute = 0) => {
+  const d = new Date(t.getTime() + IST_MS);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hour, minute) - IST_MS);
+};
+// Earliest calling time at or after t.
+const nextCallingTime = (t, s) => {
+  if (inHours(t, s)) return t;
+  const startToday = atIst(t, s.startHour, 15);
+  return t < startToday ? startToday : new Date(startToday.getTime() + 24 * 3600 * 1000);
+};
+// Retry gaps: 2nd try 2 hours later, 3rd try the next day.
+const retryTime = (attempts, now, s) => nextCallingTime(
+  attempts <= 1 ? new Date(now.getTime() + 2 * 3600 * 1000) : new Date(atIst(now, s.startHour, 30).getTime() + 24 * 3600 * 1000), s
+);
+
+// Facts the AI may tell the customer (from the listing).
+const projectFacts = (p) => {
+  if (!p) return '';
+  const parts = [];
+  if (p.bedrooms) parts.push(`${p.bedrooms} homes`);
+  const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin}-${p.flatSizeMax}` : p.flatSize;
+  if (size) parts.push(`size ${size} ${p.areaUnit || 'sq ft'}`);
+  if (p.totalBudget) parts.push(`price ${p.totalBudget}${p.totalBudgetOnwards ? ' onwards' : ''}`);
+  else if (p.priceRange) parts.push(`price ${p.priceRange}`);
+  if (p.squareFeetPrice) parts.push(`Rs ${p.squareFeetPrice} per sq ft`);
+  if (p.flatFacing || p.facing) parts.push(`${p.flatFacing || p.facing} facing`);
+  if (p.possessionStatus) parts.push(`possession: ${p.possessionStatus}${p.possessionDate ? ` (${p.possessionDate})` : ''}`);
+  if (p.reraId) parts.push(`RERA ${p.reraId}`);
+  const amen = (p.selectedAmenities || []).slice(0, 10);
+  if (amen.length) parts.push(`amenities: ${amen.join(', ')}`);
+  if (p.projectHighlights) parts.push(`highlights: ${String(p.projectHighlights).slice(0, 300)}`);
+  return parts.join('; ').slice(0, 1200);
+};
+
+const builderNameOf = async (userId) => {
+  const u = await User.findById(userId).select('firstName lastName builderCompanyName').lean().catch(() => null);
+  return u?.builderCompanyName || [u?.firstName, u?.lastName].filter(Boolean).join(' ') || '';
+};
+
+const pushActivity = (text) => ({ $push: { activity: { $each: [{ at: new Date(), by: 'AI call', text }], $slice: -50 } } });
+
+// Ask Sarvam to call. Returns the AiCall document.
+const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now = new Date() }) => {
+  const s = sarvam();
+  const phone = toE164(lead.phone);
+  const language = settings.defaultLanguage || 'Telugu';
+  const call = await AiCall.create({
+    leadId: String(lead._id), propertyId: lead.propertyId, builderUserId: settings.builderUserId,
+    attemptNo: lead.aiCall?.attempts || 1, requestedBy, language, phone, startedAt: now
+  });
+  const body = {
+    app_config: {
+      app_id: s.appId,
+      app_version: s.appVersion,
+      connection_config: { connection_id: s.connectionId, agent_phone_number: s.agentPhone },
+      agent_variables: {
+        customer_name: lead.name || '',
+        project_name: property?.projectName || '',
+        project_location: [property?.locality, property?.city].filter(Boolean).join(', '),
+        project_facts: projectFacts(property),
+        builder_name: await builderNameOf(settings.builderUserId),
+        language
+      },
+      app_overrides: { initial_language_name: language }
+    },
+    user_config: { user_phone_number: phone },
+    webhook_config: { url: webhookUrl(), metadata: { callId: String(call._id), leadId: String(lead._id) } }
+  };
+  try {
+    const res = await fetch(`https://apps.sarvam.ai/api/outbounds/v1/orgs/${encodeURIComponent(s.orgId)}/workspaces/${encodeURIComponent(s.workspaceId)}/outbounds`, {
+      method: 'POST',
+      headers: { 'X-API-Key': s.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.attempt_id) {
+      const msg = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join('; ') : (data.detail || data.message || `HTTP ${res.status}`);
+      throw new Error(String(msg).slice(0, 300));
+    }
+    call.attemptId = String(data.attempt_id);
+    await call.save();
+  } catch (err) {
+    call.status = 'failed';
+    call.failureReason = `Could not start the call: ${err.message}`;
+    call.endedAt = new Date();
+    await call.save();
+    await AiCallSettings.updateOne({ builderUserId: settings.builderUserId }, { $set: { lastError: call.failureReason } });
+    await afterNotConnected(lead._id, call, settings, now);
+  }
+  return call;
+};
+
+// Not answered / busy / failed: try again later, or hand to a telecaller.
+const afterNotConnected = async (leadId, call, settings, now = new Date()) => {
+  const lead = await MarketingLead.findById(leadId);
+  if (!lead) return;
+  const attempts = lead.aiCall?.attempts || call.attemptNo;
+  const dnd = /NDNC|DND/i.test(call.failureReason || '');
+  const label = { no_answer: 'not answered', busy: 'busy', failed: 'failed' }[call.status] || call.status;
+  if (!dnd && attempts < (settings.maxAttempts || 3)) {
+    lead.set({ 'aiCall.state': 'retry', 'aiCall.lastStatus': call.status, 'aiCall.nextAttemptAt': retryTime(attempts, now, settings) });
+    await lead.save();
+    await MarketingLead.updateOne({ _id: lead._id }, pushActivity(`AI call ${attempts} ${label}; will try again`));
+    return;
+  }
+  await handToHuman(lead, dnd ? 'Number is on DND, AI cannot call it' : `AI could not reach the customer (${attempts} tries)`);
+};
+
+// "Telecaller to call": follow-up today, telecaller (round-robin if nobody yet).
+const handToHuman = async (lead, reason) => {
+  const fresh = (await MarketingLead.findById(lead._id)) || lead;
+  fresh.set({ 'aiCall.state': 'done', 'aiCall.needsHuman': true, 'aiCall.reason': reason, 'aiCall.nextAttemptAt': null });
+  if (!fresh.nextFollowUpAt || fresh.nextFollowUpAt > new Date()) fresh.nextFollowUpAt = new Date();
+  fresh.activity = [...(fresh.activity || []), { at: new Date(), by: 'AI call', text: `Telecaller to call: ${reason}` }].slice(-50);
+  await fresh.save();
+  if (!fresh.assignedTo) await require('./teamFlow').assignToTelecaller(fresh._id, fresh.propertyId, 'after AI call').catch(() => '');
+};
+
+const validDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? new Date(`${v}T11:00:00+05:30`) : null);
+const fmtDur = (sec) => `${Math.floor(sec / 60)}m ${String(Math.round(sec % 60)).padStart(2, '0')}s`;
+
+// Sarvam's webhook after a call attempt.
+const handleWebhook = async (payload) => {
+  const attemptId = String(payload?.attempt_id || '');
+  const callId = payload?.webhook_config?.metadata?.callId;
+  const call = (attemptId && await AiCall.findOne({ attemptId })) || (callId && await AiCall.findById(callId).catch(() => null));
+  if (!call) return { ok: false, reason: 'unknown call' };
+  if (call.status !== 'calling') return { ok: true, duplicate: true };
+  const settings = await AiCallSettings.findOne({ builderUserId: call.builderUserId });
+  const status = ['connected', 'no_answer', 'busy', 'failed'].includes(payload.status) ? payload.status : 'failed';
+  call.status = status;
+  call.attemptId = call.attemptId || attemptId;
+  call.endedAt = new Date();
+  call.failureReason = String(payload.failure_reason || '').slice(0, 300);
+  call.interactionId = String(payload.interaction_id || '');
+  call.duration = Number(payload.duration) || 0;
+  call.variables = payload.final_agent_variables || null;
+  call.transcript = (payload.interaction_transcript || []).map((t) => ({ role: t.role, text: t.en_text || t.text || '' })).slice(0, 300);
+
+  if (status !== 'connected') {
+    await call.save();
+    if (settings) await afterNotConnected(call.leadId, call, settings);
+    return { ok: true };
+  }
+
+  // Connected: bill minutes, read the agent's answers, update the lead.
+  call.minutes = Math.max(1, Math.ceil(call.duration / 60));
+  const v = call.variables || {};
+  const outcome = String(v.outcome || v.disposition || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  call.outcome = OUTCOMES.includes(outcome) ? outcome : 'unknown';
+  call.summary = String(v.summary || '').slice(0, 600);
+  await call.save();
+  if (settings) {
+    await AiCallSettings.updateOne({ _id: settings._id }, { $inc: { minutesBalance: -call.minutes, minutesUsed: call.minutes }, $set: { lastError: '' } });
+  }
+
+  const lead = await MarketingLead.findById(call.leadId);
+  if (!lead) return { ok: true };
+  const extras = [v.bhk && `BHK: ${v.bhk}`, v.budget && `Budget: ${v.budget}`].filter(Boolean).join(', ');
+  const noteText = `🤖 AI call (${call.language}, ${fmtDur(call.duration)}): ${call.summary || 'no summary'}${extras ? ` · ${extras}` : ''}`;
+  lead.notes.push({ text: noteText.slice(0, 1000), createdBy: 'AI call' });
+  lead.set({ 'aiCall.state': 'done', 'aiCall.lastStatus': 'connected', 'aiCall.outcome': call.outcome, 'aiCall.summary': call.summary, 'aiCall.nextAttemptAt': null, 'aiCall.needsHuman': false, 'aiCall.reason': '' });
+  const log = (text) => { lead.activity = [...(lead.activity || []), { at: new Date(), by: 'AI call', text }].slice(-50); };
+
+  if (call.outcome === 'site_visit') {
+    lead.crmStage = 'site_visit';
+    lead.nextFollowUpAt = validDate(v.visit_date) || lead.nextFollowUpAt || new Date(Date.now() + 24 * 3600 * 1000);
+    log(`Site visit booked${v.visit_date ? ` for ${v.visit_date}` : ''}`);
+    await require('./teamFlow').handOverToSiteExecutive(lead, call.builderUserId, lead.propertyId).catch(() => '');
+    await lead.save();
+  } else if (call.outcome === 'interested' || call.outcome === 'callback') {
+    lead.crmStage = 'contacted';
+    lead.nextFollowUpAt = validDate(v.callback_date) || validDate(v.visit_date) || new Date(Date.now() + 24 * 3600 * 1000);
+    log(call.outcome === 'callback' ? 'Asked for a call back' : 'Interested');
+    await lead.save();
+    if (!lead.assignedTo) await require('./teamFlow').assignToTelecaller(lead._id, lead.propertyId, 'after AI call').catch(() => '');
+  } else if (call.outcome === 'not_interested') {
+    lead.crmStage = 'lost';
+    log('Not interested');
+    await lead.save();
+  } else {
+    await lead.save();
+    await handToHuman(lead, call.outcome === 'wants_human' ? 'Customer wants to talk to a person' : 'AI call result unclear, please call');
+  }
+  // Mirror stage + notes into the project's Google Sheet.
+  const property = await Property.findById(lead.propertyId).select('+marketingSheetScriptUrl').catch(() => null);
+  if (property) await require('./sheetWriteBack').writeBackLead(await MarketingLead.findById(lead._id), property).catch(() => {});
+  return { ok: true };
+};
+
+// Builder's projects.
+const projectIdsOf = async (builderUserId) => {
+  const u = await User.findById(builderUserId).select('phone').lean().catch(() => null);
+  const match = [{ userId: String(builderUserId) }];
+  if (u?.phone) match.push({ phone: u.phone });
+  return (await Property.find({ $or: match }).select('_id').lean()).map((p) => String(p._id));
+};
+
+const activeSettings = (s) => s && s.enabled && !s.paused && s.minutesBalance > 0;
+
+// Call one lead now (button), if allowed.
+const callLeadNow = async (lead, requestedBy) => {
+  if (!isReady()) throw Object.assign(new Error('AI calling is not set up on the server yet'), { status: 503 });
+  const { builderIdOfProperty } = require('./teamFlow');
+  const builderUserId = await builderIdOfProperty(lead.propertyId);
+  const settings = await AiCallSettings.findOne({ builderUserId });
+  if (!settings?.enabled) throw Object.assign(new Error('AI calling is not active for this builder. Contact HomeFeet to activate it.'), { status: 403 });
+  if (settings.paused) throw Object.assign(new Error('AI calling is paused'), { status: 409 });
+  if (settings.minutesBalance <= 0) throw Object.assign(new Error('No AI calling minutes left. Contact HomeFeet to add minutes.'), { status: 402 });
+  if (!inHours(new Date(), settings)) throw Object.assign(new Error(`AI calls only between ${settings.startHour}:00 and ${settings.endHour}:00`), { status: 409 });
+  if (!toE164(lead.phone)) throw Object.assign(new Error('This lead has no valid Indian mobile number'), { status: 400 });
+  const claimed = await MarketingLead.findOneAndUpdate(
+    { _id: lead._id, 'aiCall.state': { $ne: 'calling' } },
+    { $set: { 'aiCall.state': 'calling', 'aiCall.lastAttemptAt': new Date(), 'aiCall.needsHuman': false }, $inc: { 'aiCall.attempts': 1 } },
+    { new: true }
+  );
+  if (!claimed) throw Object.assign(new Error('An AI call to this lead is already going on'), { status: 409 });
+  const property = await Property.findById(lead.propertyId).lean();
+  await MarketingLead.updateOne({ _id: lead._id }, pushActivity(`AI call started by ${requestedBy}`));
+  return placeCall({ lead: claimed, settings, property, requestedBy });
+};
+
+// Every few minutes: call new leads of builders with AI calling on.
+let running = false;
+const runAiCallCycle = async (now = new Date()) => {
+  if (running || !isReady()) return { skipped: true };
+  running = true;
+  const summary = { calls: 0 };
+  try {
+    // Calls with no answer from Sarvam for 90 minutes: treat as failed.
+    const stale = await AiCall.find({ status: 'calling', startedAt: { $lt: new Date(now - 90 * 60 * 1000) } }).limit(50);
+    for (const c of stale) {
+      c.status = 'failed'; c.failureReason = 'No result from Sarvam'; c.endedAt = now; await c.save();
+      const st = await AiCallSettings.findOne({ builderUserId: c.builderUserId });
+      if (st) await afterNotConnected(c.leadId, c, st, now);
+    }
+    let free = sarvam().concurrency - await AiCall.countDocuments({ status: 'calling' });
+    if (free <= 0) return summary;
+    const all = await AiCallSettings.find({ enabled: true, paused: false, minutesBalance: { $gt: 0 } });
+    for (const settings of all) {
+      if (free <= 0) break;
+      if (!inHours(now, settings)) continue;
+      const projectIds = await projectIdsOf(settings.builderUserId);
+      if (!projectIds.length) continue;
+      const leads = await MarketingLead.find({
+        propertyId: { $in: projectIds },
+        crmStage: 'new',
+        createdAt: { $gte: settings.enabledAt || now },
+        'aiCall.state': { $in: ['', null, 'retry'] },
+        $or: [{ 'aiCall.nextAttemptAt': null }, { 'aiCall.nextAttemptAt': { $lte: now } }]
+      }).sort({ createdAt: 1 }).limit(free);
+      const properties = Object.fromEntries((await Property.find({ _id: { $in: [...new Set(leads.map((l) => l.propertyId))] } }).lean()).map((p) => [String(p._id), p]));
+      for (const lead of leads) {
+        if (!toE164(lead.phone)) {
+          await handToHuman(lead, 'No valid mobile number for the AI to call');
+          continue;
+        }
+        const claimed = await MarketingLead.findOneAndUpdate(
+          { _id: lead._id, 'aiCall.state': { $in: ['', null, 'retry'] } },
+          { $set: { 'aiCall.state': 'calling', 'aiCall.lastAttemptAt': now }, $inc: { 'aiCall.attempts': 1 } },
+          { new: true }
+        );
+        if (!claimed) continue;
+        await placeCall({ lead: claimed, settings, property: properties[lead.propertyId], now });
+        summary.calls += 1;
+        free -= 1;
+      }
+    }
+  } catch (err) {
+    console.error('[ai calls]', err.message);
+  } finally {
+    running = false;
+  }
+  if (summary.calls) console.log('[ai calls]', JSON.stringify(summary));
+  return summary;
+};
+
+// A finished call (connected) moves the lead on; a lead that is "calling"
+// after its call ended is released by the webhook / stale check above.
+const startAiCallScheduler = () => {
+  if (env('AI_CALLS_DISABLED') === 'true') return;
+  setTimeout(() => runAiCallCycle().catch(() => {}), 90 * 1000);
+  setInterval(() => runAiCallCycle().catch(() => {}), 2 * 60 * 1000);
+};
+
+const publicSettings = (s) => (s ? {
+  enabled: s.enabled, enabledAt: s.enabledAt, paused: s.paused, defaultLanguage: s.defaultLanguage,
+  startHour: s.startHour, endHour: s.endHour, maxAttempts: s.maxAttempts,
+  minutesBalance: s.minutesBalance, minutesUsed: s.minutesUsed, pricePerMinute: s.pricePerMinute, lastError: s.lastError
+} : { enabled: false });
+
+// Recording (wav) of a connected call, from Sarvam.
+const fetchRecording = async (call) => {
+  const s = sarvam();
+  if (!call.interactionId) return null;
+  const res = await fetch(`https://apps.sarvam.ai/api/analytics/v1/${encodeURIComponent(s.orgId)}/${encodeURIComponent(s.workspaceId)}/${encodeURIComponent(s.appId)}/recordings/${call.interactionId}`, {
+    headers: { 'X-API-Key': s.apiKey }
+  });
+  if (!res.ok) return null;
+  return Buffer.from(await res.arrayBuffer());
+};
+
+module.exports = {
+  LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
+  handleWebhook, runAiCallCycle, startAiCallScheduler, callLeadNow, publicSettings, fetchRecording, activeSettings
+};

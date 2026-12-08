@@ -5,6 +5,7 @@ import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
 import MarketingLeadsPanel, { MarketingLead, MarketingProject, Workspace, Assignee, ROLE_SHORT } from './MarketingLeadsPanel';
 import TeamPanel from './TeamPanel';
+import { AiCallingPanel, type AiCallingInfo } from './AiCalling';
 import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
@@ -101,7 +102,7 @@ const Dashboard: React.FC = () => {
   const paymentInProgressRef = useRef(false);
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => {
       if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
@@ -182,6 +183,7 @@ const Dashboard: React.FC = () => {
   // Marketing leads imported from the admin-linked Google Sheet per project.
   const [marketingProjects, setMarketingProjects] = useState<MarketingProject[]>([]);
   const [marketingLeads, setMarketingLeads] = useState<MarketingLead[]>([]);
+  const [aiCalling, setAiCalling] = useState<AiCallingInfo | null>(null);
   // Builder team: who is working (builder or employee) and who leads can be assigned to.
   // Remembered per phone on this device, so a team member never sees the
   // builder's tabs while the page loads.
@@ -436,6 +438,7 @@ const Dashboard: React.FC = () => {
       setMarketingLeads(Array.isArray(data.leads) ? data.leads : []);
       if (data.workspace) setWorkspace(data.workspace);
       setAssignees(Array.isArray(data.assignees) ? data.assignees : []);
+      setAiCalling(data.aiCalling || null);
     } catch (err) {
       console.error('Error fetching marketing leads:', err);
     } finally {
@@ -444,7 +447,7 @@ const Dashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    if (workspace?.isTeamMember && !['marketingLeads', 'myLeads', 'team'].includes(activeTab)) setActiveTab('marketingLeads');
+    if (workspace?.isTeamMember && !['marketingLeads', 'myLeads', 'team', 'aiCalling'].includes(activeTab)) setActiveTab('marketingLeads');
   }, [workspace]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignDirectLead = async (id: string, assignTo: string) => {
@@ -909,7 +912,7 @@ const Dashboard: React.FC = () => {
             {isTeamMember ? (
               <>
                 {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
-                  ...(workspace?.seesAll ? [['team', 'Team']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
+                  ...(workspace?.seesAll ? [['team', 'Team']] : []), ...(workspace?.seesAll && aiCalling?.enabled ? [['aiCalling', '🤖 AI Calling']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
                   <button key={key} type="button" onClick={() => setActiveTab(key)}
                     className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
                     {label}
@@ -1022,6 +1025,17 @@ const Dashboard: React.FC = () => {
                 }`}
               >
                 Team
+              </button>
+            )}
+            {accountType === 'builder' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('aiCalling')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'aiCalling' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                🤖 AI Calling
               </button>
             )}
             </>)}
@@ -1562,6 +1576,7 @@ const Dashboard: React.FC = () => {
               }
               workspace={workspace}
               assignees={assignees}
+              aiCalling={aiCalling}
               onLeadsUpdated={(updated) => {
                 const byId = Object.fromEntries(updated.map((l) => [l._id, l]));
                 setMarketingLeads((prev) => prev.map((l) => byId[l._id] || l));
@@ -1572,6 +1587,8 @@ const Dashboard: React.FC = () => {
           {activeTab === 'team' && (accountType === 'builder' || workspace?.seesAll) && (
             <TeamPanel onChanged={fetchMarketingLeads} />
           )}
+
+          {activeTab === 'aiCalling' && (accountType === 'builder' || workspace?.seesAll) && <AiCallingPanel />}
 
           {activeTab === 'myLeads' && (accountType === 'builder' || isTeamMember) && (
             <div>

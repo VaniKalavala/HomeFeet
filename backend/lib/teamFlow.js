@@ -67,6 +67,23 @@ const autoAssignNewLeads = async (propertyId) => {
   return done;
 };
 
+// Give one unassigned lead (any stage) to the project's next telecaller,
+// e.g. after an AI call. Returns the telecaller's name or ''.
+const assignToTelecaller = async (leadId, propertyId, why = 'round-robin') => {
+  const builderUserId = await builderIdOfProperty(propertyId);
+  if (!builderUserId) return '';
+  const settings = await getSettings(builderUserId);
+  if (!settings?.roundRobin) return '';
+  const member = await pickNext(builderUserId, 'telecaller', propertyId);
+  if (!member) return '';
+  const res = await MarketingLead.updateOne(
+    { _id: leadId, assignedTo: '' },
+    { $set: { assignedTo: String(member._id), assignedToName: member.name, assignedAt: new Date(), assignedBy: `Auto (${why})` },
+      $push: { activity: { $each: [activity(`Assigned to ${member.name} (${why})`)], $slice: -50 } } }
+  );
+  return res.modifiedCount ? member.name : '';
+};
+
 // Every project of a builder (e.g. a telecaller just joined).
 const autoAssignForBuilder = async (builderUserId) => {
   const builder = await User.findById(builderUserId).select('phone').lean().catch(() => null);
@@ -100,4 +117,4 @@ const handOverToSiteExecutive = async (lead, builderUserId, propertyId) => {
   return exec.name;
 };
 
-module.exports = { ensureSettings, getSettings, autoAssignNewLeads, autoAssignForBuilder, handOverToSiteExecutive, builderIdOfProperty };
+module.exports = { ensureSettings, getSettings, autoAssignNewLeads, assignToTelecaller, autoAssignForBuilder, handOverToSiteExecutive, builderIdOfProperty };
