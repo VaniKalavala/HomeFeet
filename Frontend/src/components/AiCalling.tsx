@@ -322,7 +322,7 @@ export const AdminAiCallingPanel: React.FC = () => {
   const [topUp, setTopUp] = useState<Record<string, { minutes: string; amount: string; note: string }>>({});
   const [testPhone, setTestPhone] = useState('');
   const [testLang, setTestLang] = useState('Telugu');
-  const [test, setTest] = useState<{ ok: boolean; message: string; results: { label: string; ok: boolean; detail: string }[] } | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; message: string; using?: Record<string, string>; results: { label: string; ok: boolean; detail: string }[] } | null>(null);
   const runTest = async () => {
     if (!window.confirm(`Sarvam will call ${testPhone} (your own phone) to test the setup. Continue?`)) return;
     setBusy('test'); setTest(null);
@@ -383,6 +383,14 @@ export const AdminAiCallingPanel: React.FC = () => {
             {test.results.map((r) => (
               <p key={r.label} className="text-xs"><span className={r.ok ? 'text-green-700' : 'text-red-600'}>{r.ok ? '✓' : '✗'}</span> <b>{r.label}</b>: {r.detail}</p>
             ))}
+            {test.using && (
+              <div className="mt-2 rounded bg-white p-2 text-xs ring-1 ring-violet-200">
+                <p className="font-bold text-slate-700">Values the server is using (compare with Sarvam):</p>
+                {Object.entries(test.using).map(([k, v]) => (
+                  <p key={k} className="font-mono"><span className="text-slate-500">{k}</span> = <span className="break-all text-slate-900">{v ? `[${v}]` : '(empty)'}</span></p>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

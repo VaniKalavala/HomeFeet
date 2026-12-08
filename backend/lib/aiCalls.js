@@ -22,7 +22,8 @@ const MarketingLead = require('../models/MarketingLead');
 const Property = require('../models/Property');
 const User = require('../models/User');
 
-const env = (key, fallback = '') => String(process.env[key] ?? fallback).trim();
+// Trimmed, and without quotes pasted around the value by mistake.
+const env = (key, fallback = '') => String(process.env[key] ?? fallback).trim().replace(/^["'`]+|["'`]+$/g, '').trim();
 const IST_MS = 5.5 * 3600 * 1000;
 const LANGUAGES = ['Telugu', 'English', 'Hindi'];
 const OUTCOMES = ['site_visit', 'interested', 'callback', 'not_interested', 'wants_human'];
@@ -141,6 +142,13 @@ const testSetup = async (toPhone, language = 'Telugu') => {
     ['Phone numbers without +', { app_config: app({}, noPlus(s.agentPhone)), user_config: { user_phone_number: noPlus(phone) } }],
     ['Customer number as 10 digits', { app_config: app(), user_config: { user_phone_number: phone.slice(-10) } }]
   ];
+  const rawVersion = env('SARVAM_APP_VERSION', '1');
+  const using = {
+    SARVAM_ORG_ID: s.orgId, SARVAM_WORKSPACE_ID: s.workspaceId, SARVAM_APP_ID: s.appId,
+    SARVAM_APP_VERSION: `${s.appVersion}${String(s.appVersion) !== rawVersion ? ` (Render has "${rawVersion}" - must be a plain number)` : ''}`,
+    SARVAM_CONNECTION_ID: s.connectionId, SARVAM_AGENT_PHONE: s.agentPhone,
+    SARVAM_API_KEY: s.apiKey ? `${s.apiKey.slice(0, 4)}…${s.apiKey.slice(-3)} (${s.apiKey.length} characters)` : ''
+  };
   const results = [];
   for (const [label, body] of variants) {
     try {
@@ -150,17 +158,17 @@ const testSetup = async (toPhone, language = 'Telugu') => {
       try { data = JSON.parse(raw); } catch { /* not JSON */ }
       if (res.ok && data.attempt_id) {
         results.push({ label, ok: true, detail: `Accepted - your phone should ring (attempt ${data.attempt_id})` });
-        return { ok: true, results, message: label === variants[0][0] ? 'Setup is correct.' : `Sarvam accepted only: "${label}". The step before it shows what Sarvam refuses.` };
+        return { ok: true, using, results, message: label === variants[0][0] ? 'Setup is correct.' : `Sarvam accepted only: "${label}". The step before it shows what Sarvam refuses.` };
       }
       results.push({ label, ok: false, detail: `HTTP ${res.status}: ${sarvamError(data, raw)}`.slice(0, 400) });
       if (res.status === 401 || res.status === 403 || res.status === 404) {
-        return { ok: false, results, message: res.status === 404 ? 'Org ID, Workspace ID or App ID is wrong (not found).' : 'The API key is wrong or has no access to this workspace.' };
+        return { ok: false, using, results, message: res.status === 404 ? 'Org ID, Workspace ID or App ID is wrong (not found).' : 'The API key is wrong or has no access to this workspace.' };
       }
     } catch (err) {
       results.push({ label, ok: false, detail: err.message });
     }
   }
-  return { ok: false, results, message: 'Sarvam refused every version. Check the App ID, App version (published?), Connection ID and agent phone number.' };
+  return { ok: false, using, results, message: 'Sarvam refused every version. Check the App ID, App version (published?), Connection ID and agent phone number.' };
 };
 
 // Ask Sarvam to call. Returns the AiCall document.
