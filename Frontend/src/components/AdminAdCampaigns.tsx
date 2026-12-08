@@ -9,7 +9,7 @@ import { EditCampaignModal } from './AdCampaigns';
 
 type PlatformResult = { campaignId?: string; formId?: string; adId?: string; status?: string; error?: string; spend?: number; impressions?: number; clicks?: number; leads?: number };
 type Campaign = {
-  _id: string; projectName: string; propertyId: string; platforms: ('meta' | 'google')[]; mode: string;
+  _id: string; projectName: string; propertyId: string; ownerUserId: string; platforms: ('meta' | 'google')[]; mode: string;
   dailyBudget: number; days: number; startDate?: string; endDate?: string; radiusKm: number;
   headline: string; primaryText: string; description: string; imageUrl: string; offer?: string; mediaType?: string; videoUrl?: string;
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
@@ -57,7 +57,7 @@ const SETUP_ROWS: [string, string][] = [
   ['googleConnect', 'Phase 3 · Builders connect Google Ads']
 ];
 
-const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Record<string, number> }> = ({ c, onChanged, pricing }) => {
+const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Record<string, number>; page?: BuilderPageRow; pages: PageActions }> = ({ c, onChanged, pricing, page, pages }) => {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [manual, setManual] = useState<Record<string, Record<string, string>>>({
@@ -103,6 +103,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
         {c.history?.length ? ` · launched again ${c.history.length}×` : ''}
         {c.extensions?.length ? ` · continued ${c.extensions.length}× (+${c.extensions.reduce((t, e) => t + (e.days || 0), 0)} days${c.extensions.some((e) => e.by === 'builder') ? ', builder paid' : ''})` : ''}
       </p>
+      {c.mode !== 'own_account' && c.platforms.includes('meta') && <BuilderPageLine c={c} page={page} pages={pages} />}
       {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
       {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
         <div className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
@@ -293,54 +294,70 @@ const PAGE_LABEL: Record<string, string> = {
   shared: 'Ready ✓', needs_assign: 'Shared – assign to system user', missing_permission: 'No "Ads" access', not_shared: 'Not shared yet', pending: 'Not checked'
 };
 
-const BuilderPagesPanel: React.FC = () => {
-  const [rows, setRows] = useState<BuilderPageRow[] | null>(null);
-  const [businessId, setBusinessId] = useState('');
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const load = async () => {
-    try { const d = await call('/builder-pages'); setRows(d.pages); setBusinessId(d.businessId || ''); setError(''); } catch (err) { setError((err as Error).message); }
-  };
-  useEffect(() => { load(); }, []);
-  const check = async (userId: string) => {
-    setBusy(userId);
-    try { await call(`/builder-pages/${userId}/check`, 'POST'); await load(); } catch (err) { setError((err as Error).message); } finally { setBusy(''); }
-  };
-  if (!rows) return null;
-  const waiting = rows.filter((r) => r.status === 'needs_assign').length;
+type PageActions = { busy: string; check: (userId: string) => void; setUse: (userId: string, on: boolean) => void };
+
+// The builder's own Facebook Page, under each of their campaigns.
+const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: PageActions }> = ({ c, page, pages }) => {
+  const created = Boolean(c.meta?.campaignId);
+  const ready = page?.status === 'shared';
+  const willUse = ready && page?.useForAds;
+  let note = '';
+  if (!page) note = 'No Page added by the builder: ads run under HomeFeet\'s Page.';
+  else if (created) note = c.metaPage?.id ? '' : 'This ad was created under HomeFeet\'s Page. To show the builder\'s Page: Pause, then "Launch again (new campaign)".';
+  else if (willUse) note = 'Launch will run this ad under the builder\'s Page.';
+  else if (ready) note = 'Builder switched it off: launch will use HomeFeet\'s Page. Switch it on first.';
+  else note = 'Page not ready: launch will use HomeFeet\'s Page.';
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-xs">
+      <span className="font-semibold text-slate-700">Builder's Facebook Page:</span>
+      {page ? (
+        <>
+          <span>{page.link ? <a href={page.link} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">{page.name || page.pageId}</a> : (page.name || page.input)}{page.pageId ? ` (${page.pageId})` : ''}</span>
+          <span className={`rounded-full px-2 py-0.5 font-bold ${PAGE_CLS[page.status] || 'bg-slate-100'}`}>{PAGE_LABEL[page.status] || page.status}</span>
+          {ready && (
+            <label className="flex items-center gap-1 text-slate-700">
+              <input type="checkbox" checked={Boolean(page.useForAds)} disabled={Boolean(pages.busy)} onChange={(e) => pages.setUse(page.userId, e.target.checked)} />
+              use for new ads
+            </label>
+          )}
+          {page.leadsError && <span className="text-amber-700">{page.leadsError}</span>}
+          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.check(page.userId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === page.userId ? 'Checking…' : 'Check again'}</button>
+        </>
+      ) : <span className="text-slate-500">none</span>}
+      {note && <span className={`w-full ${willUse || (created && c.metaPage?.id) ? 'text-green-700' : 'text-slate-600'}`}>{note}</span>}
+      {page?.status === 'needs_assign' && (
+        <p className="w-full text-red-700">
+          Business settings → Accounts → <b>Pages</b> → {page.name || 'this Page'} (shared by a partner) → <b>Assign people / System users</b> → the system user behind META_ADS_ACCESS_TOKEN → <b>Full control</b> → then "Check again".
+        </p>
+      )}
+    </div>
+  );
+};
+
+// HomeFeet's Business ID, and Pages of builders with no campaign in this list.
+const BuilderPagesPanel: React.FC<{ businessId: string; rows: BuilderPageRow[]; campaigns: Campaign[]; pages: PageActions }> = ({ businessId, rows, campaigns, pages }) => {
+  const withCampaign = new Set(campaigns.map((c) => c.ownerUserId));
+  const others = rows.filter((r) => !withCampaign.has(r.userId));
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="font-bold text-slate-900">Builders' Facebook Pages</p>
-        {waiting > 0 && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">{waiting} to assign</span>}
-        <span className="text-xs text-slate-500">Ads in the HomeFeet account run under these Pages (builder's name &amp; logo).</span>
-      </div>
+      <p className="font-bold text-slate-900">Builders' Facebook Pages <span className="text-xs font-normal text-slate-500">shown under each builder's campaign below</span></p>
       {businessId
         ? <p className="mt-1 text-xs text-slate-700">HomeFeet Business ID (builders share their Page with this): <b className="font-mono">{businessId}</b></p>
         : <p className="mt-1 text-xs font-semibold text-amber-700">Could not read HomeFeet's Business ID from the ad account. Set META_BUSINESS_ID on Render (Meta Business settings → Business info).</p>}
-      {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
-      {rows.length === 0
-        ? <p className="mt-2 text-xs text-slate-500">No builder has added a Page yet (they do it in Dashboard → Ad Campaigns).</p>
-        : (
-          <div className="mt-2 divide-y divide-slate-100">
-            {rows.map((r) => (
-              <div key={r.userId} className="flex flex-wrap items-center gap-2 py-2 text-xs">
-                <b className="text-slate-900">{r.owner?.builderCompanyName || [r.owner?.firstName, r.owner?.lastName].filter(Boolean).join(' ') || 'User'}</b>
-                <span className="text-slate-500">{r.owner?.phone}</span>
-                <span>→ {r.link ? <a href={r.link} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">{r.name || r.pageId}</a> : (r.name || r.input)}{r.pageId ? ` (${r.pageId})` : ''}</span>
-                <span className={`rounded-full px-2 py-0.5 font-bold ${PAGE_CLS[r.status] || 'bg-slate-100'}`}>{PAGE_LABEL[r.status] || r.status}</span>
-                {r.status === 'shared' && !r.useForAds && <span className="text-slate-500">(builder switched it off)</span>}
-                {r.leadsError && <span className="text-amber-700">{r.leadsError}</span>}
-                <button type="button" disabled={Boolean(busy)} onClick={() => check(r.userId)} className="ml-auto font-semibold text-teal-700 hover:underline disabled:opacity-50">{busy === r.userId ? 'Checking…' : 'Check again'}</button>
-                {r.status === 'needs_assign' && (
-                  <p className="w-full text-red-700">
-                    Business settings → Accounts → <b>Pages</b> → {r.name || 'this Page'} (shared by a partner) → <b>Assign people / System users</b> → the system user behind META_ADS_ACCESS_TOKEN → turn on <b>Ads</b> and <b>Leads</b> → then "Check again".
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+      {others.length > 0 && (
+        <div className="mt-2 divide-y divide-slate-100">
+          <p className="text-xs text-slate-500">Builders with a Page but no campaign here:</p>
+          {others.map((r) => (
+            <div key={r.userId} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+              <b className="text-slate-900">{r.owner?.builderCompanyName || [r.owner?.firstName, r.owner?.lastName].filter(Boolean).join(' ') || 'User'}</b>
+              <span className="text-slate-500">{r.owner?.phone}</span>
+              <span>→ {r.name || r.pageId || r.input}{r.pageId && r.name ? ` (${r.pageId})` : ''}</span>
+              <span className={`rounded-full px-2 py-0.5 font-bold ${PAGE_CLS[r.status] || 'bg-slate-100'}`}>{PAGE_LABEL[r.status] || r.status}</span>
+              <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.check(r.userId)} className="ml-auto font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === r.userId ? 'Checking…' : 'Check again'}</button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -408,6 +425,23 @@ const AdminAdCampaigns: React.FC = () => {
   const [filter, setFilter] = useState('all');
   const [error, setError] = useState('');
   const [showSetup, setShowSetup] = useState(false);
+  const [pageRows, setPageRows] = useState<BuilderPageRow[]>([]);
+  const [businessId, setBusinessId] = useState('');
+  const [pageBusy, setPageBusy] = useState('');
+  const loadPages = async () => {
+    try { const d = await call('/builder-pages'); setPageRows(d.pages || []); setBusinessId(d.businessId || ''); } catch (err: any) { setError(err.message); }
+  };
+  useEffect(() => { loadPages(); }, []);
+  const pageAction = (userId: string, fn: () => Promise<unknown>) => {
+    setPageBusy(userId);
+    fn().then(loadPages).catch((err: any) => setError(err.message)).finally(() => setPageBusy(''));
+  };
+  const pages: PageActions = {
+    busy: pageBusy,
+    check: (userId) => pageAction(userId, () => call(`/builder-pages/${userId}/check`, 'POST')),
+    setUse: (userId, on) => pageAction(userId, () => call(`/builder-pages/${userId}/use`, 'POST', { useForAds: on }))
+  };
+  const pageOf = Object.fromEntries(pageRows.map((r) => [r.userId, r]));
   const load = async () => {
     try {
       const [s, c] = await Promise.all([call('/setup'), call(`?status=${filter}`)]);
@@ -450,11 +484,11 @@ const AdminAdCampaigns: React.FC = () => {
         </div>
       )}
 
-      <BuilderPagesPanel />
+      <BuilderPagesPanel businessId={businessId} rows={pageRows} campaigns={campaigns || []} pages={pages} />
 
       {!campaigns ? <p className="text-sm text-slate-500">Loading…</p>
         : campaigns.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">No campaign requests yet. Builders request them with "Promote" on their projects.</p>
-        : campaigns.map((c) => <CampaignRow key={c._id} c={c} onChanged={load} pricing={setup?.pricing} />)}
+        : campaigns.map((c) => <CampaignRow key={c._id} c={c} onChanged={() => { load(); loadPages(); }} pricing={setup?.pricing} page={pageOf[c.ownerUserId]} pages={pages} />)}
     </div>
   );
 };

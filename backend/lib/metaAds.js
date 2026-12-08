@@ -114,7 +114,14 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
   const ids = {};
   ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
   // Launched again with an existing form: use it; otherwise make a new one.
-  ids.formId = campaign.meta?.formId ? await checkLeadForm(campaign.meta.formId, pageId, token) : await createLeadForm(pageId, token, campaign, property);
+  // A form of another Page (launched again under the builder's own Page) cannot
+  // be used: make a new form on this Page.
+  ids.formId = campaign.meta?.formId
+    ? await checkLeadForm(campaign.meta.formId, pageId, token).catch((err) => {
+      if (/belongs to another Facebook Page/.test(err.message)) return createLeadForm(pageId, token, campaign, property);
+      throw err;
+    })
+    : await createLeadForm(pageId, token, campaign, property);
   // Make sure this Page sends its form entries to HomeFeet (instant leads).
   await subscribePageToLeads(pageId, token).catch((err) => console.error('[meta] page leads subscribe:', err.message));
   ids.campaignId = (await call('POST', `${act}/campaigns`, {

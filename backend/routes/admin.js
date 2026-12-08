@@ -793,6 +793,17 @@ router.post('/ad-campaigns/builder-pages/:userId/check', isAdmin, async (req, re
     res.json({ page: await builderPage.checkPage(doc) });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+// Switch the builder's Page on/off for their next campaigns (same as the builder's checkbox).
+router.post('/ad-campaigns/builder-pages/:userId/use', isAdmin, async (req, res) => {
+  try {
+    const builderPage = require('../lib/builderPage');
+    const doc = await builderPage.getPage(req.params.userId);
+    if (!doc) return res.status(404).json({ error: 'Not found' });
+    doc.useForAds = Boolean(req.body?.useForAds);
+    await doc.save();
+    res.json({ page: builderPage.publicPage(doc) });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 // Continue the SAME campaign for { days } more (after Facebook funds ran out, or it ended).
 router.post('/ad-campaigns/:id/continue', isAdmin, adCampaignAction((c, b) => adCampaigns.continueCampaign(c, { days: b.days, reason: b.reason, by: 'admin' })));
 router.post('/ad-campaigns/:id/reject', isAdmin, adCampaignAction(async (c, b) => ({ campaign: await adCampaigns.rejectCampaign(c, b.reason) })));
