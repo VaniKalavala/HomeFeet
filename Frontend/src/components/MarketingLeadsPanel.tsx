@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, CalendarDays, Mail, MessageCircle, MessageSquareText, Pencil, Phone, Search, StickyNote, Trash2 } from 'lucide-react';
+import { BellRing, CalendarDays, Handshake, Mail, MapPinned, MessageCircle, MessageSquareText, Pencil, Phone, PhoneCall, Search, Sparkles, StickyNote, ThumbsDown, Trash2, Trophy, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { LeadWhatsAppThread } from './WhatsAppConversations';
 
@@ -21,6 +21,18 @@ const CRM_STAGE_STYLES: Record<string, string> = {
   won: 'border-green-300 bg-green-100 text-green-700',
   lost: 'border-red-300 bg-red-100 text-red-700'
 };
+
+// Colour cards on top of Marketing Leads: one per stage (click = filter).
+const STAGE_CARDS: { key: string; label: string; icon: React.ElementType; cls: string }[] = [
+  { key: 'all', label: 'All Leads', icon: Users, cls: 'from-slate-600 to-slate-800' },
+  { key: 'new', label: 'Fresh Leads', icon: Sparkles, cls: 'from-pink-500 to-rose-500' },
+  { key: 'contacted', label: 'Contacted', icon: PhoneCall, cls: 'from-amber-400 to-orange-500' },
+  { key: 'due', label: 'Follow-ups Due', icon: BellRing, cls: 'from-sky-500 to-blue-600' },
+  { key: 'site_visit', label: 'Site Visit', icon: MapPinned, cls: 'from-fuchsia-500 to-purple-600' },
+  { key: 'negotiation', label: 'Negotiation', icon: Handshake, cls: 'from-violet-500 to-indigo-600' },
+  { key: 'won', label: 'Deal Closed', icon: Trophy, cls: 'from-emerald-500 to-green-600' },
+  { key: 'lost', label: 'Not Interested', icon: ThumbsDown, cls: 'from-slate-400 to-slate-500' }
+];
 
 const isFollowUpDue = (lead: MarketingLead) =>
   Boolean(lead.nextFollowUpAt) && new Date(lead.nextFollowUpAt!) <= new Date();
@@ -239,7 +251,8 @@ const MarketingLeadsPanel: React.FC<Props> = ({
       }).length,
       repeated: scoped.filter((l) => l.isRepeated).length,
       due: scoped.filter(isFollowUpDue).length,
-      won: scoped.filter((l) => l.crmStage === 'won').length
+      won: scoped.filter((l) => l.crmStage === 'won').length,
+      byStage: scoped.reduce<Record<string, number>>((m, l) => { const k = l.crmStage || 'new'; m[k] = (m[k] || 0) + 1; return m; }, {})
     };
   }, [leads, projectFilter]);
 
@@ -333,17 +346,37 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-2 text-center sm:grid-cols-6">
-          {[
-            ['Total', stats.total], ['Today', stats.today], ['Last 7 days', stats.week],
-            ['Repeated', stats.repeated], ['Follow-ups due', stats.due], ['Deal Closed', stats.won]
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-lg bg-slate-50 px-2 py-2">
-              <p className="text-xl font-black text-slate-900">{value}</p>
-              <p className="text-xs font-semibold text-slate-500">{label}</p>
-            </div>
-          ))}
+        <div className="mt-2 flex flex-wrap gap-x-4 text-xs font-semibold text-slate-500">
+          <span>Today <b className="text-slate-900">{stats.today}</b></span>
+          <span>Last 7 days <b className="text-slate-900">{stats.week}</b></span>
+          <span>Repeated <b className="text-slate-900">{stats.repeated}</b></span>
         </div>
+      </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {STAGE_CARDS.map((card) => {
+          const Icon = card.icon;
+          const value = card.key === 'all' ? stats.total : card.key === 'due' ? stats.due : (stats.byStage[card.key] || 0);
+          const active = card.key === 'due' ? dueOnly : card.key === 'all' ? (stageFilter === 'all' && !dueOnly) : stageFilter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => {
+                if (card.key === 'due') { setDueOnly(!dueOnly); return; }
+                setDueOnly(false);
+                setStageFilter(card.key === 'all' || stageFilter === card.key ? 'all' : card.key);
+              }}
+              aria-pressed={active}
+              className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${card.cls} p-4 text-left text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-4 ring-offset-2 ring-slate-900/30' : ''}`}
+            >
+              <p className="text-3xl font-black leading-none">{value}</p>
+              <div className="my-2 h-0.5 w-2/3 rounded bg-white/60" />
+              <p className="text-sm font-bold">{card.label}</p>
+              <Icon className="absolute right-3 top-1/2 h-10 w-10 -translate-y-1/2 text-white/40" />
+            </button>
+          );
+        })}
       </div>
 
       {groups.length === 0 ? (
