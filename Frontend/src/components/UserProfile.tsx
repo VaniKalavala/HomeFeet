@@ -28,6 +28,26 @@ const UserProfile: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneMessage, setPhoneMessage] = useState('');
+  // A builder's employee: their team role, not "Owner".
+  const [team, setTeam] = useState<{ roleLabel: string; builderName: string } | null>(() => {
+    try {
+      const w = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
+      return w?.isTeamMember ? { roleLabel: w.roleLabel, builderName: w.builderName } : null;
+    } catch { return null; }
+  });
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch(`${API_BASE}/my-workspace`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const w = data?.workspace;
+        if (!w) return;
+        setTeam(w.isTeamMember ? { roleLabel: w.roleLabel, builderName: w.builderName } : null);
+        try { localStorage.setItem(`workspace:${localStorage.getItem('phone') || ''}`, JSON.stringify(w)); } catch { /* ignore */ }
+      })
+      .catch(() => {});
+  }, []);
 
   const languageOptions = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Marathi', 'Bengali', 'Urdu', 'Gujarati', 'Malayalam'];
   const specializationOptions = ['Apartment', 'Villa', 'Plot', 'Commercial Space', 'Independent House'];
@@ -163,7 +183,7 @@ const UserProfile: React.FC = () => {
     { icon: User, label: 'Name', value: name },
     { icon: Mail, label: 'Email', value: email },
     { icon: Phone, label: 'Phone', value: phone },
-    { icon: Building2, label: 'Account Type', value: accountType },
+    { icon: Building2, label: 'Account Type', value: team ? `${team.roleLabel} · ${team.builderName} team` : accountType },
   ];
 
   return (
@@ -266,7 +286,9 @@ const UserProfile: React.FC = () => {
             </div>
             <h2 className="text-xl font-black text-slate-950">Trust Status</h2>
             <p className="mt-3 text-sm leading-7 text-slate-600">
-              {accountType === 'builder'
+              {team
+                ? `Team member: you work for ${team.builderName} as ${team.roleLabel}. Your leads and tasks are in Dashboard → Marketing Leads and Direct Leads.`
+                : accountType === 'builder'
                 ? `Builder verification status: ${builderStatus}. Plan: ${builderPlan === 'none' ? `Free access (${freeRemaining} owner contacts left)` : builderPlan.replace('_', ' ')}.`
                 : accountType === 'mediator'
                   ? `Agent (Mediator) plan: ${builderPlan === 'none' ? 'Free summary access. Paid membership unlocks other complete listings.' : builderPlan.replace('_', ' ')}.`
