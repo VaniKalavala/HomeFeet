@@ -92,7 +92,16 @@ const checkPage = async (doc) => {
     return doc;
   }
   const { usable, shared } = await homefeetPages(token);
-  const page = usable.find((p) => matches(p, want));
+  let page = usable.find((p) => matches(p, want));
+  if (!page && !shared.some((p) => matches(p, want)) && (want.id || want.username)) {
+    // New-style Pages have a profile id (in profile.php?id= links) that differs
+    // from the Page id Business settings shows: ask Facebook which Page it is.
+    const real = await metaAds.call('GET', want.id || want.username, { fields: 'id,name' }, token).catch(() => null);
+    if (real?.id && String(real.id) !== want.id) {
+      want.id = String(real.id);
+      page = usable.find((p) => matches(p, want));
+    }
+  }
   const sharedOnly = !page && shared.find((p) => matches(p, want));
   const found = page || sharedOnly;
   if (found) {
