@@ -36,6 +36,7 @@ export type AdCampaign = {
   links?: { meta?: string; metaAd?: string; metaBilling?: string; google?: string };
   extensions?: { at?: string; days?: number; by?: string }[];
   metaPage?: { id?: string; name?: string };
+  budget?: Budget | null;
   leadCount: number;
   createdAt: string;
 };
@@ -67,7 +68,8 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   ended: { label: 'Ended', cls: 'bg-slate-100 text-slate-600' },
   rejected: { label: 'Not approved', cls: 'bg-red-100 text-red-700' }
 };
-const rupees = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const rupees = (n: number) => `${(n || 0) < 0 ? '-' : ''}₹${Math.abs(Math.round(n || 0)).toLocaleString('en-IN')}`;
+type Budget = { paid: number; spent: number; left: number; usedPercent: number | null; dailyBudget: number; daysLeft: number; needed: number; daysCovered: number | null; shortfall: number };
 const day = (v?: string) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
 const api = async (path: string, method = 'GET', body?: object) => {
@@ -924,6 +926,33 @@ const MEDIA_NOTE_CLS: Record<string, string> = {
   saved: 'text-slate-600', applying: 'text-blue-700', updated: 'text-green-700', needs_admin: 'text-amber-700', failed: 'text-amber-700'
 };
 
+
+// "Your ad money": paid ad budget vs what Facebook/Google spent so far.
+const BudgetBar: React.FC<{ b: Budget; live: boolean; endDate?: string | null }> = ({ b, live, endDate }) => {
+  const used = Math.min(100, b.usedPercent ?? 0);
+  const over = b.left < 0;
+  return (
+    <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <span className="font-bold text-slate-800">Your ad money</span>
+        <span>Paid for ads <b>{rupees(b.paid)}</b></span>
+        <span>Spent <b>{rupees(b.spent)}</b></span>
+        <span>Left <b className={over ? 'text-slate-900' : 'text-green-700'}>{rupees(Math.max(0, b.left))}</b></span>
+        {live && !over && b.daysCovered != null && <span className="text-slate-500">≈ {Math.floor(b.daysCovered)} more day{Math.floor(b.daysCovered) === 1 ? '' : 's'} of ads</span>}
+      </div>
+      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+        <div className={`h-full ${used >= 90 ? 'bg-amber-500' : 'bg-teal-600'}`} style={{ width: `${used}%` }} />
+      </div>
+      {over && <p className="mt-1 text-slate-600">Your paid ad budget is fully used.</p>}
+      {live && b.shortfall > 0 && (
+        <p className="mt-1 font-semibold text-amber-800">
+          To keep ads running{endDate ? ` till ${new Date(endDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` : ''}, add about {rupees(b.shortfall)} with "Add funds / Extend days".
+        </p>
+      )}
+    </div>
+  );
+};
+
 const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; refreshKey?: number }> = ({ onOpenLeads, refreshKey }) => {
   const [campaigns, setCampaigns] = useState<AdCampaign[] | null>(null);
   const [cfg, setCfg] = useState<AdsConfig | null>(null);
@@ -1041,6 +1070,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                   </div>
                 ))}
               </div>
+              {c.budget && c.budget.paid > 0 && <BudgetBar b={c.budget} live={c.status === 'live'} endDate={c.endDate} />}
               {c.platforms.some((p) => c[p].error) && (
                 <p className="mt-1 text-xs text-amber-700">{c.platforms.filter((p) => c[p].error).map((p) => `${PLATFORM_LABEL[p]}: ${c[p].error}`).join(' · ')}</p>
               )}

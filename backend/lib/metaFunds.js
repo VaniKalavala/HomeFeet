@@ -4,6 +4,7 @@
 const AdCampaign = require('../models/AdCampaign');
 const { metaManaged, env } = require('./adsConfig');
 const metaAds = require('./metaAds');
+const User = require('../models/User');
 
 const DAY = 24 * 3600 * 1000;
 
@@ -46,7 +47,7 @@ const readAccount = async () => {
 const fundsSummary = async (now = new Date()) => {
   const gstPercent = Number(env('META_GST_PERCENT', '18')) || 0;
   const campaigns = await AdCampaign.find({ mode: 'managed', platforms: 'meta' })
-    .select('projectName status dailyBudget platforms endDate pricing payment meta history').lean();
+    .select('projectName ownerUserId mode status dailyBudget platforms startDate endDate pricing payment meta google history').lean();
 
   // Live Facebook campaigns in HomeFeet's account: what they still need.
   const live = campaigns
@@ -66,6 +67,15 @@ const fundsSummary = async (now = new Date()) => {
   const receivedForMeta = paid.reduce((t, c) => t + (c.payment?.status === 'paid' ? metaShare(c) : 0), 0);
   const spentOnMeta = campaigns.reduce((t, c) => t + (c.meta?.spend || 0) + (c.history || []).reduce((h, r) => h + (r.meta?.spend || 0), 0), 0);
 
+  // Project-wise: each campaign's paid ad money vs spend (same as the builder sees).
+  const { budgetOf } = require('./adCampaigns');
+  const owners = await User.find({ _id: { $in: [...new Set(campaigns.map((c) => c.ownerUserId))] } }).select('firstName lastName builderCompanyName').lean().catch(() => []);
+  const ownerName = Object.fromEntries(owners.map((u) => [String(u._id), u.builderCompanyName || [u.firstName, u.lastName].filter(Boolean).join(' ')]));
+  const projects = campaigns
+    .filter((c) => c.status !== 'rejected' && c.status !== 'awaiting_payment')
+    .map((c) => ({ id: String(c._id), projectName: c.projectName, owner: ownerName[c.ownerUserId] || '', status: c.status, endDate: c.endDate, ...budgetOf(c, now) }))
+    .sort((a, b) => (a.status === 'live' ? 0 : 1) - (b.status === 'live' ? 0 : 1));
+
   const account = await readAccount();
   const available = account.available;
   const daysCovered = available != null && perDay > 0 ? available / withGst(perDay) : null;
@@ -79,7 +89,7 @@ const fundsSummary = async (now = new Date()) => {
   else if (live.length && topUp > 0) { level = 'amber'; message = 'Enough for now, but not till all live campaigns end.'; }
 
   return {
-    account, gstPercent, level, message,
+    account, gstPercent, level, message, projects,
     live, perDay, perDayWithGst: withGst(perDay),
     neededTillEnd, neededTillEndWithGst: withGst(neededTillEnd),
     daysCovered, topUp,

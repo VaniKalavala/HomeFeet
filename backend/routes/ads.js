@@ -129,7 +129,7 @@ router.post('/plan/webhook', async (req, res) => {
 router.get('/campaigns', requireUser, async (req, res) => {
   try {
     const list = await ads.withAdLinks(await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean());
-    res.json({ campaigns: list.map((c) => (c.mode === 'own_account' ? c : { ...c, links: {} })) });
+    res.json({ campaigns: list.map((c) => (c.mode === 'own_account' ? c : { ...c, links: {}, budget: ads.budgetOf(c) })) });
   } catch (err) { send(res, err); }
 });
 

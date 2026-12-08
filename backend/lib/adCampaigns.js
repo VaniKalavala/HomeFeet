@@ -73,6 +73,28 @@ const credsFor = async (campaign, platform) => {
 
 // Links to open each created campaign in Ads Manager / Google Ads.
 // campaigns: plain objects (lean). Returns them with a links field.
+// Per-campaign ad money (HomeFeet-account campaigns): what the builder paid
+// for ads, what Facebook/Google spent (all runs), what is left, and whether
+// it covers the days still to run. Amounts without GST, like Meta's spend.
+const budgetOf = (c, now = new Date()) => {
+  if (c.mode === 'own_account') return null;
+  const paid = c.payment?.status === 'paid' ? (c.pricing?.adBudget || 0) : 0;
+  const spentOf = (r) => (c.platforms || []).reduce((t, p) => t + (r?.[p]?.spend || 0), 0);
+  const spent = spentOf(c) + (c.history || []).reduce((t, h) => t + spentOf(h), 0);
+  const running = c.status === 'live';
+  const daysLeft = running && c.endDate ? Math.max(0, Math.ceil((new Date(c.endDate) - now) / DAY_MS)) : 0;
+  const needed = (c.dailyBudget || 0) * daysLeft;
+  const left = paid - spent;
+  return {
+    paid: Math.round(paid), spent: Math.round(spent), left: Math.round(left),
+    usedPercent: paid ? Math.round((spent / paid) * 100) : null,
+    dailyBudget: c.dailyBudget || 0, daysLeft, needed: Math.round(needed),
+    // Paid money still unspent covers this many more days of ads.
+    daysCovered: c.dailyBudget ? Math.max(0, left) / c.dailyBudget : null,
+    shortfall: running ? Math.round(Math.max(0, needed - Math.max(0, left))) : 0
+  };
+};
+
 const withAdLinks = async (campaigns) => {
   const own = campaigns.filter((c) => c.mode === 'own_account');
   const conns = own.length ? await AdConnection.find({ userId: { $in: [...new Set(own.map((c) => c.ownerUserId))] } }).lean() : [];
@@ -665,6 +687,7 @@ const endCampaign = async (campaign) => {
 };
 
 module.exports = {
+  budgetOf,
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
   syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign,
   continueCampaign, extensionQuote, createExtensionOrder, verifyExtensionPayment

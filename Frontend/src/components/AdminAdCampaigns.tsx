@@ -34,7 +34,7 @@ const STATUS_CLS: Record<string, string> = {
   awaiting_payment: 'bg-amber-100 text-amber-800', in_review: 'bg-blue-100 text-blue-800', live: 'bg-green-100 text-green-800',
   paused: 'bg-slate-200 text-slate-700', ended: 'bg-slate-100 text-slate-600', rejected: 'bg-red-100 text-red-700'
 };
-const rupees = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const rupees = (n: number) => `${(n || 0) < 0 ? '-' : ''}₹${Math.abs(Math.round(n || 0)).toLocaleString('en-IN')}`;
 const day = (v?: string) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
 
 const call = async (path: string, method = 'GET', body?: object) => {
@@ -287,6 +287,7 @@ type MetaFunds = {
   live: { id: string; projectName: string; perDay: number; daysLeft: number; needed: number }[];
   perDay: number; perDayWithGst: number; neededTillEnd: number; neededTillEndWithGst: number;
   daysCovered: number | null; topUp: number | null; receivedForMeta: number; spentOnMeta: number; unspent: number;
+  projects?: { id: string; projectName: string; owner: string; status: string; endDate?: string; paid: number; spent: number; left: number; daysLeft: number; needed: number; shortfall: number }[];
 };
 const LEVEL_CLS: Record<string, string> = {
   red: 'border-red-300 bg-red-50', amber: 'border-amber-300 bg-amber-50', ok: 'border-slate-200 bg-white', unknown: 'border-slate-200 bg-white'
@@ -326,6 +327,35 @@ const MetaFundsPanel: React.FC = () => {
         {row('Meta spent on these campaigns', rupees(f.spentOnMeta), 'as last synced')}
         {row('Builder money not yet spent on Meta', rupees(f.unspent))}
       </div>
+      {(f.projects || []).length > 0 && (
+        <div className="mt-3 overflow-x-auto">
+          <p className="mb-1 text-xs font-bold text-slate-800">Project-wise <span className="font-normal text-slate-500">(each builder sees their own row on their campaign card)</span></p>
+          <table className="w-full text-left text-xs">
+            <thead className="text-slate-500">
+              <tr>{['Project', 'Builder / owner', 'Status', 'Paid for ads', 'Spent', 'Left', 'Days left', 'Needs till end', ''].map((h) => <th key={h} className="py-1 pr-3 font-semibold">{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {f.projects!.map((p) => (
+                <tr key={p.id} className="border-t border-slate-200">
+                  <td className="py-1 pr-3 font-semibold text-slate-900">{p.projectName}</td>
+                  <td className="py-1 pr-3">{p.owner}</td>
+                  <td className="py-1 pr-3">{p.status.replace('_', ' ')}</td>
+                  <td className="py-1 pr-3">{rupees(p.paid)}</td>
+                  <td className="py-1 pr-3">{rupees(p.spent)}</td>
+                  <td className={`py-1 pr-3 font-semibold ${p.left < 0 ? 'text-red-700' : 'text-green-700'}`}>{rupees(p.left)}</td>
+                  <td className="py-1 pr-3">{p.status === 'live' ? p.daysLeft : '–'}</td>
+                  <td className="py-1 pr-3">{p.status === 'live' ? rupees(p.needed) : '–'}</td>
+                  <td className="py-1 pr-3">
+                    {p.left < 0 ? <span className="font-semibold text-red-700">HomeFeet paid {rupees(-p.left)} extra</span>
+                      : p.shortfall > 0 ? <span className="font-semibold text-amber-800">short {rupees(p.shortfall)}</span>
+                      : p.status === 'live' ? <span className="text-green-700">covered</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };
