@@ -328,7 +328,7 @@ const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: Pag
       ) : (
         <>
           <span className="text-slate-500">none</span>
-          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.save(c.ownerUserId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === c.ownerUserId ? 'Checking…' : '+ Add builder's Page'}</button>
+          <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.save(c.ownerUserId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === c.ownerUserId ? 'Checking…' : "+ Add builder's Page"}</button>
         </>
       )}
       {note && <span className={`w-full ${willUse || (created && c.metaPage?.id) ? 'text-green-700' : 'text-slate-600'}`}>{note}</span>}
