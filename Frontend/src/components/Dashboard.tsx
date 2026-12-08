@@ -103,7 +103,15 @@ const Dashboard: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
-    () => (new URLSearchParams(window.location.search).get('adsConnect') ? 'adCampaigns' : 'posted')
+    () => {
+      if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
+      // A builder's team member (remembered on this device) starts on Marketing Leads.
+      try {
+        const cached = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
+        if (cached?.isTeamMember) return 'marketingLeads';
+      } catch { /* ignore */ }
+      return 'posted';
+    }
   );
   // "Promote" form for a project, and a counter to reload the campaigns list.
   const [promotePropertyId, setPromotePropertyId] = useState('');
@@ -175,7 +183,26 @@ const Dashboard: React.FC = () => {
   const [marketingProjects, setMarketingProjects] = useState<MarketingProject[]>([]);
   const [marketingLeads, setMarketingLeads] = useState<MarketingLead[]>([]);
   // Builder team: who is working (builder or employee) and who leads can be assigned to.
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  // Remembered per phone on this device, so a team member never sees the
+  // builder's tabs while the page loads.
+  const workspaceKey = `workspace:${localStorage.getItem('phone') || ''}`;
+  const [workspace, setWorkspaceState] = useState<Workspace | null>(() => {
+    try { return JSON.parse(localStorage.getItem(workspaceKey) || 'null'); } catch { return null; }
+  });
+  const [workspaceReady, setWorkspaceReady] = useState(() => Boolean(localStorage.getItem(workspaceKey)));
+  const setWorkspace = (w: Workspace) => {
+    setWorkspaceState(w);
+    setWorkspaceReady(true);
+    try { localStorage.setItem(workspaceKey, JSON.stringify(w)); } catch { /* ignore */ }
+  };
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { setWorkspaceReady(true); return; }
+    fetch(`${API_BASE}/my-workspace`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data?.workspace) setWorkspace(data.workspace); else setWorkspaceReady(true); })
+      .catch(() => setWorkspaceReady(true));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const isTeamMember = Boolean(workspace?.isTeamMember);
   const [loadingMarketingLeads, setLoadingMarketingLeads] = useState(true);
@@ -864,6 +891,14 @@ const Dashboard: React.FC = () => {
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8">
         <ListingsSidebar activePage="dashboard" flush />
         <main className="min-w-0 flex-1">
+          {!workspaceReady ? (
+            <div className="space-y-4" aria-busy="true">
+              <div className="flex gap-4 border-b border-slate-200 pb-3">
+                {[0, 1, 2].map((i) => <div key={i} className="h-5 w-32 animate-pulse rounded bg-slate-200" />)}
+              </div>
+              <div className="h-40 animate-pulse rounded-lg bg-slate-100" />
+            </div>
+          ) : (<>
           {isTeamMember && workspace && (
             <div className="mb-3 rounded-lg bg-teal-50 px-4 py-2 text-sm text-teal-900 ring-1 ring-teal-200">
               Working for <b>{workspace.builderName}</b> as <b>{workspace.roleLabel}</b>
@@ -1922,6 +1957,7 @@ const Dashboard: React.FC = () => {
               </div>
             </div>
           )}
+          </>)}
         </main>
       </div>
 
