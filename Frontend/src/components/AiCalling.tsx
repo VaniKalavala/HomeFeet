@@ -320,6 +320,19 @@ export const AdminAiCallingPanel: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState('');
   const [topUp, setTopUp] = useState<Record<string, { minutes: string; amount: string; note: string }>>({});
+  const [testPhone, setTestPhone] = useState('');
+  const [testLang, setTestLang] = useState('Telugu');
+  const [test, setTest] = useState<{ ok: boolean; message: string; results: { label: string; ok: boolean; detail: string }[] } | null>(null);
+  const runTest = async () => {
+    if (!window.confirm(`Sarvam will call ${testPhone} (your own phone) to test the setup. Continue?`)) return;
+    setBusy('test'); setTest(null);
+    try {
+      const res = await fetch(`${API_BASE}/admin/ai-calling/test`, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ phone: testPhone, language: testLang }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Test failed');
+      setTest(d);
+    } catch (err: any) { alert(err.message); } finally { setBusy(''); }
+  };
   const load = async () => {
     try {
       const res = await fetch(`${API_BASE}/admin/ai-calling`, { headers: authHeaders() });
@@ -352,6 +365,26 @@ export const AdminAiCallingPanel: React.FC = () => {
           </>
         ) : <p className="font-bold">✓ Sarvam is set up. AI calls will run for the builders switched on below.</p>}
         <p className="mt-2 text-xs">Webhook for the Sarvam agent: <span className="break-all font-mono">{data.webhookUrl}</span> (use the real key from Render).</p>
+      </div>
+
+      <div className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-violet-900">Test setup - call my own phone:</span>
+          <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="your mobile" className="w-40 rounded border border-slate-200 px-2 py-1" />
+          <select value={testLang} onChange={(e) => setTestLang(e.target.value)} className="rounded border border-slate-200 px-2 py-1">
+            {['Telugu', 'English', 'Hindi'].map((l) => <option key={l}>{l}</option>)}
+          </select>
+          <button type="button" disabled={busy === 'test' || testPhone.replace(/\D/g, '').length < 10} onClick={runTest}
+            className="rounded bg-violet-600 px-3 py-1 font-semibold text-white hover:bg-violet-700 disabled:opacity-50">{busy === 'test' ? 'Testing…' : 'Test call'}</button>
+        </div>
+        {test && (
+          <div className="mt-2 space-y-1">
+            <p className={`font-bold ${test.ok ? 'text-green-700' : 'text-red-700'}`}>{test.message}</p>
+            {test.results.map((r) => (
+              <p key={r.label} className="text-xs"><span className={r.ok ? 'text-green-700' : 'text-red-600'}>{r.ok ? '✓' : '✗'}</span> <b>{r.label}</b>: {r.detail}</p>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm">

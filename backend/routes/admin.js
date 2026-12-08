@@ -754,6 +754,10 @@ router.post('/ai-calling', isAdmin, async (req, res) => {
     res.json({ settings: aiCallsLib().publicSettings(s) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
+// POST /api/admin/ai-calling/test { phone, language? } - test call to the admin's own phone.
+router.post('/ai-calling/test', isAdmin, async (req, res) => {
+  try { res.json(await aiCallsLib().testSetup(req.body?.phone, aiCallsLib().LANGUAGES.includes(req.body?.language) ? req.body.language : 'Telugu')); } catch (err) { res.status(500).json({ error: err.message }); }
+});
 // PATCH /api/admin/ai-calling/:builderUserId  { enabled?, addMinutes?, amount?, note?, pricePerMinute?, maxAttempts? }
 router.patch('/ai-calling/:builderUserId', isAdmin, async (req, res) => {
   try {

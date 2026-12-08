@@ -114,6 +114,55 @@ const sarvamError = (data, raw) => {
   return String(raw || 'no details').replace(/\s+/g, ' ').slice(0, 300);
 };
 
+const outboundsUrl = (s) => `https://apps.sarvam.ai/api/outbounds/v1/orgs/${encodeURIComponent(s.orgId)}/workspaces/${encodeURIComponent(s.workspaceId)}/outbounds`;
+
+// Admin "Test setup": call the admin's own number with simpler and simpler
+// requests until Sarvam accepts one, to find which part it refuses.
+const testSetup = async (toPhone, language = 'Telugu') => {
+  const s = sarvam();
+  const missing = missingConfig();
+  if (missing.length) return { ok: false, results: [], message: `Missing on Render: ${missing.join(', ')}` };
+  const phone = toE164(toPhone);
+  if (!phone) return { ok: false, results: [], message: 'Enter a valid 10-digit Indian mobile number' };
+  const vars = {
+    customer_name: 'Test', project_name: 'Test Project', project_location: 'Hyderabad',
+    project_facts: '3 BHK homes; price 1 Cr onwards', builder_name: 'HomeFeet', language
+  };
+  const app = (extra = {}, agentPhone = s.agentPhone) => ({
+    app_id: s.appId, app_version: s.appVersion,
+    connection_config: { connection_id: s.connectionId, agent_phone_number: agentPhone }, ...extra
+  });
+  const noPlus = (p) => String(p).replace(/^\+/, '');
+  const variants = [
+    ['Full request (as used for leads)', { app_config: app({ agent_variables: vars, app_overrides: { initial_language_name: language } }), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
+    ['Without the language setting', { app_config: app({ agent_variables: vars }), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
+    ['Without the agent variables', { app_config: app(), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
+    ['Without the webhook', { app_config: app(), user_config: { user_phone_number: phone } }],
+    ['Phone numbers without +', { app_config: app({}, noPlus(s.agentPhone)), user_config: { user_phone_number: noPlus(phone) } }],
+    ['Customer number as 10 digits', { app_config: app(), user_config: { user_phone_number: phone.slice(-10) } }]
+  ];
+  const results = [];
+  for (const [label, body] of variants) {
+    try {
+      const res = await fetch(outboundsUrl(s), { method: 'POST', headers: { 'X-API-Key': s.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const raw = await res.text().catch(() => '');
+      let data = {};
+      try { data = JSON.parse(raw); } catch { /* not JSON */ }
+      if (res.ok && data.attempt_id) {
+        results.push({ label, ok: true, detail: `Accepted - your phone should ring (attempt ${data.attempt_id})` });
+        return { ok: true, results, message: label === variants[0][0] ? 'Setup is correct.' : `Sarvam accepted only: "${label}". The step before it shows what Sarvam refuses.` };
+      }
+      results.push({ label, ok: false, detail: `HTTP ${res.status}: ${sarvamError(data, raw)}`.slice(0, 400) });
+      if (res.status === 401 || res.status === 403 || res.status === 404) {
+        return { ok: false, results, message: res.status === 404 ? 'Org ID, Workspace ID or App ID is wrong (not found).' : 'The API key is wrong or has no access to this workspace.' };
+      }
+    } catch (err) {
+      results.push({ label, ok: false, detail: err.message });
+    }
+  }
+  return { ok: false, results, message: 'Sarvam refused every version. Check the App ID, App version (published?), Connection ID and agent phone number.' };
+};
+
 // Ask Sarvam to call. Returns the AiCall document.
 const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now = new Date() }) => {
   const s = sarvam();
@@ -142,7 +191,7 @@ const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now =
     webhook_config: { url: webhookUrl(), metadata: { callId: String(call._id), leadId: String(lead._id) } }
   };
   try {
-    const res = await fetch(`https://apps.sarvam.ai/api/outbounds/v1/orgs/${encodeURIComponent(s.orgId)}/workspaces/${encodeURIComponent(s.workspaceId)}/outbounds`, {
+    const res = await fetch(outboundsUrl(s), {
       method: 'POST',
       headers: { 'X-API-Key': s.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
@@ -376,5 +425,5 @@ const fetchRecording = async (call) => {
 
 module.exports = {
   LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
-  handleWebhook, runAiCallCycle, startAiCallScheduler, callLeadNow, publicSettings, fetchRecording, activeSettings
+  handleWebhook, runAiCallCycle, startAiCallScheduler, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
 };
