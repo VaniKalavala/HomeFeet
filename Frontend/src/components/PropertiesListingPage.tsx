@@ -651,6 +651,24 @@ const PropertiesListingPage: React.FC = () => {
     } : {});
   };
 
+  // Happening Projects slide sideways on their own; a touch or hover pauses them for a while.
+  const housingPicksPausedUntil = React.useRef(0);
+  const pauseHousingPicks = () => { housingPicksPausedUntil.current = Date.now() + 8000; };
+  useEffect(() => {
+    if (happeningProjects.length <= 1) return;
+    const interval = setInterval(() => {
+      if (Date.now() < housingPicksPausedUntil.current || document.hidden) return;
+      const container = housingPicksScrollRef.current;
+      const card = container?.firstElementChild as HTMLElement | null;
+      if (!container || !card || container.scrollWidth <= container.clientWidth + 10) return;
+      const gap = parseFloat(getComputedStyle(container).columnGap || '0') || 12;
+      const atEnd = container.scrollLeft + container.clientWidth >= container.scrollWidth - 10;
+      if (atEnd) container.scrollTo({ left: 0, behavior: 'smooth' });
+      else container.scrollBy({ left: card.offsetWidth + gap, behavior: 'smooth' });
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [happeningProjects]);
+
   const scrollHousingPicks = (direction: 1 | -1) => {
     const container = housingPicksScrollRef.current;
     const card = container?.firstElementChild as HTMLElement | null;
@@ -1849,6 +1867,10 @@ const PropertiesListingPage: React.FC = () => {
               <div className="relative mt-3">
                 <div
                   ref={housingPicksScrollRef}
+                  onPointerDown={pauseHousingPicks}
+                  onTouchStart={pauseHousingPicks}
+                  onMouseEnter={pauseHousingPicks}
+                  onWheel={pauseHousingPicks}
                   className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {happeningProjects.length === 0 ? (
