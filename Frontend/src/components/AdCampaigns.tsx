@@ -1031,7 +1031,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
           onSaved={(c) => { setEditingAd(null); setNotice(c?.mediaChange?.kind === 'text' && c.mediaChange.note ? c.mediaChange.note : 'Saved.'); load(); }} />
       )}
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[['Campaigns', campaigns.length], ['Leads received', totals.leads], ['Spend so far', rupees(totals.spend)], ['Cost per lead', totals.leads ? rupees(totals.spend / totals.leads) : '–']].map(([l, v]) => (
           <div key={String(l)} className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
             <p className="text-xl font-black text-slate-900">{v}</p>
@@ -1061,7 +1061,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
               {c.statusNote && <p className="mt-1 text-xs font-semibold text-red-700">{c.statusNote}</p>}
               <p className="mt-1 text-xs text-slate-600">{rupees(c.dailyBudget)}/day × {c.days} days · within {c.radiusKm} km · paid {rupees(c.pricing.total)}{c.payment.status === 'created' ? ' (not yet)' : ''}</p>
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-5">
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[['Leads in HomeFeet', c.leadCount], ['Spend', rupees(spend)], ['Shown', c.platforms.reduce((s, p) => s + (c[p].impressions || 0), 0).toLocaleString('en-IN')],
                   ['Clicks', c.platforms.reduce((s, p) => s + (c[p].clicks || 0), 0).toLocaleString('en-IN')], ['Cost per lead', c.leadCount ? rupees(spend / c.leadCount) : '–']].map(([l, v]) => (
                   <div key={String(l)} className="rounded-lg bg-slate-50 px-2 py-1.5">
