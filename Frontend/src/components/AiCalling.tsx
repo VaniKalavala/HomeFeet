@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, Pause, Play, PhoneCall, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import { AiCallingAnalytics, AiCallingImprove } from './AiCallingAnalytics';
 
 export interface LeadAiCall {
   state?: string; attempts?: number; lastAttemptAt?: string | null; nextAttemptAt?: string | null;
@@ -177,6 +178,7 @@ export const AiCallingPanel: React.FC = () => {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [openId, setOpenId] = useState('');
+  const [view, setView] = useState<'calls' | 'analytics' | 'improve'>('calls');
   const load = async () => {
     try {
       const res = await fetch(`${API_BASE}/my-ai-calling`, { headers: authHeaders() });
@@ -210,7 +212,7 @@ export const AiCallingPanel: React.FC = () => {
         </p>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
           <li>Every call is recorded, with a written summary on the lead</li>
-          <li>Site visits go straight to your Site Executive</li>
+          <li>Booked site visits get a confirmation call from your telecaller the evening before</li>
           <li>You only pay for minutes the AI actually talks</li>
         </ul>
         <p className="mt-4 rounded-md bg-violet-100 px-3 py-2 text-sm font-semibold text-violet-900">
@@ -222,8 +224,21 @@ export const AiCallingPanel: React.FC = () => {
   const st = data.last30Days.byStatus;
   const total = Object.values(st).reduce((a, b) => a + b, 0);
   const lowMinutes = (s.minutesBalance || 0) <= 30;
+  const tabs = (
+    <div className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 text-sm font-semibold [scrollbar-width:none]" role="tablist">
+      {([['calls', 'Calls & settings'], ['analytics', '📊 Analytics'], ['improve', '💡 Improve the AI']] as const).map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
+          className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-2 ${view === k ? 'bg-violet-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  if (view === 'analytics') return <div className="space-y-4">{tabs}<AiCallingAnalytics /></div>;
+  if (view === 'improve') return <div className="space-y-4">{tabs}<AiCallingImprove /></div>;
   return (
     <div className="space-y-4">
+      {tabs}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <div className={`rounded-xl p-4 text-white bg-gradient-to-br ${s.paused ? 'from-slate-400 to-slate-500' : (s.minutesBalance || 0) > 0 ? 'from-violet-500 to-indigo-600' : 'from-red-500 to-rose-600'}`}>
           <p className="text-xs font-semibold opacity-90">Status</p>

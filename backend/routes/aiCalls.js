@@ -80,6 +80,25 @@ router.get('/my-ai-calling', handle(async (_req, res, ws) => {
   });
 }));
 
+// GET /api/my-ai-calling/analytics?days=7|30|90 - charts + suggestions to improve the AI's conversation.
+router.get('/my-ai-calling/analytics', handle(async (req, res, ws) => {
+  if (!team.seesAll(ws)) throw httpError('Only the builder, admin or sales manager can see AI calling', 403);
+  const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const builderUserId = String(ws.builder._id);
+  const since = new Date(Date.now() - days * 24 * 3600 * 1000);
+  const [calls, settings] = await Promise.all([
+    AiCall.find({ builderUserId, startedAt: { $gte: since } })
+      .select('leadId attemptNo language status duration minutes outcome summary transcript startedAt')
+      .sort({ startedAt: -1 }).limit(5000).lean(),
+    AiCallSettings.findOne({ builderUserId }).lean()
+  ]);
+  const { analyze, SCRIPT_CHECKLIST } = require('../lib/aiCallAnalytics');
+  res.json({
+    ...analyze(calls, { days, startHour: settings?.startHour ?? 9, endHour: settings?.endHour ?? 21 }),
+    checklist: SCRIPT_CHECKLIST
+  });
+}));
+
 // PATCH /api/my-ai-calling { paused?, defaultLanguage?, startHour?, endHour? } - builder / team admin.
 router.patch('/my-ai-calling', handle(async (req, res, ws) => {
   if (!team.canManageTeam(ws)) throw httpError('Only the builder or a team admin can change AI calling', 403);
