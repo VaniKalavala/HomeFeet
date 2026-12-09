@@ -12,6 +12,7 @@
 // are created in Meta by HomeFeet itself (see leadTemplates.js); a message is
 // only sent once Meta has approved its template, so leads simply wait until
 // then.
+const { visitDayOf } = require('./visitConfirm');
 const Property = require('../models/Property');
 const User = require('../models/User');
 const MarketingLead = require('../models/MarketingLead');
@@ -347,7 +348,7 @@ const formatDay = (date) => new Date(date).toLocaleDateString('en-IN', { day: '2
 
 // when: 'today' (morning reminder) or 'tomorrow' (evening-before reminder)
 const reminderLine = (lead, when = 'today') => {
-  const day = formatDay(lead.nextFollowUpAt);
+  const day = formatDay(visitDayOf(lead) || lead.nextFollowUpAt);
   if (lead.crmStage === 'site_visit') {
     return when === 'tomorrow'
       ? `Your site visit is planned for tomorrow (${day}). We look forward to welcoming you at the site!`
@@ -387,11 +388,16 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
 
   for (const slot of slots) {
     const dayStart = new Date(`${slot.day}T00:00:00+05:30`);
+    const inDay = { $gte: dayStart, $lt: new Date(dayStart.getTime() + DAY_MS) };
+    // Site Visit leads are reminded about the visit day (visitAt), others about the follow-up.
     const due = await MarketingLead.find({
       propertyId: String(property._id),
-      nextFollowUpAt: { $gte: dayStart, $lt: new Date(dayStart.getTime() + DAY_MS) },
-      crmStage: { $nin: ['won', 'lost'] },
-      [slot.field]: { $ne: slot.day }
+      [slot.field]: { $ne: slot.day },
+      $or: [
+        { crmStage: { $nin: ['won', 'lost', 'site_visit'] }, nextFollowUpAt: inDay },
+        { crmStage: 'site_visit', visitAt: inDay },
+        { crmStage: 'site_visit', visitAt: null, nextFollowUpAt: inDay }
+      ]
     }).limit(200);
     if (!due.length) continue;
     if (owner === undefined) owner = property.userId ? await User.findById(property.userId).catch(() => null) : null;

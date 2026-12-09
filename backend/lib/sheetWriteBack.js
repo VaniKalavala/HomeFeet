@@ -247,7 +247,8 @@ const STATUS_SENTENCES = {
 };
 const statusText = (lead) => {
   const [plain, dated] = STATUS_SENTENCES[lead.crmStage] || STATUS_SENTENCES.new;
-  return lead.nextFollowUpAt ? dated.replace('{date}', formatDate(lead.nextFollowUpAt)) : plain;
+  const when = (lead.crmStage === 'site_visit' && lead.visitAt) || lead.nextFollowUpAt;
+  return when ? dated.replace('{date}', formatDate(when)) : plain;
 };
 
 // FeedBack: the notes, latest first, without dates or names.

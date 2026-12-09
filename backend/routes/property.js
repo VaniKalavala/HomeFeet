@@ -1441,6 +1441,20 @@ router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
       lead.nextFollowUpAt = parsed;
       changed = true;
     }
+    // Site visit day. Without a follow-up given too, the confirmation call is
+    // set for the evening before (or early that morning).
+    if (req.body.visitAt !== undefined) {
+      const visit = req.body.visitAt ? new Date(req.body.visitAt) : null;
+      if (visit && Number.isNaN(visit.getTime())) return res.status(400).json({ error: 'Invalid visit date' });
+      const { confirmCallTime, fmtWhen } = require('../lib/visitConfirm');
+      lead.visitAt = visit;
+      team.logActivity(lead, ws, visit ? `Visit: ${visit.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}` : 'Visit date cleared');
+      if (visit && req.body.nextFollowUpAt === undefined) {
+        lead.nextFollowUpAt = confirmCallTime(visit);
+        team.logActivity(lead, ws, `Confirmation call: ${fmtWhen(lead.nextFollowUpAt)}`);
+      }
+      changed = true;
+    }
     if (!changed) return res.status(400).json({ error: 'Nothing to update' });
 
     await lead.save();

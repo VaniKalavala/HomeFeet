@@ -33,6 +33,9 @@ const marketingLeadSchema = new mongoose.Schema({
     default: 'new'
   },
   nextFollowUpAt: { type: Date, default: null, index: true },
+  // Site Visit: the day the customer comes (nextFollowUpAt is then the
+  // telecaller's confirmation call). null = use nextFollowUpAt (older leads).
+  visitAt: { type: Date, default: null, index: true },
   // Builder team: who works this lead ('' = not assigned, 'owner' = the
   // builder, else a TeamMember id) and what happened to it.
   assignedTo: { type: String, default: '', index: true },

@@ -108,6 +108,7 @@ export interface MarketingLead {
   followUpReminderAt?: string | null;
   crmStage?: string;
   nextFollowUpAt?: string | null;
+  visitAt?: string | null;
   whatsappMessageCount?: number;
   notes?: { _id?: string; text: string; createdAt: string; createdBy?: string; editedAt?: string | null }[];
   assignedTo?: string;
@@ -680,6 +681,20 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-700"
                         />
                       </label>
+                      {lead.crmStage === 'site_visit' && (
+                        <label className="flex items-center gap-1 text-xs font-semibold text-violet-700" title="The day the customer visits. The follow-up is set for a confirmation call the evening before (or early that morning).">
+                          🏠 Visit
+                          <input
+                            type="date"
+                            value={toDateInput(lead.visitAt || lead.nextFollowUpAt)}
+                            disabled={savingId === lead._id || isReadOnly(lead)}
+                            onChange={(e) => saveLead(lead._id, 'crm', {
+                              visitAt: e.target.value ? `${e.target.value}T11:00:00+05:30` : null
+                            })}
+                            className="rounded border border-violet-200 px-2 py-0.5 text-xs text-slate-700"
+                          />
+                        </label>
+                      )}
                       {isFollowUpDue(lead) && (
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">Follow-up due</span>
                       )}

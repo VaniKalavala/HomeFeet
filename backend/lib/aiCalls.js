@@ -4,7 +4,8 @@
 // left) get a phone call from the AI within minutes, only between the
 // builder's calling hours (IST). Not answered -> tried again (max 3). The
 // result comes back on our webhook and updates the lead:
-//   site_visit      -> stage Site Visit + visit date (goes to the Site Executive)
+//   site_visit      -> stage Site Visit + visit date; a telecaller calls to
+//                      confirm the timing the evening before (or early that day)
 //   interested /
 //   callback        -> stage Contacted + follow-up date
 //   not_interested  -> stage Not Interested
@@ -294,11 +295,17 @@ const handleWebhook = async (payload) => {
   const log = (text) => { lead.activity = [...(lead.activity || []), { at: new Date(), by: 'AI call', text }].slice(-50); };
 
   if (call.outcome === 'site_visit') {
+    // A telecaller (not the AI) calls to confirm the timing and clear doubts:
+    // the evening before the visit, or early on the visit day.
+    const { confirmCallTime, fmtWhen } = require('./visitConfirm');
+    const visit = validDate(v.visit_date);
     lead.crmStage = 'site_visit';
-    lead.nextFollowUpAt = validDate(v.visit_date) || lead.nextFollowUpAt || new Date(Date.now() + 24 * 3600 * 1000);
+    lead.visitAt = visit;
+    lead.nextFollowUpAt = visit ? confirmCallTime(visit) : new Date();
     log(`Site visit booked${v.visit_date ? ` for ${v.visit_date}` : ''}`);
-    await require('./teamFlow').handOverToSiteExecutive(lead, call.builderUserId, lead.propertyId).catch(() => '');
+    log(visit ? `Telecaller to call on ${fmtWhen(lead.nextFollowUpAt)} to confirm the visit timing` : 'Visit date not fixed: telecaller to call and fix the date');
     await lead.save();
+    if (!lead.assignedTo) await require('./teamFlow').assignToTelecaller(lead._id, lead.propertyId, 'confirm site visit').catch(() => '');
   } else if (call.outcome === 'interested' || call.outcome === 'callback') {
     lead.crmStage = 'contacted';
     lead.nextFollowUpAt = validDate(v.callback_date) || validDate(v.visit_date) || new Date(Date.now() + 24 * 3600 * 1000);
