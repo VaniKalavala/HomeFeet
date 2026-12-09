@@ -301,7 +301,7 @@ const Navbar: React.FC = () => {
           <>
             {/* Tap anywhere outside the card to close it (page stays visible). */}
             <button type="button" aria-label="Close menu" onClick={() => setMobileOpen(false)} className="fixed inset-x-0 bottom-0 top-11 z-40 cursor-default bg-transparent 2xl:hidden" />
-            <div className="absolute right-3 top-full z-50 mt-2 max-h-[calc(100vh-4.5rem)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-white p-2 shadow-2xl ring-1 ring-slate-200 2xl:hidden" role="menu">
+            <div className="absolute right-3 top-full z-50 max-h-[calc(100vh-3.5rem)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-b-2xl border-x border-b border-slate-200 bg-white p-2 shadow-2xl 2xl:hidden" role="menu">
               {navLinks.map((link) => {
                 const Icon = NAV_ICONS[link.label] || Home;
                 const active = isNavLinkActive(link);
