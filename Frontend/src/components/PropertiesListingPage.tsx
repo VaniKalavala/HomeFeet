@@ -1729,11 +1729,11 @@ const PropertiesListingPage: React.FC = () => {
           <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3 shadow-sm ${
             isDeveloperView ? 'md:col-span-2' : ''
           }`}>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
               <select
                 value={filters.developmentType}
                 onChange={(e) => handleFilterChange('developmentType', e.target.value)}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600"
+                className="w-full min-w-0 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600 sm:w-auto"
               >
                 <option value="All">Property Type</option>
                 {visibleTypeFilters.map((item) => (
@@ -1743,7 +1743,7 @@ const PropertiesListingPage: React.FC = () => {
               <select
                 value={filters.bedrooms}
                 onChange={(e) => handleFilterChange('bedrooms', e.target.value)}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600"
+                className="w-full min-w-0 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600 sm:w-auto"
               >
                 {bhkOptions.map((option) => (
                   <option key={option} value={option}>{option === 'All' ? 'BHK Type' : option}</option>
@@ -1757,7 +1757,7 @@ const PropertiesListingPage: React.FC = () => {
                   setFilters(newFilters);
                   setSearchParams(buildPropertySearchParams(newFilters, searchQuery));
                 }}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600"
+                className="w-full min-w-0 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600 sm:w-auto"
               >
                 {budgetPresets.map((preset, index) => (
                   <option key={preset.label} value={index}>{preset.label}</option>
@@ -1766,20 +1766,23 @@ const PropertiesListingPage: React.FC = () => {
               <select
                 value={filters.possessionStatus}
                 onChange={(e) => handleFilterChange('possessionStatus', e.target.value)}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600"
+                className="w-full min-w-0 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:border-teal-600 sm:w-auto"
               >
                 {possessionOptions.map((option) => (
                   <option key={option} value={option}>{option === 'All' ? 'Construction Status' : option}</option>
                 ))}
               </select>
-              <button type="button" onClick={clearFilters} className="text-sm font-semibold text-teal-700 underline-offset-2 hover:underline">
+              <button type="button" onClick={clearFilters} className="hidden text-sm font-semibold text-teal-700 underline-offset-2 hover:underline sm:inline">
                 Reset filters
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
               <span className="font-semibold text-slate-600">
                 {loading ? 'Loading...' : `Showing ${visibleProperties.length} of ${properties.length} properties`}
               </span>
+              <button type="button" onClick={clearFilters} className="text-sm font-semibold text-teal-700 underline-offset-2 hover:underline sm:hidden">
+                Reset filters
+              </button>
               <label className="flex items-center gap-1.5 font-semibold text-slate-600">
                 Sort by:
                 <select
