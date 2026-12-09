@@ -339,29 +339,29 @@ const MarketingLeadsPanel: React.FC<Props> = ({
 
   return (
     <div>
-      <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mb-4 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
           <select
             value={projectFilter}
             onChange={(e) => onProjectFilterChange(e.target.value)}
-            className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700"
+            className="col-span-2 w-full rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700 sm:w-auto"
           >
             <option value="all">All Projects</option>
             {projects.map((p) => (
               <option key={p.propertyId} value={p.propertyId}>{p.projectName}</option>
             ))}
           </select>
-          <label className="flex items-center gap-1 text-xs font-semibold text-slate-500">
+          <label className="flex min-w-0 items-center gap-1 text-xs font-semibold text-slate-500">
             From
             <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)}
-              className="rounded-full border border-slate-200 px-3 py-1 text-sm text-slate-700" />
+              className="min-w-0 flex-1 rounded-full border border-slate-200 px-2 py-1 text-sm text-slate-700 sm:flex-none sm:px-3" />
           </label>
-          <label className="flex items-center gap-1 text-xs font-semibold text-slate-500">
+          <label className="flex min-w-0 items-center gap-1 text-xs font-semibold text-slate-500">
             To
             <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)}
-              className="rounded-full border border-slate-200 px-3 py-1 text-sm text-slate-700" />
+              className="min-w-0 flex-1 rounded-full border border-slate-200 px-2 py-1 text-sm text-slate-700 sm:flex-none sm:px-3" />
           </label>
-          <div className="relative min-w-[10rem] flex-1">
+          <div className="relative col-span-2 min-w-[10rem] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               value={search}
@@ -374,7 +374,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
             <select
               value={campaignFilter}
               onChange={(e) => setCampaignFilter(e.target.value)}
-              className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700"
+              className="w-full rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700 sm:w-auto"
             >
               <option value="all">All Campaigns</option>
               {campaignOptions.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -383,7 +383,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           <select
             value={stageFilter}
             onChange={(e) => setStageFilter(e.target.value)}
-            className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700"
+            className="w-full rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700 sm:w-auto"
           >
             <option value="all">All Stages</option>
             {CRM_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
@@ -400,7 +400,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
             type="button"
             onClick={() => setMyTasks(!myTasks)}
             aria-pressed={myTasks}
-            className={`rounded-full px-3 py-1.5 text-sm font-bold ${myTasks ? 'bg-teal-600 text-white' : 'border border-teal-600 text-teal-700 hover:bg-teal-50'}`}
+            className={`w-full rounded-full px-3 py-1.5 text-sm font-bold sm:w-auto ${myTasks ? 'bg-teal-600 text-white' : 'border border-teal-600 text-teal-700 hover:bg-teal-50'}`}
           >
             My Tasks
           </button>
@@ -408,7 +408,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
             <select
               value={assigneeFilter}
               onChange={(e) => setAssigneeFilter(e.target.value)}
-              className="rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700"
+              className="col-span-2 w-full rounded-full border border-slate-200 px-3 py-1.5 text-sm font-semibold text-slate-700 sm:w-auto"
             >
               <option value="all">Everyone's leads</option>
               <option value="me">Assigned to me</option>
@@ -421,13 +421,13 @@ const MarketingLeadsPanel: React.FC<Props> = ({
               setSearch(''); setFromDate(''); setToDate(''); setRepeatedOnly(false); setDueOnly(false);
               setStageFilter('all'); setCampaignFilter('all'); setAssigneeFilter('all'); setMyTasks(false);
             }}
-              className="text-sm font-semibold text-teal-700 hover:underline">
+              className="text-left text-sm font-semibold text-teal-700 hover:underline">
               Reset
             </button>
           )}
         </div>
 
-        <div className="mt-2 flex flex-wrap gap-x-4 text-xs font-semibold text-slate-500">
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-xs font-semibold text-slate-500">
           <span>Today <b className="text-slate-900">{stats.today}</b></span>
           <span>Last 7 days <b className="text-slate-900">{stats.week}</b></span>
           <span>Repeated <b className="text-slate-900">{stats.repeated}</b></span>

@@ -908,7 +908,7 @@ const Dashboard: React.FC = () => {
               {!workspace.seesAll && ' · you see the leads assigned to you'}
             </div>
           )}
-          <div className="mb-6 flex flex-wrap items-end gap-2 border-b border-slate-200">
+          <div className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
             {isTeamMember ? (
               <>
                 {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
