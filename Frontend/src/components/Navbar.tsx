@@ -1,9 +1,13 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, Menu, User, X } from 'lucide-react';
+import { Building2, ChevronDown, Home, LayoutDashboard, LogOut, Map as MapIcon, Menu, Plus, Shield, Tag, User, UserCircle, Users, X } from 'lucide-react';
 import LoginModal from './LoginModal';
 import { isAdminUser } from '../lib/admin';
 import BrandName from './BrandName';
+
+const NAV_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  Buyer: Home, 'Sale Property': Tag, 'Commercial Space': Building2, 'Find an Agent': Users, 'Properties Map-View': MapIcon
+};
 
 const Navbar: React.FC = () => {
   const navigate = useNavigate();
@@ -40,6 +44,15 @@ const Navbar: React.FC = () => {
       navigate('/buyer-requirement');
     }
   }, [loadAuthData, navigate]);
+
+  // Menu card: close on Escape and whenever the page changes.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
+  useEffect(() => { setMobileOpen(false); }, [location.pathname, location.search]);
 
   const handleLogout = () => {
     localStorage.clear();
@@ -285,63 +298,64 @@ const Navbar: React.FC = () => {
         </div>
 
         {mobileOpen && (
-          <div className="border-t border-slate-200 bg-white p-4 2xl:hidden">
-            <div className="flex flex-col gap-2">
-              {navLinks.map((link) => (
-                <NavLink
-                  key={link.to}
-                  to={link.to}
-                  onClick={() => setMobileOpen(false)}
-                  className={`rounded-lg px-3 py-3 font-semibold hover:bg-slate-50 ${
-                    isNavLinkActive(link) ? 'bg-teal-50 text-teal-700' : 'text-slate-800'
-                  }`}
-                >
-                  {link.label}
-                </NavLink>
-              ))}
-              <button onClick={goToPost} className="mt-2 inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#088f8f]">
-                Post Property
-              </button>
-              <button onClick={goToBuyerRequirement} className="inline-flex items-center justify-center whitespace-nowrap rounded-lg border border-[#0AA6A6] bg-white px-4 py-2 text-sm font-semibold text-[#087f7f] shadow-sm transition hover:bg-teal-50">
-                Buyer Requirement
-              </button>
+          <>
+            {/* Tap anywhere outside the card to close it (page stays visible). */}
+            <button type="button" aria-label="Close menu" onClick={() => setMobileOpen(false)} className="fixed inset-x-0 bottom-0 top-11 z-40 cursor-default bg-transparent 2xl:hidden" />
+            <div className="absolute right-3 top-full z-50 mt-2 max-h-[calc(100vh-4.5rem)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-white p-2 shadow-2xl ring-1 ring-slate-200 2xl:hidden" role="menu">
+              {navLinks.map((link) => {
+                const Icon = NAV_ICONS[link.label] || Home;
+                const active = isNavLinkActive(link);
+                return (
+                  <NavLink
+                    key={link.to}
+                    to={link.to}
+                    role="menuitem"
+                    onClick={() => setMobileOpen(false)}
+                    className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold ${active ? 'bg-teal-50 text-teal-700' : 'text-slate-800 hover:bg-slate-50'}`}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-600' : 'text-slate-400'}`} />
+                    {link.label}
+                  </NavLink>
+                );
+              })}
+              <div className="my-2 grid grid-cols-2 gap-2 border-y border-slate-100 py-2">
+                <button onClick={() => { setMobileOpen(false); goToPost(); }} className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0AA6A6] px-2 py-2 text-xs font-bold text-white hover:bg-[#088f8f]">
+                  <Plus className="h-3.5 w-3.5" /> Post Property
+                </button>
+                <button onClick={() => { setMobileOpen(false); goToBuyerRequirement(); }} className="inline-flex items-center justify-center rounded-lg border border-[#0AA6A6] px-2 py-2 text-xs font-bold text-[#087f7f] hover:bg-teal-50">
+                  Buyer Requirement
+                </button>
+              </div>
               {!isLoggedIn ? (
-                <button onClick={() => setShowLoginModal(true)} className="rounded-lg border border-slate-200 px-3 py-3 text-left font-semibold text-slate-800 hover:bg-slate-50">Login</button>
+                <button onClick={() => { setMobileOpen(false); setShowLoginModal(true); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                  <User className="h-4 w-4 text-slate-400" /> Login
+                </button>
               ) : (
-                <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                  <div className="border-b border-slate-100 px-3 py-3 text-sm font-bold text-slate-950">
-                    {userName.split(' ')[0] || 'Account'}
+                <div>
+                  <p className="px-3 pb-1 pt-0.5 text-xs font-bold uppercase tracking-wide text-slate-400">{userName.split(' ')[0] || 'Account'}</p>
+                  <div className="grid grid-cols-4 gap-1">
+                    {[
+                      ...accountLinks.map(([label, to]) => ({ label: label === 'My Profile' ? 'Profile' : label, icon: label === 'Dashboard' ? LayoutDashboard : UserCircle, onClick: () => navigate(to), cls: 'text-slate-700 hover:bg-slate-50' })),
+                      ...(isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'))
+                        ? [{ label: 'Admin', icon: Shield, onClick: () => navigate('/admin'), cls: 'text-teal-700 hover:bg-teal-50' }] : []),
+                      { label: 'Logout', icon: LogOut, onClick: handleLogout, cls: 'text-red-600 hover:bg-red-50' }
+                    ].map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => { setMobileOpen(false); item.onClick(); }}
+                        className={`flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold ${item.cls}`}
+                      >
+                        <item.icon className="h-5 w-5" />
+                        {item.label}
+                      </button>
+                    ))}
                   </div>
-                  {accountLinks.map(([label, to]) => (
-                    <button
-                      key={to}
-                      onClick={() => {
-                        setMobileOpen(false);
-                        navigate(to);
-                      }}
-                      className="block w-full px-3 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  {isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email')) && (
-                    <button
-                      onClick={() => {
-                        setMobileOpen(false);
-                        navigate('/admin');
-                      }}
-                      className="block w-full px-3 py-3 text-left text-sm font-semibold text-teal-700 hover:bg-teal-50"
-                    >
-                      Admin Panel
-                    </button>
-                  )}
-                  <button onClick={handleLogout} className="block w-full border-t border-slate-100 px-3 py-3 text-left text-sm font-semibold text-red-600 hover:bg-red-50">
-                    Logout
-                  </button>
                 </div>
               )}
             </div>
-          </div>
+          </>
         )}
       </nav>
 
