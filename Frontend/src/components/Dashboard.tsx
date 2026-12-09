@@ -889,6 +889,43 @@ const Dashboard: React.FC = () => {
     }
   };
 
+  // Buttons under a Social Media Marketing plan (table on desktop, cards on mobile).
+  const renderCampaignPlanActions = (plan: CampaignPlan) => {
+    const solid = 'mt-3 w-full rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:opacity-60';
+    const outline = 'mt-2 w-full rounded-lg border border-[#0AA6A6] px-4 py-2 text-sm font-bold text-[#0AA6A6] transition hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60';
+    const busy = Boolean(campaignPlanSending);
+    const opening = campaignPlanSending === plan.value ? 'Opening Razorpay...' : '';
+    if (campaignPlan.admin) return <p className="mt-3 text-xs text-slate-500">Admins can promote without a plan.</p>;
+    if (campaignPlan.autoRenew) {
+      const mine = campaignPlan.nextTier ? campaignPlan.nextTier === plan.value : campaignPlan.tier === plan.value;
+      return <button type="button" disabled className={mine ? solid : outline}>{mine ? 'Your plan (auto-debit on)' : 'Cancel auto-debit to switch'}</button>;
+    }
+    if (campaignPlan.trialAvailable) {
+      return (
+        <>
+          <button type="button" disabled={busy} onClick={() => startCampaignTrial(plan)} className={`${outline} mt-3`}>
+            {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 15-day free trial'}
+          </button>
+          <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
+        </>
+      );
+    }
+    if (campaignPlan.status === 'trial') {
+      return (
+        <>
+          <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || `Continue with ${plan.label}`}</button>
+          <p className="mt-1 text-[11px] text-slate-500">First auto-debit on {fmtDate(campaignPlan.expiresAt)}</p>
+        </>
+      );
+    }
+    return (
+      <>
+        <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || 'Subscribe now'}</button>
+        {campaignPlan.active && <p className="mt-1 text-[11px] text-slate-500">Starts after your current plan, {fmtDate(campaignPlan.expiresAt)}</p>}
+      </>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8">
@@ -1897,7 +1934,38 @@ const Dashboard: React.FC = () => {
               {campaignPlanMessage && (
                 <div className="mt-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm font-semibold text-teal-800">{campaignPlanMessage}</div>
               )}
-              <div className="mt-6 overflow-x-auto">
+              <div className="mt-6 space-y-4 sm:hidden">
+                {CAMPAIGN_PLANS.map((plan) => (
+                  <div key={`m-${plan.value}`} className={`rounded-xl bg-white p-4 shadow-sm ${plan.mostPopular ? 'ring-2 ring-[#0AA6A6]' : 'ring-1 ring-slate-200'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-lg font-black text-slate-950">{plan.label}</p>
+                        <p className="text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
+                        {plan.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
+                      </div>
+                    </div>
+                    {campaignPlan.active && campaignPlan.status === 'active' && campaignPlan.tier === plan.value && (
+                      <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Your plan</span>
+                    )}
+                    {campaignPlan.nextTier === plan.value && (
+                      <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
+                    )}
+                    <dl className="mt-3 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+                      {CAMPAIGN_FEATURE_ROWS.map((row) => (
+                        <div key={row.label} className="flex items-start justify-between gap-3 py-2">
+                          <dt className="text-slate-500">{row.label}</dt>
+                          <dd className="max-w-[55%] text-right font-semibold text-slate-800">{row.render(plan)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {renderCampaignPlanActions(plan)}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-6 hidden overflow-x-auto sm:block">
                 <div className="grid min-w-[800px] grid-cols-[220px_repeat(3,1fr)] gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200">
                   <div className="bg-white p-4" />
                   {CAMPAIGN_PLANS.map((plan) => (
@@ -1933,41 +2001,7 @@ const Dashboard: React.FC = () => {
                   {CAMPAIGN_PLANS.map((plan) => (
                     <div key={`${plan.value}-price`} className="bg-white p-4 text-center">
                       <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
-                      {(() => {
-                        const solid = 'mt-3 w-full rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:opacity-60';
-                        const outline = 'mt-2 w-full rounded-lg border border-[#0AA6A6] px-4 py-2 text-sm font-bold text-[#0AA6A6] transition hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60';
-                        const busy = Boolean(campaignPlanSending);
-                        const opening = campaignPlanSending === plan.value ? 'Opening Razorpay...' : '';
-                        if (campaignPlan.admin) return <p className="mt-3 text-xs text-slate-500">Admins can promote without a plan.</p>;
-                        if (campaignPlan.autoRenew) {
-                          const mine = campaignPlan.nextTier ? campaignPlan.nextTier === plan.value : campaignPlan.tier === plan.value;
-                          return <button type="button" disabled className={mine ? solid : outline}>{mine ? 'Your plan (auto-debit on)' : 'Cancel auto-debit to switch'}</button>;
-                        }
-                        if (campaignPlan.trialAvailable) {
-                          return (
-                            <>
-                              <button type="button" disabled={busy} onClick={() => startCampaignTrial(plan)} className={`${outline} mt-3`}>
-                                {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 15-day free trial'}
-                              </button>
-                              <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
-                            </>
-                          );
-                        }
-                        if (campaignPlan.status === 'trial') {
-                          return (
-                            <>
-                              <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || `Continue with ${plan.label}`}</button>
-                              <p className="mt-1 text-[11px] text-slate-500">First auto-debit on {fmtDate(campaignPlan.expiresAt)}</p>
-                            </>
-                          );
-                        }
-                        return (
-                          <>
-                            <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={solid}>{opening || 'Subscribe now'}</button>
-                            {campaignPlan.active && <p className="mt-1 text-[11px] text-slate-500">Starts after your current plan, {fmtDate(campaignPlan.expiresAt)}</p>}
-                          </>
-                        );
-                      })()}
+                      {renderCampaignPlanActions(plan)}
                     </div>
                   ))}
                 </div>
