@@ -130,6 +130,12 @@ const Dashboard: React.FC = () => {
   // Disclaimer shown before Razorpay opens for a plan.
   const [planDisclaimer, setPlanDisclaimer] = useState<CampaignPlan | null>(null);
   // Mobile plan cards: which ones show their full feature list.
+  // Posted Properties filters: Sub-Category / Status sections fold (folded at start on phones).
+  const [openFilterSections, setOpenFilterSections] = useState(() => {
+    const wide = typeof window === 'undefined' || window.innerWidth >= 640;
+    return { subCategory: wide, status: wide };
+  });
+  const toggleFilterSection = (key: 'subCategory' | 'status') => setOpenFilterSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const [openPlanCards, setOpenPlanCards] = useState<Record<string, boolean>>({});
   const togglePlanCard = (key: string) => setOpenPlanCards((prev) => ({ ...prev, [key]: !prev[key] }));
   const [planAgreed, setPlanAgreed] = useState(false);
@@ -1148,7 +1154,16 @@ const Dashboard: React.FC = () => {
                       ))}
                     </div>
 
-                    <p className="mb-2 mt-5 text-xs font-bold uppercase tracking-wide text-slate-500">Sub-Category</p>
+                    <button
+                      type="button"
+                      onClick={() => toggleFilterSection('subCategory')}
+                      aria-expanded={openFilterSections.subCategory}
+                      className="mb-2 mt-5 flex w-full items-center justify-between gap-2 text-left text-xs font-bold uppercase tracking-wide text-slate-500 hover:text-slate-800"
+                    >
+                      <span>Sub-Category{!openFilterSections.subCategory && <span className="ml-2 normal-case tracking-normal text-[#0AA6A6]">· {subCategoryFilter === 'all' ? 'All' : SUB_CATEGORY_LABELS[subCategoryFilter] || subCategoryFilter}</span>}</span>
+                      <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${openFilterSections.subCategory ? 'rotate-180' : ''}`} />
+                    </button>
+                    {openFilterSections.subCategory && (
                     <div className="space-y-1.5 text-sm">
                       <button
                         type="button"
@@ -1172,8 +1187,18 @@ const Dashboard: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                    )}
 
-                    <p className="mb-2 mt-5 text-xs font-bold uppercase tracking-wide text-slate-500">Status</p>
+                    <button
+                      type="button"
+                      onClick={() => toggleFilterSection('status')}
+                      aria-expanded={openFilterSections.status}
+                      className="mb-2 mt-5 flex w-full items-center justify-between gap-2 text-left text-xs font-bold uppercase tracking-wide text-slate-500 hover:text-slate-800"
+                    >
+                      <span>Status{!openFilterSections.status && <span className="ml-2 normal-case tracking-normal text-[#0AA6A6]">· {statusFilter === 'all' ? 'All' : STATUS_LABELS[statusFilter] || statusFilter}</span>}</span>
+                      <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${openFilterSections.status ? 'rotate-180' : ''}`} />
+                    </button>
+                    {openFilterSections.status && (
                     <div className="space-y-1.5 text-sm">
                       <button
                         type="button"
@@ -1197,6 +1222,7 @@ const Dashboard: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                    )}
                   </aside>
 
                   <div className="min-w-0 flex-1">
