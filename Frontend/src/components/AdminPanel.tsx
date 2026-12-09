@@ -2276,16 +2276,16 @@ const AdminPanel: React.FC = () => {
             <h2 className="text-lg font-semibold">Filters</h2>
           </div>
           
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))_auto]">
             {/* Search */}
             <div className="relative">
-              <Search className="absolute left-3 top-3 h-5 w-5 text-gray-400" />
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
                 placeholder="Search by location..."
                 value={filters.searchQuery}
                 onChange={(e) => setFilters(prev => ({ ...prev, searchQuery: e.target.value }))}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500"
+                className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-3 text-sm focus:ring-2 focus:ring-teal-500"
               />
             </div>
 
@@ -2293,7 +2293,7 @@ const AdminPanel: React.FC = () => {
             <select
               value={filters.status}
               onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value }))}
-              className="border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-teal-500"
+              className="min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500"
             >
               <option value="all">All Status</option>
               <option value="pending">Pending</option>
@@ -2308,7 +2308,7 @@ const AdminPanel: React.FC = () => {
                 state: e.target.value,
                 capitalCity: e.target.value === 'all' ? prev.capitalCity : 'all'
               }))}
-              className="border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-teal-500"
+              className="min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500"
             >
               <option value="all">All States</option>
               {stateCapitalOptions.map(option => (
@@ -2319,7 +2319,7 @@ const AdminPanel: React.FC = () => {
             <select
               value={filters.capitalCity}
               onChange={(e) => setFilters(prev => ({ ...prev, capitalCity: e.target.value }))}
-              className="border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-teal-500"
+              className="min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500"
             >
               <option value="all">All Capital Cities</option>
               {stateCapitalOptions
@@ -2334,7 +2334,7 @@ const AdminPanel: React.FC = () => {
               onChange={(e) => setFilters(prev => ({ ...prev, headerType: e.target.value }))}
               aria-label="Property Category"
               title="Property Category"
-              className="min-w-[180px] rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-teal-500"
+              className="min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500"
             >
               <option value="all">All Categories</option>
               <option value="development">ForDevelopers</option>
@@ -2346,7 +2346,7 @@ const AdminPanel: React.FC = () => {
             <button
               type="button"
               onClick={resetPropertyFilters}
-              className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-bold text-teal-800 transition hover:bg-teal-100"
+              className="whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-bold text-teal-800 transition hover:bg-teal-100"
             >
               Reset Filters
             </button>
