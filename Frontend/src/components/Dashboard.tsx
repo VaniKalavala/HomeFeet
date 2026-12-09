@@ -889,6 +889,20 @@ const Dashboard: React.FC = () => {
     }
   };
 
+  // Upgrade button under a Subscription plan (table on desktop, cards on mobile).
+  const renderTierButton = (tier: (typeof PLAN_TIERS)[number]) => (
+    <button
+      type="button"
+      disabled={loadingTier === tier.value || Boolean(isActiveTier(tier.value))}
+      onClick={() => handleUpgrade(tier)}
+      className={`mt-3 w-full rounded-lg px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+        tier.mostPopular ? 'bg-[#0AA6A6] text-white hover:bg-[#088f8f]' : 'border border-[#0AA6A6] text-[#0AA6A6] hover:bg-teal-50'
+      }`}
+    >
+      {isActiveTier(tier.value) ? 'Current Plan' : loadingTier === tier.value ? 'Processing...' : 'Upgrade'}
+    </button>
+  );
+
   // Buttons under a Social Media Marketing plan (table on desktop, cards on mobile).
   const renderCampaignPlanActions = (plan: CampaignPlan) => {
     const solid = 'mt-3 w-full rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:opacity-60';
@@ -1835,7 +1849,32 @@ const Dashboard: React.FC = () => {
                 </div>
               )}
 
-              <div className="mt-6 overflow-x-auto">
+              <div className="mt-6 space-y-4 sm:hidden">
+                {PLAN_TIERS.map((tier) => (
+                  <div key={`m-${tier.value}`} className={`rounded-xl bg-white p-4 shadow-sm ${tier.mostPopular ? 'ring-2 ring-[#0AA6A6]' : 'ring-1 ring-slate-200'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-lg font-black text-slate-950">{tier.label}</p>
+                        <p className="text-xs font-semibold text-teal-700">{tier.visibility} Listing Visibility</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')}</p>
+                        {tier.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
+                      </div>
+                    </div>
+                    <dl className="mt-3 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+                      {FEATURE_ROWS.map((row) => (
+                        <div key={row.label} className="flex items-start justify-between gap-3 py-2">
+                          <dt className="text-slate-500">{row.label}</dt>
+                          <dd className="max-w-[55%] text-right font-semibold text-slate-800">{row.render(tier)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {renderTierButton(tier)}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-6 hidden overflow-x-auto sm:block">
                 <div className="grid min-w-[800px] grid-cols-[220px_repeat(3,1fr)] gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200">
                   <div className="bg-white p-4" />
                   {PLAN_TIERS.map((tier) => (
@@ -1868,16 +1907,7 @@ const Dashboard: React.FC = () => {
                   {PLAN_TIERS.map((tier) => (
                     <div key={`${tier.value}-price`} className="bg-white p-4 text-center">
                       <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')}</p>
-                      <button
-                        type="button"
-                        disabled={loadingTier === tier.value || Boolean(isActiveTier(tier.value))}
-                        onClick={() => handleUpgrade(tier)}
-                        className={`mt-3 w-full rounded-lg px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                          tier.mostPopular ? 'bg-[#0AA6A6] text-white hover:bg-[#088f8f]' : 'border border-[#0AA6A6] text-[#0AA6A6] hover:bg-teal-50'
-                        }`}
-                      >
-                        {isActiveTier(tier.value) ? 'Current Plan' : loadingTier === tier.value ? 'Processing...' : 'Upgrade'}
-                      </button>
+                      {renderTierButton(tier)}
                     </div>
                   ))}
                 </div>
