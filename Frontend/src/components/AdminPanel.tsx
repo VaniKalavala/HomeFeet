@@ -2233,7 +2233,7 @@ const AdminPanel: React.FC = () => {
         </div>
 
         {/* Section tabs: icon, short name and a count of items waiting */}
-        <nav aria-label="Admin sections" className="mb-6 flex flex-wrap gap-x-6 rounded-lg border border-slate-200 bg-white px-4 shadow-sm">
+        <nav aria-label="Admin sections" className="mb-6 grid auto-cols-max grid-flow-col grid-rows-2 gap-x-5 overflow-x-auto rounded-lg border border-slate-200 bg-white px-4 shadow-sm [scrollbar-width:none] sm:flex sm:flex-wrap sm:gap-x-6 sm:overflow-visible [&::-webkit-scrollbar]:hidden">
           {([
             { key: 'properties', label: 'Property Approval', icon: ClipboardCheck, count: properties.filter((p) => p.status === 'pending').length },
             { key: 'builders', label: 'Builders', icon: BadgeCheck, count: users.filter((u) => u.accountType === 'builder' && u.builderVerificationStatus === 'pending').length },
@@ -2257,7 +2257,7 @@ const AdminPanel: React.FC = () => {
                 type="button"
                 onClick={() => setActiveAdminPage(tab.key)}
                 aria-current={active ? 'page' : undefined}
-                className={`-mb-px inline-flex min-h-[3.25rem] items-center gap-2 border-b-[3px] px-0.5 text-sm font-bold transition ${
+                className={`-mb-px inline-flex min-h-[2.75rem] items-center gap-2 whitespace-nowrap border-b-[3px] px-0.5 text-sm font-bold transition sm:min-h-[3.25rem] ${
                   active ? 'border-teal-600 text-slate-950' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800'
                 }`}
               >
