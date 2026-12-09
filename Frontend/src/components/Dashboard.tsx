@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AlertCircle, Check, KeyRound, Lock, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, KeyRound, Lock, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
 import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
 import MarketingLeadsPanel, { MarketingLead, MarketingProject, Workspace, Assignee, ROLE_SHORT } from './MarketingLeadsPanel';
@@ -129,6 +129,9 @@ const Dashboard: React.FC = () => {
   const [campaignPlanMessage, setCampaignPlanMessage] = useState('');
   // Disclaimer shown before Razorpay opens for a plan.
   const [planDisclaimer, setPlanDisclaimer] = useState<CampaignPlan | null>(null);
+  // Mobile plan cards: which ones show their full feature list.
+  const [openPlanCards, setOpenPlanCards] = useState<Record<string, boolean>>({});
+  const togglePlanCard = (key: string) => setOpenPlanCards((prev) => ({ ...prev, [key]: !prev[key] }));
   const [planAgreed, setPlanAgreed] = useState(false);
   const [campaignPlan, setCampaignPlan] = useState<{
     admin?: boolean; active: boolean; status?: 'trial' | 'active'; tier?: string; label?: string; expiresAt?: string | null; daysLeft?: number;
@@ -1862,7 +1865,17 @@ const Dashboard: React.FC = () => {
                         {tier.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
                       </div>
                     </div>
-                    <dl className="mt-3 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => togglePlanCard(`sub-${tier.value}`)}
+                      aria-expanded={Boolean(openPlanCards[`sub-${tier.value}`])}
+                      className="mt-3 flex w-full items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50"
+                    >
+                      {openPlanCards[`sub-${tier.value}`] ? 'Hide plan details' : 'Show plan details'}
+                      <ChevronDown className={`h-4 w-4 transition-transform ${openPlanCards[`sub-${tier.value}`] ? 'rotate-180' : ''}`} />
+                    </button>
+                    {openPlanCards[`sub-${tier.value}`] && (
+                    <dl className="mt-2 divide-y divide-slate-100 border-t border-slate-100 text-sm">
                       {FEATURE_ROWS.map((row) => (
                         <div key={row.label} className="flex items-start justify-between gap-3 py-2">
                           <dt className="text-slate-500">{row.label}</dt>
@@ -1870,6 +1883,7 @@ const Dashboard: React.FC = () => {
                         </div>
                       ))}
                     </dl>
+                    )}
                     {renderTierButton(tier)}
                   </div>
                 ))}
@@ -1987,7 +2001,17 @@ const Dashboard: React.FC = () => {
                     {campaignPlan.nextTier === plan.value && (
                       <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
                     )}
-                    <dl className="mt-3 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => togglePlanCard(`sm-${plan.value}`)}
+                      aria-expanded={Boolean(openPlanCards[`sm-${plan.value}`])}
+                      className="mt-3 flex w-full items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50"
+                    >
+                      {openPlanCards[`sm-${plan.value}`] ? 'Hide plan details' : 'Show plan details'}
+                      <ChevronDown className={`h-4 w-4 transition-transform ${openPlanCards[`sm-${plan.value}`] ? 'rotate-180' : ''}`} />
+                    </button>
+                    {openPlanCards[`sm-${plan.value}`] && (
+                    <dl className="mt-2 divide-y divide-slate-100 border-t border-slate-100 text-sm">
                       {CAMPAIGN_FEATURE_ROWS.map((row) => (
                         <div key={row.label} className="flex items-start justify-between gap-3 py-2">
                           <dt className="text-slate-500">{row.label}</dt>
@@ -1995,6 +2019,7 @@ const Dashboard: React.FC = () => {
                         </div>
                       ))}
                     </dl>
+                    )}
                     {renderCampaignPlanActions(plan)}
                   </div>
                 ))}
