@@ -2359,26 +2359,26 @@ const AdminPanel: React.FC = () => {
         </div>
 
         {/* Stats */}
-        <div className={`${activeAdminPage === 'properties' ? 'grid' : 'hidden'} grid-cols-1 md:grid-cols-4 gap-4 mb-6`}>
-          <div className="bg-white rounded-lg shadow-sm p-6">
+        <div className={`${activeAdminPage === 'properties' ? 'grid' : 'hidden'} grid-cols-2 gap-3 md:grid-cols-4 md:gap-4 mb-6`}>
+          <div className="bg-white rounded-lg shadow-sm p-4 md:p-6">
             <p className="text-gray-600 text-sm">Total Properties</p>
-            <p className="text-3xl font-bold text-gray-900">{properties.length}</p>
+            <p className="text-2xl font-bold md:text-3xl text-gray-900">{properties.length}</p>
           </div>
-          <div className="bg-yellow-50 rounded-lg shadow-sm p-6">
+          <div className="bg-yellow-50 rounded-lg shadow-sm p-4 md:p-6">
             <p className="text-yellow-800 text-sm">Pending</p>
-            <p className="text-3xl font-bold text-yellow-900">
+            <p className="text-2xl font-bold md:text-3xl text-yellow-900">
               {properties.filter(p => p.status === 'pending').length}
             </p>
           </div>
-          <div className="bg-green-50 rounded-lg shadow-sm p-6">
+          <div className="bg-green-50 rounded-lg shadow-sm p-4 md:p-6">
             <p className="text-green-800 text-sm">Approved</p>
-            <p className="text-3xl font-bold text-green-900">
+            <p className="text-2xl font-bold md:text-3xl text-green-900">
               {properties.filter(p => p.status === 'approved').length}
             </p>
           </div>
-          <div className="bg-red-50 rounded-lg shadow-sm p-6">
+          <div className="bg-red-50 rounded-lg shadow-sm p-4 md:p-6">
             <p className="text-red-800 text-sm">Rejected</p>
-            <p className="text-3xl font-bold text-red-900">
+            <p className="text-2xl font-bold md:text-3xl text-red-900">
               {properties.filter(p => p.status === 'rejected').length}
             </p>
           </div>
