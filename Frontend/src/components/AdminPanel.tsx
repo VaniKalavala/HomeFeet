@@ -726,7 +726,7 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
   };
 
   return (
-    <div className="mt-3 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
+    <div className="col-span-2 mt-3 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
       <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500">
         <FileText className="h-4 w-4 text-teal-700" /> Marketing Leads
         {linked && (
@@ -4419,10 +4419,10 @@ const AdminPanel: React.FC = () => {
                     <p className="mt-1 text-xs font-semibold text-slate-500">{group.items.length} propert{group.items.length === 1 ? 'y' : 'ies'}</p>
                   </div>
                   {group.items.map((property) => (
-                <div key={property._id} className="p-6 hover:bg-gray-50 transition">
-                  <div className="flex gap-4">
+                <div key={property._id} className="p-4 hover:bg-gray-50 transition sm:p-6">
+                  <div className="flex flex-col gap-4 sm:flex-row">
                     {/* Image */}
-                    <div className="w-32 h-32 flex-shrink-0 bg-gray-200 rounded-lg overflow-hidden">
+                    <div className="h-44 w-full flex-shrink-0 overflow-hidden rounded-lg bg-gray-200 sm:h-32 sm:w-32">
                       {(() => {
                         const imageUrl = getPropertyImageUrl(property);
                         const isDiagramFallback = !property.imageUrl && Boolean(imageUrl);
@@ -4444,18 +4444,18 @@ const AdminPanel: React.FC = () => {
                     </div>
 
                     {/* Details */}
-                    <div className="flex-1">
-                      <div className="flex justify-between items-start mb-2">
-                        <div>
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0">
                           <h3 className="text-lg font-semibold text-gray-900">
                             {property.societyName || property.locality}
                           </h3>
-                          <div className="flex items-center text-sm text-gray-600 mt-1">
-                            <MapPin className="h-4 w-4 mr-1" />
+                          <div className="mt-1 flex items-start text-sm text-gray-600">
+                            <MapPin className="mr-1 mt-0.5 h-4 w-4 shrink-0" />
                             {property.locality}, {property.city}{property.state ? `, ${property.state}` : ''}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"
                             onClick={() => handleDeleteProperty(property._id, property.projectName || property.societyName)}
@@ -4469,7 +4469,7 @@ const AdminPanel: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mt-3 text-sm">
+                      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm md:grid-cols-3 lg:grid-cols-6">
                         <div>
                           <span className="text-gray-600">Category:</span>
                           <span className={`ml-1 inline-flex rounded-full border px-2 py-0.5 text-xs font-black ${getPropertyCategoryClass(getPropertyCategory(property))}`}>
@@ -4503,20 +4503,20 @@ const AdminPanel: React.FC = () => {
                       </div>
 
                       {/* Actions */}
-                      <div className="mt-4 flex flex-wrap gap-2">
+                      <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                         <button
                           onClick={() => {
                             setSelectedProperty(property);
                             setShowModal(true);
                           }}
-                          className="flex items-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
+                          className="flex items-center justify-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
                         >
                           <Eye className="h-4 w-4" />
                           View Details
                         </button>
                         <button
                           onClick={() => handleEditProperty(property._id)}
-                          className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700"
+                          className="flex items-center justify-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700"
                         >
                           <Pencil className="h-4 w-4" />
                           Edit Details
@@ -4526,14 +4526,14 @@ const AdminPanel: React.FC = () => {
                           <>
                             <button
                               onClick={() => handleApprove(property._id)}
-                              className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+                              className="flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
                             >
                               <Check className="h-4 w-4" />
                               Approve
                             </button>
                             <button
                               onClick={() => handleReject(property._id)}
-                              className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                              className="flex items-center justify-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
                             >
                               <X className="h-4 w-4" />
                               Reject
@@ -4543,7 +4543,7 @@ const AdminPanel: React.FC = () => {
                                 property._id,
                                 'Duplicate listing: this property appears to be already submitted or listed on HomeFeet. Please update the existing listing instead of creating another one.'
                               )}
-                              className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700"
+                              className="flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700"
                             >
                               <X className="h-4 w-4" />
                               Reject Duplicate
@@ -4551,7 +4551,7 @@ const AdminPanel: React.FC = () => {
                           </>
                         )}
                         {property.status === 'rejected' && property.rejectionReason && (
-                          <div className="mt-3 w-full rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                          <div className="col-span-2 mt-3 w-full rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
                             <span className="font-bold">Feedback sent:</span> {property.rejectionReason}
                           </div>
                         )}
