@@ -1927,7 +1927,8 @@ const Dashboard: React.FC = () => {
                 </p>
               )}
               {campaignPlan.active && !campaignPlan.admin && (
-                <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
+                <div className="mt-5 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 lg:flex lg:items-center lg:gap-6">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                   <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-white ${campaignPlan.status === 'trial' ? 'bg-amber-500' : 'bg-teal-600'}`}><Check className="h-6 w-6" /></span>
                   <div className="min-w-0 flex-1">
                     <p className={`text-xs font-bold uppercase tracking-wide ${campaignPlan.status === 'trial' ? 'text-amber-700' : 'text-teal-700'}`}>
@@ -1949,6 +1950,8 @@ const Dashboard: React.FC = () => {
                       )}
                     </p>
                   </div>
+                  </div>
+                  <div className="mt-4 grid shrink-0 grid-cols-2 gap-3 lg:mt-0 lg:flex">
                   <div className="rounded-lg bg-white px-4 py-2 text-center shadow-sm ring-1 ring-teal-100">
                     <p className="text-xl font-black text-teal-700">{campaignPlan.projectIds.length} of {campaignPlan.limit}</p>
                     <p className="text-xs font-semibold text-slate-600">projects in use</p>
@@ -1959,6 +1962,7 @@ const Dashboard: React.FC = () => {
                       <p className="text-xs font-semibold text-slate-600">{campaignPlan.status === 'trial' ? 'trial ends' : campaignPlan.autoRenew ? 'next renewal' : 'valid till'}</p>
                     </div>
                   )}
+                  </div>
                 </div>
               )}
               {campaignPlanMessage && (
