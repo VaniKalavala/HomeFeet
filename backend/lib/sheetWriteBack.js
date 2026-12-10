@@ -251,12 +251,28 @@ const statusText = (lead) => {
   return when ? dated.replace('{date}', formatDate(when)) : plain;
 };
 
+// The AI's call summaries say "The agent introduced the project…". The sheet
+// should not mention an agent: drop it where it starts a sentence ("Introduced
+// the project…") and say "us" / "we" elsewhere ("told us", "we will call").
+const withoutAgentWord = (text) => String(text)
+  .replace(/(^|[.!?]\s+)(?:the\s+)?(?:ai\s+|voice\s+|sales\s+)?agent(?:'s)?\s+(\w)/gi, (_m, start, c) => `${start}${c.toUpperCase()}`)
+  .replace(/\b(?:the\s+)?(?:ai\s+|voice\s+|sales\s+)?agent\s+(will|would|can|could|should|shall|has|had|have|is|was|did|does)\b/gi, (_m, verb) => `we ${verb === 'has' || verb === 'does' ? (verb === 'has' ? 'have' : 'do') : verb === 'is' ? 'are' : verb === 'was' ? 'were' : verb}`)
+  // "...and the agent shared the details" -> "...and we shared the details"
+  .replace(/\b(?:the\s+(?:ai\s+|voice\s+|sales\s+)?|(?:ai|voice)\s+)agent\s+(\w+ed|told|said|gave|sent|made|took|spoke|got|kept|set|put|went|found|brought|sought|thought|felt|understood|also)\b/gi, (_m, verb) => `we ${verb}`)
+  .replace(/\b(?:the\s+(?:ai\s+|voice\s+|sales\s+)?|(?:ai|voice)\s+)agent's\b/gi, 'our')
+  .replace(/\b(?:the\s+(?:ai\s+|voice\s+|sales\s+)?|(?:ai|voice)\s+)agent\b/gi, 'us')
+  // Anything left is about a person ("customer is a real estate agent").
+  .replace(/\bagent(s?)\b/gi, (_m, s) => `broker${s}`)
+  .replace(/\s{2,}/g, ' ')
+  .trim();
+
 // FeedBack: the notes, latest first, without dates or names.
 const notesText = (lead) => [...(lead.notes || [])]
   .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
   .map((n) => String(n.text || '').replace(/\s*\n\s*/g, ' ').trim())
   // AI call notes: only the call description, without the "🤖 AI call (English, 1m 20s):" label.
   .map((t) => t.replace(/^🤖\s*AI call\s*\([^)]*\):\s*(no summary\b\s*(·\s*)?)?/u, ''))
+  .map(withoutAgentWord)
   .filter(Boolean)
   .join(' | ')
   .slice(0, 2000);
