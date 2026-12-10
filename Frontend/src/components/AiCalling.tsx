@@ -285,7 +285,7 @@ export const AiCallingPanel: React.FC = () => {
             {HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
           </select>
         </label>
-        <span className="text-xs text-slate-500">Up to {s.maxAttempts || 3} tries per lead</span>
+        <span className="text-xs text-slate-500">Up to {s.maxAttempts || 5} tries per lead</span>
         {data.canChange && (
           <button type="button" disabled={saving} onClick={() => change({ paused: !s.paused })}
             className={`ml-auto flex items-center gap-1 rounded px-3 py-1.5 font-semibold text-white disabled:opacity-50 ${s.paused ? 'bg-green-600 hover:bg-green-700' : 'bg-slate-600 hover:bg-slate-700'}`}>
@@ -477,7 +477,7 @@ export const AdminAiCallingPanel: React.FC = () => {
                   className="w-16 rounded border border-slate-200 px-1 py-0.5" />
               </label>
               <label className="flex items-center gap-1 text-xs text-slate-600">Tries
-                <select value={b.maxAttempts || 3} onChange={(e) => send(b.builderUserId, 'PATCH', `/${b.builderUserId}`, { maxAttempts: Number(e.target.value) })} className="rounded border border-slate-200 px-1 py-0.5">
+                <select value={b.maxAttempts || 5} onChange={(e) => send(b.builderUserId, 'PATCH', `/${b.builderUserId}`, { maxAttempts: Number(e.target.value) })} className="rounded border border-slate-200 px-1 py-0.5">
                   {[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}
                 </select>
               </label>

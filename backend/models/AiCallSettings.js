@@ -10,7 +10,8 @@ const aiCallSettingsSchema = new mongoose.Schema({
   defaultLanguage: { type: String, enum: ['Telugu', 'English', 'Hindi'], default: 'Telugu' },
   startHour: { type: Number, default: 10 },        // IST, calls only between these hours
   endHour: { type: Number, default: 19 },
-  maxAttempts: { type: Number, default: 3 },
+  maxAttempts: { type: Number, default: 5 },
+  retryPlan: { type: Number, default: 2 },         // 2 = 5-try plan (older settings are moved to it once)
   minutesBalance: { type: Number, default: 0 },    // bought minutes left
   minutesUsed: { type: Number, default: 0 },
   pricePerMinute: { type: Number, default: 0 },    // what HomeFeet charges (info)

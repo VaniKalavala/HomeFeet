@@ -74,10 +74,19 @@ const nextCallingTime = (t, s) => {
   const startToday = atIst(t, s.startHour, 15);
   return t < startToday ? startToday : new Date(startToday.getTime() + 24 * 3600 * 1000);
 };
-// Retry gaps: 2nd try 2 hours later, 3rd try the next day.
-const retryTime = (attempts, now, s) => nextCallingTime(
-  attempts <= 1 ? new Date(now.getTime() + 2 * 3600 * 1000) : new Date(atIst(now, s.startHour, 30).getTime() + 24 * 3600 * 1000), s
-);
+// Retry plan (up to 5 tries), at different times of day:
+//   try 1 at once -> try 2 two hours later -> try 3 next morning (day 2)
+//   -> try 4 next evening (day 3) -> try 5 two days later, morning (day 5).
+const DAY_MS = 24 * 3600 * 1000;
+const eveningHour = (s) => Math.max(s.startHour, Math.min(18, s.endHour - 1));
+const retryTime = (attempts, now, s) => {
+  let t;
+  if (attempts <= 1) t = new Date(now.getTime() + 2 * 3600 * 1000);
+  else if (attempts === 2) t = new Date(atIst(now, s.startHour, 30).getTime() + DAY_MS);
+  else if (attempts === 3) t = new Date(atIst(now, eveningHour(s), 30).getTime() + DAY_MS);
+  else t = new Date(atIst(now, attempts % 2 === 0 ? s.startHour : eveningHour(s), 30).getTime() + 2 * DAY_MS);
+  return nextCallingTime(t, s);
+};
 
 // Facts the AI may tell the customer (from the listing).
 const projectFacts = (p) => {
@@ -229,10 +238,12 @@ const afterNotConnected = async (leadId, call, settings, now = new Date()) => {
   const attempts = lead.aiCall?.attempts || call.attemptNo;
   const dnd = /NDNC|DND/i.test(call.failureReason || '');
   const label = { no_answer: 'not answered', busy: 'busy', failed: 'failed' }[call.status] || call.status;
-  if (!dnd && attempts < (settings.maxAttempts || 3)) {
-    lead.set({ 'aiCall.state': 'retry', 'aiCall.lastStatus': call.status, 'aiCall.nextAttemptAt': retryTime(attempts, now, settings) });
+  if (!dnd && attempts < (settings.maxAttempts || 5)) {
+    const next = retryTime(attempts, now, settings);
+    lead.set({ 'aiCall.state': 'retry', 'aiCall.lastStatus': call.status, 'aiCall.nextAttemptAt': next });
     await lead.save();
-    await MarketingLead.updateOne({ _id: lead._id }, pushActivity(`AI call ${attempts} ${label}; will try again`));
+    const when = next.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+    await MarketingLead.updateOne({ _id: lead._id }, pushActivity(`AI call ${attempts} ${label}; will try again on ${when}`));
     return;
   }
   await handToHuman(lead, dnd ? 'Number is on DND, AI cannot call it' : `AI could not reach the customer (${attempts} tries)`);
@@ -415,8 +426,39 @@ const runAiCallCycle = async (now = new Date()) => {
 
 // A finished call (connected) moves the lead on; a lead that is "calling"
 // after its call ended is released by the webhook / stale check above.
+// One time: builders still on the old 3-try plan move to 5 tries, and their
+// leads that used up 3 tries without anyone reaching the customer (still
+// 'New') get tries 4 and 5. Settings already on plan 2 are never touched,
+// so an admin's own choice of tries stays.
+const moveToFiveTryPlan = async (now = new Date()) => {
+  const old = await AiCallSettings.find({ retryPlan: { $ne: 2 } });
+  let reopened = 0;
+  for (const s of old) {
+    const wasDefault = !s.maxAttempts || s.maxAttempts === 3;
+    await AiCallSettings.updateOne({ _id: s._id }, { $set: { retryPlan: 2, ...(wasDefault ? { maxAttempts: 5 } : {}) } });
+    if (!wasDefault) continue;
+    const projectIds = await projectIdsOf(s.builderUserId);
+    const leads = await MarketingLead.find({
+      propertyId: { $in: projectIds }, crmStage: 'new',
+      'aiCall.state': 'done', 'aiCall.needsHuman': true, 'aiCall.attempts': 3,
+      'aiCall.reason': /could not reach/i
+    }).select('_id aiCall').lean();
+    for (const l of leads) {
+      const last = l.aiCall?.lastAttemptAt ? new Date(l.aiCall.lastAttemptAt) : now;
+      const next = retryTime(3, last, s);
+      await MarketingLead.updateOne({ _id: l._id, 'aiCall.state': 'done' }, {
+        $set: { 'aiCall.state': 'retry', 'aiCall.nextAttemptAt': next < now ? nextCallingTime(now, s) : next },
+        ...pushActivity('AI calling now tries up to 5 times; tries 4 and 5 planned')
+      });
+      reopened += 1;
+    }
+  }
+  if (old.length) console.log('[ai calls] moved to 5-try plan:', old.length, 'builders,', reopened, 'leads get more tries');
+};
+
 const startAiCallScheduler = () => {
   if (env('AI_CALLS_DISABLED') === 'true') return;
+  setTimeout(() => moveToFiveTryPlan().catch((err) => console.error('[ai calls] 5-try plan', err.message)), 60 * 1000);
   setTimeout(() => runAiCallCycle().catch(() => {}), 90 * 1000);
   setInterval(() => runAiCallCycle().catch(() => {}), 2 * 60 * 1000);
 };
@@ -440,5 +482,5 @@ const fetchRecording = async (call) => {
 
 module.exports = {
   LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
-  handleWebhook, runAiCallCycle, startAiCallScheduler, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
+  handleWebhook, runAiCallCycle, startAiCallScheduler, moveToFiveTryPlan, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
 };

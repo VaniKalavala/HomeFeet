@@ -775,7 +775,7 @@ router.patch('/ai-calling/:builderUserId', isAdmin, async (req, res) => {
       s.topUps.push({ at: new Date(), minutes: add, amount: Number(b.amount) || 0, by: 'admin', note: String(b.note || '').slice(0, 120) });
     }
     if (b.pricePerMinute !== undefined) s.pricePerMinute = Math.max(0, Number(b.pricePerMinute) || 0);
-    if (b.maxAttempts !== undefined) s.maxAttempts = Math.min(5, Math.max(1, Math.round(Number(b.maxAttempts) || 3)));
+    if (b.maxAttempts !== undefined) s.maxAttempts = Math.min(5, Math.max(1, Math.round(Number(b.maxAttempts) || 5)));
     await s.save();
     res.json({ settings: aiCallsLib().publicSettings(s) });
   } catch (err) { res.status(500).json({ error: err.message }); }
