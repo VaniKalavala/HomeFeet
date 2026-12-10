@@ -1128,7 +1128,8 @@ const Dashboard: React.FC = () => {
                 Team
               </button>
             )}
-            {accountType === 'builder' && (
+            {/* Builders always; owners / agents once HomeFeet turns AI calling on for them. */}
+            {(accountType === 'builder' || (accountType !== 'buyer' && aiCalling?.enabled)) && (
               <button
                 type="button"
                 onClick={() => setActiveTab('aiCalling')}
@@ -1709,7 +1710,7 @@ const Dashboard: React.FC = () => {
             <TeamPanel onChanged={fetchMarketingLeads} />
           )}
 
-          {activeTab === 'aiCalling' && (accountType === 'builder' || workspace?.seesAll) && <AiCallingPanel />}
+          {activeTab === 'aiCalling' && (accountType === 'builder' || workspace?.seesAll || aiCalling?.enabled) && <AiCallingPanel />}
 
           {activeTab === 'myLeads' && (accountType === 'builder' || isTeamMember) && (
             <div>
