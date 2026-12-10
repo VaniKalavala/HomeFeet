@@ -24,7 +24,13 @@ const authHeaders = (json = false): Record<string, string> => ({
   Authorization: `Bearer ${localStorage.getItem('token') || ''}`
 });
 const when = (v?: string | null) => (v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: IST }) : '');
-const dur = (s?: number) => (s ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s` : '');
+const dur = (s?: number) => {
+  if (!s) return '';
+  const t = Math.round(s); // round first, so 119.6s is 2m 00s, never 1m 60s
+  return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, '0')}s`;
+};
+// Sheet names sometimes come wrapped like {NAME_29}.
+const cleanName = (n?: string) => (n || '').replace(/^[{[(\s]+|[}\])\s]+$/g, '');
 
 export const OUTCOME_LABEL: Record<string, { label: string; cls: string }> = {
   site_visit: { label: 'Site visit booked', cls: 'bg-fuchsia-100 text-fuchsia-800' },
@@ -301,13 +307,23 @@ export const AiCallingPanel: React.FC = () => {
               const o = OUTCOME_LABEL[c.outcome || ''];
               return (
                 <div key={c.id} className="px-3 py-2">
-                  <button type="button" onClick={() => setOpenId(openId === c.id ? '' : c.id)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm">
-                    <span className="w-32 shrink-0 text-xs text-slate-500">{when(c.startedAt)}</span>
-                    <span className="font-semibold text-slate-800">{c.leadName || 'Lead'}</span>
-                    <span className="text-xs text-slate-500">{c.leadPhone}</span>
-                    <span className="text-xs text-slate-600">{STATUS_LABEL[c.status] || c.status}{c.duration ? ` · ${dur(c.duration)}` : ''}</span>
-                    {o && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${o.cls}`}>{o.label}</span>}
-                    {c.summary && <span className="min-w-0 flex-1 truncate text-xs text-slate-600">{c.summary}</span>}
+                  {/* Phone: name | time, status | result, summary below. Desktop: one aligned row of columns. */}
+                  <button type="button" onClick={() => setOpenId(openId === c.id ? '' : c.id)}
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-left text-sm md:grid-cols-[7.5rem_minmax(0,13rem)_8.5rem_9.5rem_minmax(0,1fr)]">
+                    <span className="order-2 text-right text-xs text-slate-500 md:order-1 md:text-left">{when(c.startedAt)}</span>
+                    <span className="order-1 min-w-0 md:order-2">
+                      <span className="block truncate font-semibold text-slate-800">{cleanName(c.leadName) || 'Lead'}</span>
+                      <span className="block text-xs text-slate-500">{c.leadPhone}</span>
+                    </span>
+                    <span className="order-3 text-xs text-slate-600">
+                      {STATUS_LABEL[c.status] || c.status}{c.duration ? <span className="text-slate-400"> · {dur(c.duration)}</span> : ''}
+                    </span>
+                    <span className="order-4 justify-self-end md:justify-self-start">
+                      {o && <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-bold ${o.cls}`}>{o.label}</span>}
+                    </span>
+                    {c.summary
+                      ? <span className="order-5 col-span-2 line-clamp-2 text-xs text-slate-600 md:col-span-1 md:line-clamp-1">{c.summary}</span>
+                      : <span className="order-5 hidden md:block" />}
                   </button>
                   {openId === c.id && <div className="mt-2"><CallDetails call={c} leadId={c.leadId} /></div>}
                 </div>
