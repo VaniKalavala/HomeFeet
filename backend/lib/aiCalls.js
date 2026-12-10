@@ -114,18 +114,55 @@ const projectFacts = (p) => {
   // the unit of the LAND area (totalArea), never of the home size.
   const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin} to ${p.flatSizeMax}` : p.flatSize;
   if (size) parts.push(`home size ${size} square feet built-up area (square FEET, not square yards)`);
-  if (p.totalArea && p.areaUnit) parts.push(`${p.developmentType === 'plotted' ? 'plot / land' : 'total project land'} ${p.totalArea} ${spokenUnit(p.areaUnit)}`);
+  if (p.totalArea && p.areaUnit) parts.push(`${p.developmentType === 'plotted' ? 'plot / land' : 'total project land'} ${p.totalArea} ${Number(p.totalArea) === 1 ? spokenUnit(p.areaUnit).replace(/s$/, '') : spokenUnit(p.areaUnit)}`);
   if (p.totalBudget) parts.push(`price ${p.totalBudget}${p.totalBudgetOnwards ? ' onwards' : ''}`);
   else if (p.priceRange) parts.push(`price ${p.priceRange}`);
   if (p.squareFeetPrice) parts.push(`Rs ${p.squareFeetPrice} per square foot`);
-  if (p.flatFacing || p.facing) parts.push(`${p.flatFacing || p.facing} facing`);
+  // Building: floors and units ("how many floors?").
+  const building = [p.totalFloors && `${p.totalFloors} floors`, p.projectTotalUnits && `${p.projectTotalUnits} units in total`].filter(Boolean);
+  if (building.length) parts.push(`building: ${building.join(', ')}`);
+  // Every flat type with size, price and facing ("what units are available?").
+  const types = unitTypes(p.floorPlanUnits);
+  if (types) parts.push(`unit types available: ${types}`);
+  if (p.flatFacing || p.facing) parts.push(`facing: ${p.flatFacing || p.facing}`);
+  const baths = Object.entries(p.bhkBathrooms || {}).filter(([, v]) => v).map(([k, v]) => `${k} has ${v} bathrooms`);
+  if (baths.length) parts.push(baths.join(', '));
+  if (p.floorToFloorHeight) parts.push(`ceiling height ${p.floorToFloorHeight} feet`);
   if (p.possessionStatus) parts.push(`possession: ${p.possessionStatus}${p.possessionDate ? ` (${p.possessionDate})` : ''}`);
   if (p.reraId) parts.push(`RERA ${p.reraId}`);
   const amen = (p.selectedAmenities || []).slice(0, 10);
   if (amen.length) parts.push(`amenities: ${amen.join(', ')}`);
-  if (p.projectHighlights) parts.push(`highlights: ${String(p.projectHighlights).slice(0, 300)}`);
-  return parts.join('; ').slice(0, 1200);
+  if (p.projectHighlights) parts.push(`highlights: ${String(p.projectHighlights).slice(0, 400)}`);
+  if (p.localityHighlights) parts.push(`location: ${String(p.localityHighlights).slice(0, 250)}`);
+  return parts.join('; ').slice(0, 2500);
 };
+
+// "2BHK: 1150 or 1220 square feet, East or West facing, Rs 65 L to 70 L | 3BHK: ..."
+// One line per BHK type from the floor plans, in a stable order (2, 2.5, 3 ...).
+function unitTypes(units) {
+  const byBhk = new Map();
+  for (const u of units || []) {
+    const bhk = String(u.bedrooms || '').trim();
+    if (!bhk) continue;
+    const g = byBhk.get(bhk) || { sizes: new Set(), facings: new Set(), prices: [], plots: new Set() };
+    if (u.size) g.sizes.add(String(u.size).replace(/\s*(sq\.?\s*ft\.?|sft|square feet)\s*$/i, '').trim());
+    for (const f of String(u.unitFacing || '').split(/[,/]| and /i).map((x) => x.trim()).filter(Boolean)) g.facings.add(f);
+    if (u.price) g.prices.push(String(u.price).trim());
+    if (u.plotSizeSqYd) g.plots.add(String(u.plotSizeSqYd).trim());
+    byBhk.set(bhk, g);
+  }
+  const num = (s) => parseFloat(String(s).replace(/[^\d.]/g, '')) || 0;
+  return [...byBhk.entries()].sort((a, b) => num(a[0]) - num(b[0])).map(([bhk, g]) => {
+    const sizes = [...g.sizes].sort((a, b) => num(a) - num(b));
+    const bits = [
+      sizes.length && `${sizes.join(' or ')} square feet`,
+      g.plots.size && `on ${[...g.plots].join(' or ')} square yards plot`,
+      g.facings.size && `${[...g.facings].join(' or ')} facing`,
+      g.prices.length && `price ${g.prices.length > 1 ? `${g.prices[0]} to ${g.prices[g.prices.length - 1]}` : g.prices[0]}`
+    ].filter(Boolean);
+    return `${bhk}${bits.length ? `: ${bits.join(', ')}` : ''}`;
+  }).join(' | ');
+}
 
 const builderNameOf = async (userId) => {
   const u = await User.findById(userId).select('firstName lastName builderCompanyName').lean().catch(() => null);
