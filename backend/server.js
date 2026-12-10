@@ -85,6 +85,7 @@ app.use('/api/builder-logos', builderLogoRoutes);
 app.use('/api', authRoutes);
 app.use('/api', require('./routes/team'));
 app.use('/api', require('./routes/aiCalls'));
+app.use('/api', require('./routes/billing'));
 app.use('/api', propertyRoutes);
 app.use('/api', analyzeFloorPlanRoute);
 

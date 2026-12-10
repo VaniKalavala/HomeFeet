@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutDashboard, User } from 'lucide-react';
+import { LayoutDashboard, Receipt, User } from 'lucide-react';
 
 // Account Desk bar shown just below the site header on account pages
 // (formerly a left sidebar). `flush` drops the outer padding for pages whose
@@ -8,6 +8,7 @@ import { LayoutDashboard, User } from 'lucide-react';
 const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ activePage, flush = false }) => {
   const links = [
     { page: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { page: 'billing', to: '/billing', label: 'Billing', icon: Receipt },
     { page: 'profile', to: '/profile', label: 'Profile', icon: User },
   ];
 
@@ -21,7 +22,7 @@ const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ ac
             <p className="text-sm text-slate-600">Manage listings, requests, and conversations.</p>
           </div>
         </div>
-        <nav className="flex flex-wrap gap-2">
+        <nav className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
           {links.map((item) => {
             const Icon = item.icon;
             const active = activePage === item.page;
@@ -29,7 +30,7 @@ const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ ac
               <Link
                 key={item.page}
                 to={item.to}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition ${
+                className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-bold transition sm:gap-2 sm:px-4 ${
                   active ? 'bg-[#0AA6A6] text-white shadow-sm' : 'bg-white text-slate-700 hover:bg-teal-100 hover:text-teal-800'
                 }`}
               >

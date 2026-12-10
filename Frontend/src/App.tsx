@@ -34,6 +34,7 @@ import PropertySummary from './components/PropertySummary';
 import PropertyDetails from './components/PropertyDetails';
 import AboutUs from './components/AboutUs';
 import UserProfile from './components/UserProfile';
+import Billing from './components/Billing';
 import InterestShown from './components/InterestShown';
 import InterestedInYourProperties from './components/InterestedInYourProperties';
 import UserPostedProperties from './components/UserPostedProperties';
@@ -3342,6 +3343,7 @@ function App() {
           <Route path="/project/:id" element={<PropertyDetails />} />
           <Route path="/property/:id" element={<PropertyDetails />} />
           <Route path="/profile" element={<UserProfile />} />
+          <Route path="/billing" element={<Billing />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/edit-property/:id" element={<PostProperty />} />
           <Route path="/interest-shown" element={<InterestShown />} />

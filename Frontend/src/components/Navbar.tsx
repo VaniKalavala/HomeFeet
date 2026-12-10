@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Building2, ChevronDown, Home, LayoutDashboard, LogOut, Map as MapIcon, Menu, Plus, Shield, Tag, User, UserCircle, Users, X } from 'lucide-react';
+import { Building2, ChevronDown, Home, LayoutDashboard, LogOut, Map as MapIcon, Menu, Plus, Receipt, Shield, Tag, User, UserCircle, Users, X } from 'lucide-react';
 import LoginModal from './LoginModal';
 import { isAdminUser } from '../lib/admin';
 import BrandName from './BrandName';
@@ -72,6 +72,7 @@ const Navbar: React.FC = () => {
   ];
   const accountLinks = [
     ['Dashboard', '/dashboard'],
+    ['Billing', '/billing'],
     ['My Profile', '/profile'],
   ];
 
@@ -333,9 +334,9 @@ const Navbar: React.FC = () => {
               ) : (
                 <div>
                   <p className="px-3 pb-1 pt-0.5 text-xs font-bold uppercase tracking-wide text-slate-400">{userName.split(' ')[0] || 'Account'}</p>
-                  <div className="grid grid-cols-4 gap-1">
+                  <div className="flex gap-1 [&>*]:min-w-0 [&>*]:flex-1">
                     {[
-                      ...accountLinks.map(([label, to]) => ({ label: label === 'My Profile' ? 'Profile' : label, icon: label === 'Dashboard' ? LayoutDashboard : UserCircle, onClick: () => navigate(to), cls: 'text-slate-700 hover:bg-slate-50' })),
+                      ...accountLinks.map(([label, to]) => ({ label: label === 'My Profile' ? 'Profile' : label, icon: label === 'Dashboard' ? LayoutDashboard : label === 'Billing' ? Receipt : UserCircle, onClick: () => navigate(to), cls: 'text-slate-700 hover:bg-slate-50' })),
                       ...(isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'))
                         ? [{ label: 'Admin', icon: Shield, onClick: () => navigate('/admin'), cls: 'text-teal-700 hover:bg-teal-50' }] : []),
                       { label: 'Logout', icon: LogOut, onClick: handleLogout, cls: 'text-red-600 hover:bg-red-50' }

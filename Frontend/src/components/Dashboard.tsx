@@ -144,6 +144,9 @@ const Dashboard: React.FC = () => {
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => {
       if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
+      // Links from the Billing page: /dashboard?tab=socialMedia etc.
+      const askedTab = new URLSearchParams(window.location.search).get('tab');
+      if (askedTab && ['subscription', 'socialMedia', 'adCampaigns', 'aiCalling'].includes(askedTab)) return askedTab as 'subscription';
       // A builder's team member (remembered on this device) starts on Marketing Leads.
       try {
         const cached = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
