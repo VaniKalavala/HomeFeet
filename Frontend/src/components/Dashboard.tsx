@@ -111,9 +111,14 @@ const Dashboard: React.FC = () => {
       const row = tabsRowRef.current;
       if (tabsPicked.current) { window.clearInterval(timer); return; }
       if (!row || document.hidden || Date.now() < tabsPausedUntil.current || row.scrollWidth <= row.clientWidth + 4) return;
-      const next = Array.from(row.children as HTMLCollectionOf<HTMLElement>).find((el) => el.offsetLeft - row.offsetLeft > row.scrollLeft + 12);
+      // Each tab's scroll position = its left edge inside the row, minus the row's left padding.
+      const pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
+      const rowLeft = row.getBoundingClientRect().left;
+      const stops = Array.from(row.children as HTMLCollectionOf<HTMLElement>)
+        .map((el) => el.getBoundingClientRect().left - rowLeft + row.scrollLeft - pad);
+      const next = stops.find((x) => x > row.scrollLeft + 4);
       const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
-      row.scrollTo({ left: atEnd || !next ? 0 : next.offsetLeft - row.offsetLeft - 16, behavior: 'smooth' });
+      row.scrollTo({ left: atEnd || next === undefined ? 0 : next, behavior: 'smooth' });
     }, 2200);
     return () => window.clearInterval(timer);
   }, []);
