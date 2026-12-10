@@ -100,6 +100,31 @@ const formatDate = (value?: string | null) => {
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const paymentInProgressRef = useRef(false);
+  // Phone tab row: slides through the tabs on its own until the user picks
+  // one (remembered for this browser session); a swipe pauses it.
+  const tabsRowRef = useRef<HTMLDivElement>(null);
+  const tabsPausedUntil = useRef(0);
+  const tabsPicked = useRef(sessionStorage.getItem('dashTabsPicked') === '1');
+  useEffect(() => {
+    if (tabsPicked.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => {
+      const row = tabsRowRef.current;
+      if (tabsPicked.current) { window.clearInterval(timer); return; }
+      if (!row || document.hidden || Date.now() < tabsPausedUntil.current || row.scrollWidth <= row.clientWidth + 4) return;
+      const next = Array.from(row.children as HTMLCollectionOf<HTMLElement>).find((el) => el.offsetLeft - row.offsetLeft > row.scrollLeft + 12);
+      const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+      row.scrollTo({ left: atEnd || !next ? 0 : next.offsetLeft - row.offsetLeft - 16, behavior: 'smooth' });
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, []);
+  const pickTab = (e: React.MouseEvent<HTMLDivElement>) => {
+    const tab = (e.target as HTMLElement).closest('button');
+    if (!tab) return;
+    tabsPicked.current = true;
+    sessionStorage.setItem('dashTabsPicked', '1');
+    tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  };
+  const pauseTabs = () => { tabsPausedUntil.current = Date.now() + 6000; };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
   const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling'>(
@@ -968,7 +993,7 @@ const Dashboard: React.FC = () => {
               {!workspace.seesAll && ' · you see the leads assigned to you'}
             </div>
           )}
-          <div className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
+          <div ref={tabsRowRef} onClickCapture={pickTab} onTouchStart={pauseTabs} onPointerDown={pauseTabs} onWheel={pauseTabs} className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
             {isTeamMember ? (
               <>
                 {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
