@@ -255,6 +255,8 @@ const statusText = (lead) => {
 const notesText = (lead) => [...(lead.notes || [])]
   .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
   .map((n) => String(n.text || '').replace(/\s*\n\s*/g, ' ').trim())
+  // AI call notes: only the call description, without the "🤖 AI call (English, 1m 20s):" label.
+  .map((t) => t.replace(/^🤖\s*AI call\s*\([^)]*\):\s*(no summary\b\s*(·\s*)?)?/u, ''))
   .filter(Boolean)
   .join(' | ')
   .slice(0, 2000);

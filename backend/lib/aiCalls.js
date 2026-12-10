@@ -260,7 +260,7 @@ const handToHuman = async (lead, reason) => {
 };
 
 const validDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? new Date(`${v}T11:00:00+05:30`) : null);
-const fmtDur = (sec) => `${Math.floor(sec / 60)}m ${String(Math.round(sec % 60)).padStart(2, '0')}s`;
+const fmtDur = (sec) => { const t = Math.round(Number(sec) || 0); return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, '0')}s`; };
 
 // Sarvam's webhook after a call attempt.
 const handleWebhook = async (payload) => {
