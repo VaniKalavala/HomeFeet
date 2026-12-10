@@ -71,8 +71,10 @@ const billingFor = async (userId) => {
   for (const t of ai?.topUps || []) {
     if (!t.minutes && !t.amount) continue;
     add({
-      date: t.at, category: 'aiCalling', title: `${t.minutes} AI calling minutes`,
-      detail: t.note || (t.amount && t.minutes ? `₹${rupees(t.amount / t.minutes)} per minute` : ''), amount: rupees(t.amount), reference: ''
+      date: t.at, category: 'aiCalling', title: `${Number(t.minutes).toLocaleString('en-IN')} AI calling minutes`,
+      detail: t.note || (t.amount && t.minutes ? `₹${rupees(t.amount / t.minutes)} per minute` : ''), amount: rupees(t.amount), reference: t.paymentId || '',
+      // Bought online: Rs 3.50/min + 18% GST, so the GST is 18/118 of the total.
+      breakdown: t.by === 'online payment' && t.amount ? { 'AI calling minutes': rupees(t.amount / 1.18), GST: rupees(t.amount - t.amount / 1.18) } : null
     });
   }
 

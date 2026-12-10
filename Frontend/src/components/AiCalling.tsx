@@ -1,8 +1,9 @@
 // AI calling (Sarvam voice agent): lead badge + call log, the builder's
 // "AI Calling" tab, and the HomeFeet admin page to activate builders.
 import React, { useEffect, useState } from 'react';
-import { Bot, Pause, Play, PhoneCall, RefreshCw } from 'lucide-react';
+import { Bot, Pause, Play, PhoneCall, RefreshCw, ShoppingCart } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { AiCallingAnalytics, AiCallingImprove } from './AiCallingAnalytics';
 
 export interface LeadAiCall {
@@ -169,8 +170,9 @@ export const LeadAiCalls: React.FC<{ leadId: string; canCall: boolean; onLeadUpd
 };
 
 // ---------- Builder: AI Calling tab ----------
+interface AiPricing { rate: number; gstPercent: number; minUnits: number; maxUnits: number }
 interface MyAiCalling {
-  serverReady: boolean; canChange: boolean; languages: string[];
+  serverReady: boolean; canChange: boolean; canBuy?: boolean; pricing?: AiPricing; languages: string[];
   settings: { enabled: boolean; paused?: boolean; defaultLanguage?: string; startHour?: number; endHour?: number; maxAttempts?: number; minutesBalance?: number; minutesUsed?: number; pricePerMinute?: number; lastError?: string; enabledAt?: string | null };
   last30Days: { byStatus: Record<string, number>; minutes: number; byOutcome: Record<string, number> };
   calls: CallRow[];
@@ -178,6 +180,102 @@ interface MyAiCalling {
 
 const HOURS = Array.from({ length: 13 }, (_, i) => 9 + i);
 const hourLabel = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
+
+const inr2 = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const loadRazorpay = () => new Promise<void>((resolve, reject) => {
+  if (window.Razorpay) return resolve();
+  const el = document.createElement('script');
+  el.src = RAZORPAY_CHECKOUT_URL;
+  el.onload = () => resolve();
+  el.onerror = () => reject(new Error('Could not load the payment window'));
+  document.body.appendChild(el);
+});
+
+// Buy AI calling minutes: 1 unit = 1 minute, Rs 3.50 + 18% GST, paid on Razorpay.
+const BuyAiMinutes: React.FC<{ pricing: AiPricing; onBought: (settings: MyAiCalling['settings'], added: number) => void; first?: boolean }> = ({ pricing, onBought, first }) => {
+  const [units, setUnits] = useState<string>('1000');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const n = Math.floor(Number(units) || 0);
+  const valid = n >= pricing.minUnits && n <= pricing.maxUnits;
+  const base = Math.round(n * pricing.rate * 100) / 100;
+  const gst = Math.round(base * pricing.gstPercent) / 100;
+  const total = Math.round((base + gst) * 100) / 100;
+  const pay = async () => {
+    if (!valid) return;
+    setBusy(true); setMsg('');
+    try {
+      await loadRazorpay();
+      const res = await fetch(`${API_BASE}/my-ai-calling/buy`, { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ units: n }) });
+      const order = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(order.error || 'Could not start the payment');
+      if (!window.Razorpay) throw new Error('Payment window is not available');
+      const done = await new Promise<{ added: number; settings: MyAiCalling['settings'] }>((resolve, reject) => {
+        const checkout = new window.Razorpay!({
+          key: order.keyId || razorpayConfig.keyId,
+          amount: order.order.amount,
+          currency: order.order.currency || 'INR',
+          name: razorpayConfig.businessName,
+          description: `${n.toLocaleString('en-IN')} AI calling minutes`,
+          image: `${window.location.origin}${razorpayConfig.logoPath}`,
+          order_id: order.order.id,
+          prefill: {
+            name: localStorage.getItem('name') || '',
+            email: localStorage.getItem('email') || '',
+            contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : ''
+          },
+          notes: { aiMinutes: String(n), address: razorpayConfig.notesAddress },
+          theme: { color: razorpayConfig.themeColor },
+          handler: async (response: any) => {
+            try {
+              const r = await fetch(`${API_BASE}/my-ai-calling/buy/verify`, { method: 'POST', headers: authHeaders(true), body: JSON.stringify(response) });
+              const d = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(d.error || 'Payment received, but we could not confirm it. Refresh in a minute.');
+              resolve(d);
+            } catch (err) { reject(err); }
+          },
+          modal: { ondismiss: () => reject(new Error('Payment was cancelled.')) }
+        } as any);
+        checkout.open();
+      });
+      onBought(done.settings, done.added);
+      setMsg(`✅ ${done.added.toLocaleString('en-IN')} minutes added.`);
+    } catch (err: any) { setMsg(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="rounded-xl border border-violet-200 bg-white p-4">
+      <p className="flex items-center gap-2 font-bold text-violet-900"><ShoppingCart className="h-5 w-5" /> {first ? 'Buy AI calling minutes to start' : 'Buy more minutes'}</p>
+      <p className="mt-1 text-xs text-slate-500">1 unit = 1 minute of AI talk time · ₹{pricing.rate.toFixed(2)} per unit + {pricing.gstPercent}% GST · {pricing.minUnits.toLocaleString('en-IN')} to {pricing.maxUnits.toLocaleString('en-IN')} units</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {[500, 1000, 2500, 5000, 10000].filter((v) => v >= pricing.minUnits && v <= pricing.maxUnits).map((v) => (
+          <button key={v} type="button" onClick={() => setUnits(String(v))} aria-pressed={n === v}
+            className={`rounded-full px-3 py-1 text-xs font-bold ${n === v ? 'bg-violet-600 text-white' : 'bg-violet-50 text-violet-800 hover:bg-violet-100'}`}>
+            {v.toLocaleString('en-IN')}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-start">
+        <label className="block text-sm font-semibold text-slate-700">Units (minutes)
+          <input type="number" inputMode="numeric" min={pricing.minUnits} max={pricing.maxUnits} step={1} value={units}
+            onChange={(e) => setUnits(e.target.value)}
+            className={`mt-1 w-full rounded-lg border px-3 py-2 text-base font-bold ${units && !valid ? 'border-red-300 bg-red-50' : 'border-slate-300'}`} />
+          {units !== '' && !valid && <span className="mt-1 block text-xs font-normal text-red-600">Enter {pricing.minUnits.toLocaleString('en-IN')} to {pricing.maxUnits.toLocaleString('en-IN')}</span>}
+        </label>
+        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+          <div className="flex justify-between"><span className="text-slate-600">{valid ? n.toLocaleString('en-IN') : 0} × ₹{pricing.rate.toFixed(2)}</span><span>{inr2(valid ? base : 0)}</span></div>
+          <div className="flex justify-between"><span className="text-slate-600">GST {pricing.gstPercent}%</span><span>{inr2(valid ? gst : 0)}</span></div>
+          <div className="mt-1 flex justify-between border-t border-slate-200 pt-1 font-black text-slate-900"><span>Total</span><span>{inr2(valid ? total : 0)}</span></div>
+        </div>
+      </div>
+      <button type="button" disabled={!valid || busy} onClick={pay}
+        className="mt-3 w-full rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50 sm:w-auto">
+        {busy ? 'Opening payment…' : `Pay ${inr2(valid ? total : 0)}`}
+      </button>
+      {msg && <p className={`mt-2 text-sm font-semibold ${msg.startsWith('✅') ? 'text-green-700' : 'text-red-600'}`}>{msg}</p>}
+      {first && <p className="mt-2 text-xs text-slate-500">AI calling switches on as soon as the payment goes through. Only leads that come in after that are called.</p>}
+    </div>
+  );
+};
 
 export const AiCallingPanel: React.FC = () => {
   const [data, setData] = useState<MyAiCalling | null>(null);
@@ -204,6 +302,7 @@ export const AiCallingPanel: React.FC = () => {
     } catch (err: any) { alert(err.message); } finally { setSaving(false); }
   };
 
+  const bought = (settings: MyAiCalling['settings']) => { setData((prev) => (prev ? { ...prev, settings } : prev)); };
   if (error) return <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>;
   if (!data) return <div className="flex h-40 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-violet-600" /></div>;
   const s = data.settings;
@@ -221,9 +320,13 @@ export const AiCallingPanel: React.FC = () => {
           <li>Booked site visits get a confirmation call from your telecaller the evening before</li>
           <li>You only pay for minutes the AI actually talks</li>
         </ul>
-        <p className="mt-4 rounded-md bg-violet-100 px-3 py-2 text-sm font-semibold text-violet-900">
-          Contact HomeFeet to buy calling minutes and switch on AI calling for your projects.
-        </p>
+        {data.pricing && data.canBuy ? (
+          <div className="mt-4"><BuyAiMinutes first pricing={data.pricing} onBought={bought} /></div>
+        ) : (
+          <p className="mt-4 rounded-md bg-violet-100 px-3 py-2 text-sm font-semibold text-violet-900">
+            Ask the builder (account owner) to buy AI calling minutes to switch on AI calling.
+          </p>
+        )}
       </div>
     );
   }
@@ -266,7 +369,7 @@ export const AiCallingPanel: React.FC = () => {
           <p className="text-xs opacity-90">{data.last30Days.byOutcome.interested || 0} interested · {data.last30Days.byOutcome.wants_human || 0} want a person</p>
         </div>
       </div>
-      {lowMinutes && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Minutes are running low. Contact HomeFeet to add more, or new leads will not be called.</p>}
+      {lowMinutes && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Minutes are running low. Buy more below, or new leads will not be called.</p>}
       {!data.serverReady && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200">HomeFeet is finishing the AI calling setup. Calls will start soon.</p>}
 
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
@@ -293,6 +396,8 @@ export const AiCallingPanel: React.FC = () => {
           </button>
         )}
       </div>
+
+      {data.canBuy && data.pricing && <BuyAiMinutes pricing={data.pricing} onBought={bought} />}
 
       <div className="rounded-lg border border-slate-200 bg-white">
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">

@@ -8,6 +8,7 @@ const AiCallSettings = require('../models/AiCallSettings');
 const MarketingLead = require('../models/MarketingLead');
 const team = require('../lib/team');
 const aiCalls = require('../lib/aiCalls');
+const aiMinutes = require('../lib/aiMinutes');
 
 const router = express.Router();
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -53,6 +54,7 @@ const callJson = (c) => ({
 router.get('/my-ai-calling', handle(async (_req, res, ws) => {
   if (!team.seesAll(ws)) throw httpError('Only the builder, admin or sales manager can see AI calling', 403);
   const builderUserId = String(ws.builder._id);
+  await aiMinutes.reconcile(builderUserId).catch(() => 0);
   const settings = await AiCallSettings.findOne({ builderUserId });
   const calls = await AiCall.find({ builderUserId }).sort({ startedAt: -1 }).limit(100).lean();
   const leads = await MarketingLead.find({ _id: { $in: calls.map((c) => c.leadId) } }).select('name phone propertyId').lean();
@@ -69,6 +71,8 @@ router.get('/my-ai-calling', handle(async (_req, res, ws) => {
   res.json({
     serverReady: aiCalls.isReady(),
     canChange: team.canManageTeam(ws),
+    canBuy: team.canManageTeam(ws),
+    pricing: aiMinutes.PRICING,
     languages: aiCalls.LANGUAGES,
     settings: aiCalls.publicSettings(settings),
     last30Days: {
@@ -78,6 +82,20 @@ router.get('/my-ai-calling', handle(async (_req, res, ws) => {
     },
     calls: calls.map((c) => ({ ...callJson(c), leadName: leadOf[c.leadId]?.name || '', leadPhone: leadOf[c.leadId]?.phone || '' }))
   });
+}));
+
+// POST /api/my-ai-calling/buy { units } - Razorpay order for AI calling minutes.
+router.post('/my-ai-calling/buy', handle(async (req, res, ws) => {
+  if (!team.canManageTeam(ws)) throw httpError('Only the builder or a team admin can buy AI calling minutes', 403);
+  res.json(await aiMinutes.createOrder(ws.builder._id, ws.user._id, req.body?.units));
+}));
+
+// POST /api/my-ai-calling/buy/verify { razorpay_order_id, razorpay_payment_id, razorpay_signature }
+router.post('/my-ai-calling/buy/verify', handle(async (req, res, ws) => {
+  if (!team.canManageTeam(ws)) throw httpError('Only the builder or a team admin can buy AI calling minutes', 403);
+  const { units } = await aiMinutes.verify(ws.builder._id, req.body || {});
+  const settings = await AiCallSettings.findOne({ builderUserId: String(ws.builder._id) });
+  res.json({ added: units, settings: aiCalls.publicSettings(settings) });
 }));
 
 // GET /api/my-ai-calling/analytics?days=7|30|90 - charts + suggestions to improve the AI's conversation.

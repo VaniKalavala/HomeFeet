@@ -148,13 +148,13 @@ const Billing: React.FC = () => {
                 {c.ads.awaitingPayment > 0 && <p className="mt-1 text-xs font-semibold text-amber-700">{c.ads.awaitingPayment} waiting for payment</p>}
               </>) : <p className="text-slate-500">No campaigns yet.</p>}
             </PlanCard>
-            <PlanCard icon={Bot} title="AI calling" accent="bg-violet-50 text-violet-600" to="/dashboard?tab=aiCalling" link="Open AI Calling">
+            <PlanCard icon={Bot} title="AI calling" accent="bg-violet-50 text-violet-600" to="/dashboard?tab=aiCalling" link={c.aiCalling ? "Open AI Calling / buy minutes" : "Buy AI calling minutes"}>
               {c.aiCalling ? (<>
                 <p className="font-bold text-slate-900">{c.aiCalling.minutesBalance} minutes left</p>
                 <p className="text-xs text-slate-500">{c.aiCalling.used30Days} used in the last 30 days · {c.aiCalling.minutesUsed} in total</p>
                 {c.aiCalling.pricePerMinute > 0 && <p className="text-xs text-slate-500">{inr(c.aiCalling.pricePerMinute)} per minute</p>}
-                {c.aiCalling.minutesBalance <= 30 && <p className="mt-1 text-xs font-semibold text-amber-700">Running low: contact HomeFeet to add minutes</p>}
-              </>) : <p className="text-slate-500">Not active. Contact HomeFeet to buy calling minutes.</p>}
+                {c.aiCalling.minutesBalance <= 30 && <p className="mt-1 text-xs font-semibold text-amber-700">Running low: buy more in the AI Calling tab</p>}
+              </>) : <p className="text-slate-500">Not active. Buy minutes online: ₹3.50 per minute + GST.</p>}
             </PlanCard>
             <PlanCard icon={Sparkles} title="Listing plan" accent="bg-teal-50 text-teal-600" to="/dashboard?tab=subscription" link={c.listing ? 'See plans' : 'Upgrade'}>
               {c.listing ? (<>

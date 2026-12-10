@@ -16,7 +16,7 @@ const aiCallSettingsSchema = new mongoose.Schema({
   minutesUsed: { type: Number, default: 0 },
   pricePerMinute: { type: Number, default: 0 },    // what HomeFeet charges (info)
   lastError: { type: String, default: '' },
-  topUps: { type: [{ _id: false, at: Date, minutes: Number, amount: Number, by: String, note: String }], default: [] }
+  topUps: { type: [{ _id: false, at: Date, minutes: Number, amount: Number, by: String, note: String, paymentId: String }], default: [] }
 }, { timestamps: true });
 
 module.exports = mongoose.models.AiCallSettings || mongoose.model('AiCallSettings', aiCallSettingsSchema);
