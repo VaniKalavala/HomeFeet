@@ -100,26 +100,36 @@ const formatDate = (value?: string | null) => {
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const paymentInProgressRef = useRef(false);
-  // Phone tab row: keeps sliding to the next tab every 2.2 s. Tapping a tab
-  // pauses it for 2 s (then it carries on); a swipe pauses it for 4 s.
+  // Phone tab row: glides slowly on its own (about 30 px a second), rests a
+  // moment at each end and glides back. Tapping a tab pauses it for 2 s,
+  // a swipe for 4 s; then it carries on from where it is.
   const tabsRowRef = useRef<HTMLDivElement>(null);
-  const tabsNextMoveAt = useRef(Date.now() + 2200);
+  const tabsNextMoveAt = useRef(Date.now() + 1500);
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
+    const SPEED = 30; // px per second
+    let pos = -1;     // exact position (scrollLeft alone can drop fractions)
+    let dir = 1;
+    let last = performance.now();
+    let frame = 0;
+    const step = (t: number) => {
+      const dt = Math.min(0.1, (t - last) / 1000);
+      last = t;
       const row = tabsRowRef.current;
-      if (!row || document.hidden || Date.now() < tabsNextMoveAt.current || row.scrollWidth <= row.clientWidth + 4) return;
-      tabsNextMoveAt.current = Date.now() + 2200;
-      // Each tab's scroll position = its left edge inside the row, minus the row's left padding.
-      const pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
-      const rowLeft = row.getBoundingClientRect().left;
-      const stops = Array.from(row.children as HTMLCollectionOf<HTMLElement>)
-        .map((el) => el.getBoundingClientRect().left - rowLeft + row.scrollLeft - pad);
-      const next = stops.find((x) => x > row.scrollLeft + 4);
-      const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
-      row.scrollTo({ left: atEnd || next === undefined ? 0 : next, behavior: 'smooth' });
-    }, 200);
-    return () => window.clearInterval(timer);
+      const max = row ? row.scrollWidth - row.clientWidth : 0;
+      if (!row || max <= 4 || document.hidden || Date.now() < tabsNextMoveAt.current) {
+        if (row) pos = row.scrollLeft; // follow taps / swipes while paused
+      } else {
+        if (pos < 0 || Math.abs(pos - row.scrollLeft) > 2) pos = row.scrollLeft;
+        pos += dir * SPEED * dt;
+        if (pos >= max) { pos = max; dir = -1; tabsNextMoveAt.current = Date.now() + 1200; }
+        if (pos <= 0) { pos = 0; dir = 1; tabsNextMoveAt.current = Date.now() + 1200; }
+        row.scrollLeft = pos;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
   }, []);
   const pickTab = (e: React.MouseEvent<HTMLDivElement>) => {
     const tab = (e.target as HTMLElement).closest('button');
