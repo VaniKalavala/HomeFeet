@@ -100,17 +100,16 @@ const formatDate = (value?: string | null) => {
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const paymentInProgressRef = useRef(false);
-  // Phone tab row: slides through the tabs on its own until the user picks
-  // one (remembered for this browser session); a swipe pauses it.
+  // Phone tab row: keeps sliding to the next tab every 2.2 s. Tapping a tab
+  // pauses it for 2 s (then it carries on); a swipe pauses it for 4 s.
   const tabsRowRef = useRef<HTMLDivElement>(null);
-  const tabsPausedUntil = useRef(0);
-  const tabsPicked = useRef(sessionStorage.getItem('dashTabsPicked') === '1');
+  const tabsNextMoveAt = useRef(Date.now() + 2200);
   useEffect(() => {
-    if (tabsPicked.current || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => {
       const row = tabsRowRef.current;
-      if (tabsPicked.current) { window.clearInterval(timer); return; }
-      if (!row || document.hidden || Date.now() < tabsPausedUntil.current || row.scrollWidth <= row.clientWidth + 4) return;
+      if (!row || document.hidden || Date.now() < tabsNextMoveAt.current || row.scrollWidth <= row.clientWidth + 4) return;
+      tabsNextMoveAt.current = Date.now() + 2200;
       // Each tab's scroll position = its left edge inside the row, minus the row's left padding.
       const pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
       const rowLeft = row.getBoundingClientRect().left;
@@ -119,17 +118,16 @@ const Dashboard: React.FC = () => {
       const next = stops.find((x) => x > row.scrollLeft + 4);
       const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
       row.scrollTo({ left: atEnd || next === undefined ? 0 : next, behavior: 'smooth' });
-    }, 2200);
+    }, 200);
     return () => window.clearInterval(timer);
   }, []);
   const pickTab = (e: React.MouseEvent<HTMLDivElement>) => {
     const tab = (e.target as HTMLElement).closest('button');
     if (!tab) return;
-    tabsPicked.current = true;
-    sessionStorage.setItem('dashTabsPicked', '1');
+    tabsNextMoveAt.current = Date.now() + 2000;
     tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   };
-  const pauseTabs = () => { tabsPausedUntil.current = Date.now() + 6000; };
+  const pauseTabs = () => { tabsNextMoveAt.current = Math.max(tabsNextMoveAt.current, Date.now() + 4000); };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
   const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling'>(
