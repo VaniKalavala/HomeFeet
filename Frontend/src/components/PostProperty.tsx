@@ -75,6 +75,11 @@ const normalizePurchaseTimeline = (value?: string) =>
   value && purchaseTimelineOptions.has(value) ? value : '';
 
 const INDIA_CENTER = { lat: 22.9734, lng: 78.6569 };
+// 8500000 -> "₹85,00,000 (85 Lakh)"
+const rupeesInWords = (n: number) => {
+  const short = n >= 1e7 ? `${+(n / 1e7).toFixed(2)} Crore` : n >= 1e5 ? `${+(n / 1e5).toFixed(2)} Lakh` : '';
+  return `₹${n.toLocaleString('en-IN')}${short ? ` (${short})` : ''}`;
+};
 const normalizeAssistedPhone = (value = '') => value.replace(/\D/g, '').slice(-10);
 
 const localityPincodeLookup: Record<string, string> = {
@@ -3893,42 +3898,61 @@ const PostProperty = () => {
                     <option key={option} value={option}>{option}</option>
                   ))}
                 </select>
+                {/* Every box has a label, so a filled-in value still says what it is. */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    value={unit.size}
-                    onChange={(e) => updateFloorPlanUnit(unitIndex, { size: e.target.value })}
-                    placeholder="Unit Size (e.g. 1550 Sq Ft)"
-                    className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-                  />
-                  <input
-                    value={unit.price}
-                    onChange={(e) => updateFloorPlanUnit(unitIndex, { price: e.target.value })}
-                    placeholder="Price for this unit (Rs)"
-                    type="number"
-                    min="0"
-                    step="any"
-                    className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-                  />
-                  <input
-                    value={unit.plotSizeSqYd}
-                    onChange={(e) => updateFloorPlanUnit(unitIndex, { plotSizeSqYd: e.target.value })}
-                    placeholder="Plot Size (Sq Yd)"
-                    className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-                  />
-                  <input
-                    value={unit.dimension}
-                    onChange={(e) => updateFloorPlanUnit(unitIndex, { dimension: e.target.value })}
-                    placeholder="Dimension (e.g. 30×40 ft)"
-                    className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-                  />
-                  <select
-                    value={unit.unitFacing}
-                    onChange={(e) => updateFloorPlanUnit(unitIndex, { unitFacing: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500 sm:col-span-2"
-                  >
-                    <option value="">{isVilla ? 'Villa Facing (this unit)' : 'Unit Facing'}</option>
-                    {flatFacingOptions.map(f => <option key={f} value={f}>{f}</option>)}
-                  </select>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {isApartment ? 'Flat Size (Sq Ft, built-up)' : isVilla ? 'Villa Built-up Size (Sq Ft)' : 'Unit Size (Sq Ft)'}
+                    <input
+                      value={unit.size}
+                      onChange={(e) => updateFloorPlanUnit(unitIndex, { size: e.target.value })}
+                      placeholder="e.g. 1550"
+                      inputMode="decimal"
+                      className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Price for this unit (₹)
+                    <input
+                      value={unit.price}
+                      onChange={(e) => updateFloorPlanUnit(unitIndex, { price: e.target.value })}
+                      placeholder="e.g. 8500000"
+                      type="number"
+                      min="0"
+                      step="any"
+                      className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
+                    />
+                    {Number(unit.price) >= 1000 && <span className="mt-1 block font-normal text-teal-700">{rupeesInWords(Number(unit.price))}</span>}
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {isApartment ? 'UDS – Undivided Share of Land (Sq Yd)' : 'Plot Area (Sq Yd)'}
+                    <input
+                      value={unit.plotSizeSqYd}
+                      onChange={(e) => updateFloorPlanUnit(unitIndex, { plotSizeSqYd: e.target.value })}
+                      placeholder={isApartment ? 'e.g. 40' : 'e.g. 200'}
+                      inputMode="decimal"
+                      className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {isApartment ? 'Flat Dimension (optional)' : 'Plot Dimension'}
+                    <input
+                      value={unit.dimension}
+                      onChange={(e) => updateFloorPlanUnit(unitIndex, { dimension: e.target.value })}
+                      placeholder="e.g. 30×40 ft"
+                      className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600 sm:col-span-2">
+                    {isVilla ? 'Villa Facing (this unit)' : 'Unit Facing'}
+                    <select
+                      value={unit.unitFacing}
+                      onChange={(e) => updateFloorPlanUnit(unitIndex, { unitFacing: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
+                    >
+                      <option value="">Select facing (East, West…)</option>
+                      {flatFacingOptions.map(f => <option key={f} value={f}>{f}</option>)}
+                    </select>
+                  </label>
                 </div>
 
                 <div className="mt-3">

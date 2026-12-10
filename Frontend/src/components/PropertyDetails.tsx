@@ -1150,6 +1150,7 @@ const PropertyDetails: React.FC = () => {
                         { label: 'Bedrooms', value: activeFloorPlanGroup?.label || property.bedrooms },
                         { label: 'Bathrooms', value: (property.bhkBathrooms && activeFloorPlanGroup?.label && property.bhkBathrooms[activeFloorPlanGroup.label]) || property.bathrooms },
                         { label: isApartmentLikeListing ? 'Flat Size' : 'Villa Unit Size', value: selectedFloorPlanUnit?.size ? `${selectedFloorPlanUnit.size} Sq Ft` : '' },
+                        { label: isApartmentLikeListing ? 'UDS (Undivided Share)' : 'Plot Area', value: selectedFloorPlanUnit?.plotSizeSqYd ? `${selectedFloorPlanUnit.plotSizeSqYd} Sq Yd` : '' },
                         { label: 'Facing', value: selectedFloorPlanUnit?.unitFacing || property.flatFacing },
                         { label: 'Floor', value: property.floorNumber ? `${property.floorNumber}${property.totalFloors ? ` of ${property.totalFloors}` : ''}` : '' },
                         { label: 'Furnishing', value: property.furnishingStatus },

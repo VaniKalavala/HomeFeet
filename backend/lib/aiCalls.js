@@ -122,7 +122,7 @@ const projectFacts = (p) => {
   const building = [p.totalFloors && `${p.totalFloors} floors`, p.projectTotalUnits && `${p.projectTotalUnits} units in total`].filter(Boolean);
   if (building.length) parts.push(`building: ${building.join(', ')}`);
   // Every flat type with size, price and facing ("what units are available?").
-  const types = unitTypes(p.floorPlanUnits);
+  const types = unitTypes(p.floorPlanUnits, FLAT_TYPES.includes(p.developmentType));
   if (types) parts.push(`unit types available: ${types}`);
   if (p.flatFacing || p.facing) parts.push(`facing: ${p.flatFacing || p.facing}`);
   const baths = Object.entries(p.bhkBathrooms || {}).filter(([, v]) => v).map(([k, v]) => `${k} has ${v} bathrooms`);
@@ -139,7 +139,17 @@ const projectFacts = (p) => {
 
 // "2BHK: 1150 or 1220 square feet, East or West facing, Rs 65 L to 70 L | 3BHK: ..."
 // One line per BHK type from the floor plans, in a stable order (2, 2.5, 3 ...).
-function unitTypes(units) {
+const FLAT_TYPES = ['apartment', 'standalone', 'high-rise', 'gated-community', 'group-house', 'newly-launched'];
+// 8500000 -> "85 lakh", 12500000 -> "1.25 crore"; text like "85 L" stays as is.
+const spokenPrice = (v) => {
+  const s = String(v || '').trim();
+  if (!/^\d+(\.\d+)?$/.test(s.replace(/,/g, ''))) return s;
+  const n = Number(s.replace(/,/g, ''));
+  if (n >= 1e7) return `${+(n / 1e7).toFixed(2)} crore`;
+  if (n >= 1e5) return `${+(n / 1e5).toFixed(2)} lakh`;
+  return `Rs ${n.toLocaleString('en-IN')}`;
+};
+function unitTypes(units, isFlat = false) {
   const byBhk = new Map();
   for (const u of units || []) {
     const bhk = String(u.bedrooms || '').trim();
@@ -147,7 +157,7 @@ function unitTypes(units) {
     const g = byBhk.get(bhk) || { sizes: new Set(), facings: new Set(), prices: [], plots: new Set() };
     if (u.size) g.sizes.add(String(u.size).replace(/\s*(sq\.?\s*ft\.?|sft|square feet)\s*$/i, '').trim());
     for (const f of String(u.unitFacing || '').split(/[,/]| and /i).map((x) => x.trim()).filter(Boolean)) g.facings.add(f);
-    if (u.price) g.prices.push(String(u.price).trim());
+    if (u.price) g.prices.push({ text: spokenPrice(u.price), n: Number(String(u.price).replace(/,/g, '')) || 0 });
     if (u.plotSizeSqYd) g.plots.add(String(u.plotSizeSqYd).trim());
     byBhk.set(bhk, g);
   }
@@ -156,9 +166,13 @@ function unitTypes(units) {
     const sizes = [...g.sizes].sort((a, b) => num(a) - num(b));
     const bits = [
       sizes.length && `${sizes.join(' or ')} square feet`,
-      g.plots.size && `on ${[...g.plots].join(' or ')} square yards plot`,
+      // Flats: UDS (undivided share of land); villas / houses: plot area.
+      g.plots.size && (isFlat ? `UDS (undivided share of land) ${[...g.plots].join(' or ')} square yards` : `on ${[...g.plots].join(' or ')} square yards plot`),
       g.facings.size && `${[...g.facings].join(' or ')} facing`,
-      g.prices.length && `price ${g.prices.length > 1 ? `${g.prices[0]} to ${g.prices[g.prices.length - 1]}` : g.prices[0]}`
+      g.prices.length && (() => {
+        const ps = [...g.prices].sort((a, b) => a.n - b.n);
+        return `price ${ps[0].text === ps[ps.length - 1].text ? ps[0].text : `${ps[0].text} to ${ps[ps.length - 1].text}`}`;
+      })()
     ].filter(Boolean);
     return `${bhk}${bits.length ? `: ${bits.join(', ')}` : ''}`;
   }).join(' | ');
