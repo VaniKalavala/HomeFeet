@@ -89,15 +89,35 @@ const retryTime = (attempts, now, s) => {
 };
 
 // Facts the AI may tell the customer (from the listing).
+// What the homes are, for "4 BHK villas" (not just "4 BHK homes").
+const HOME_KIND = {
+  villa: 'villas', apartment: 'apartments', 'high-rise': 'apartments (high-rise)', 'gated-community': 'homes in a gated community',
+  standalone: 'apartments (standalone building)', 'group-house': 'group houses', 'residential-house': 'independent houses',
+  'farm-house': 'farm houses', plotted: 'plots'
+};
+// Say units in words so the voice reads them right.
+const spokenUnit = (u) => {
+  const s = String(u || '').toLowerCase();
+  if (/yard|yd/.test(s)) return 'square yards';
+  if (/acre/.test(s)) return 'acres';
+  if (/guntha|gunta/.test(s)) return 'guntas';
+  if (/met/.test(s)) return 'square metres';
+  if (/ft|feet|sft/.test(s)) return 'square feet';
+  return s;
+};
 const projectFacts = (p) => {
   if (!p) return '';
   const parts = [];
-  if (p.bedrooms) parts.push(`${p.bedrooms} homes`);
-  const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin}-${p.flatSizeMax}` : p.flatSize;
-  if (size) parts.push(`size ${size} ${p.areaUnit || 'sq ft'}`);
+  const kind = HOME_KIND[p.developmentType] || '';
+  if (p.bedrooms || kind) parts.push(`${[p.bedrooms, kind || 'homes'].filter(Boolean).join(' ')}`);
+  // Home size (flat / villa built-up) is always in square feet. areaUnit is
+  // the unit of the LAND area (totalArea), never of the home size.
+  const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin} to ${p.flatSizeMax}` : p.flatSize;
+  if (size) parts.push(`home size ${size} square feet built-up area (square FEET, not square yards)`);
+  if (p.totalArea && p.areaUnit) parts.push(`${p.developmentType === 'plotted' ? 'plot / land' : 'total project land'} ${p.totalArea} ${spokenUnit(p.areaUnit)}`);
   if (p.totalBudget) parts.push(`price ${p.totalBudget}${p.totalBudgetOnwards ? ' onwards' : ''}`);
   else if (p.priceRange) parts.push(`price ${p.priceRange}`);
-  if (p.squareFeetPrice) parts.push(`Rs ${p.squareFeetPrice} per sq ft`);
+  if (p.squareFeetPrice) parts.push(`Rs ${p.squareFeetPrice} per square foot`);
   if (p.flatFacing || p.facing) parts.push(`${p.flatFacing || p.facing} facing`);
   if (p.possessionStatus) parts.push(`possession: ${p.possessionStatus}${p.possessionDate ? ` (${p.possessionDate})` : ''}`);
   if (p.reraId) parts.push(`RERA ${p.reraId}`);
