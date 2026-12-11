@@ -996,11 +996,16 @@ const PropertiesListingPage: React.FC = () => {
   };
 
   const visibleProperties = React.useMemo(() => {
-    const normalizedPropertyNumber = propertyNumberQuery.toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Property number (TEL-SP-921) or name: project, builder, society, locality.
+    const query = propertyNumberQuery.trim().toLowerCase();
+    const normalizedPropertyNumber = query.replace(/[^a-z0-9]/g, '');
     const matched = normalizedPropertyNumber
-      ? properties.filter((property) =>
-          getPropertyNumber(property, listingIntent).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)
-        )
+      ? properties.filter((property) => {
+          const x = property as any;
+          if (getPropertyNumber(property, listingIntent).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)) return true;
+          return [x.projectName, x.companyName, x.agentCompanyName, x.societyName, x.locality, x.landmark]
+            .some((v) => String(v || '').toLowerCase().includes(query));
+        })
       : properties;
 
     if (sortBy === 'relevance') return matched;
@@ -1933,7 +1938,7 @@ const PropertiesListingPage: React.FC = () => {
                   type="text"
                   value={propertyNumberQuery}
                   onChange={(event) => setPropertyNumberQuery(event.target.value)}
-                  placeholder="Search property no. TEL-DP-101"
+                  placeholder="Search project name or property no."
                   className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm font-semibold text-slate-900 shadow-sm outline-none transition placeholder:font-medium placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
                 {propertyNumberQuery && (
@@ -1941,7 +1946,7 @@ const PropertiesListingPage: React.FC = () => {
                     type="button"
                     onClick={() => setPropertyNumberQuery('')}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                    aria-label="Clear property number search"
+                    aria-label="Clear search"
                   >
                     <X className="h-4 w-4" />
                   </button>
