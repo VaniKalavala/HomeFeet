@@ -959,6 +959,68 @@ interface Testimonial {
   createdAt: string;
 }
 
+// Give a builder / owner an email + password login for one property.
+const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({ property, onClose }) => {
+  const p = property as any;
+  const [form, setForm] = useState({ email: '', password: '', name: '', company: p.companyName || '', phone: '' });
+  const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const submit = async (overwritePassword = false) => {
+    setBusy(true); setMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/admin/properties/${property._id}/give-login`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, overwritePassword })
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && d.needsOverwrite) {
+        if (window.confirm(d.error)) return submit(true);
+        setMsg({ ok: false, text: 'Not changed.' });
+        return;
+      }
+      if (!res.ok) throw new Error(d.error || 'Could not create the login');
+      setMsg({ ok: true, text: d.message });
+    } catch (err: any) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
+  };
+  const input = 'mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal text-slate-900 focus:ring-2 focus:ring-teal-500';
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <form className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-2 text-lg font-bold text-slate-900"><KeyRound className="h-5 w-5 text-teal-700" /> Give login</p>
+            <p className="text-sm text-slate-500">{property.projectName || property.societyName || property.locality}: they log in with this email and password and manage it from their Dashboard.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="space-y-3">
+          <label className="block text-xs font-semibold text-slate-600">Email *<input type="email" required value={form.email} onChange={set('email')} className={input} autoComplete="off" /></label>
+          <label className="block text-xs font-semibold text-slate-600">Password * (min 6)
+            <div className="relative">
+              <input type={showPw ? 'text' : 'password'} required minLength={6} value={form.password} onChange={set('password')} className={`${input} pr-16`} autoComplete="new-password" />
+              <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 mt-0.5 -translate-y-1/2 text-xs font-semibold text-teal-700">{showPw ? 'Hide' : 'Show'}</button>
+            </div>
+          </label>
+          <label className="block text-xs font-semibold text-slate-600">Company<input value={form.company} onChange={set('company')} className={input} placeholder="e.g. GRUPE BUILDERS AND DEVELOPERS LLP" /></label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-semibold text-slate-600">Contact person<input value={form.name} onChange={set('name')} className={input} /></label>
+            <label className="block text-xs font-semibold text-slate-600">Mobile (optional)<input inputMode="numeric" value={form.phone} onChange={set('phone')} className={input} placeholder="10 digits" /></label>
+          </div>
+        </div>
+        {msg && <p className={`mt-3 rounded-lg px-3 py-2 text-sm font-semibold ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{msg.text}</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{msg?.ok ? 'Done' : 'Cancel'}</button>
+          {!msg?.ok && <button type="submit" disabled={busy} className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">{busy ? 'Saving…' : 'Create login'}</button>}
+        </div>
+      </form>
+    </div>
+  );
+};
+
 const AdminPanel: React.FC = () => {
   const navigate = useNavigate();
   const [properties, setProperties] = useState<Property[]>([]);
@@ -966,6 +1028,7 @@ const AdminPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [showModal, setShowModal] = useState(false);
+  const [giveLoginFor, setGiveLoginFor] = useState<Property | null>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [inquiries, setInquiries] = useState<any[]>([]);
   const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
@@ -2213,6 +2276,7 @@ const AdminPanel: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50">
+      {giveLoginFor && <GiveLoginModal property={giveLoginFor} onClose={() => setGiveLoginFor(null)} />}
       <div className={`${activeAdminPage === 'whatsapp' ? 'max-w-[104rem]' : 'max-w-7xl'} mx-auto px-4 py-8`}>
         {/* Header */}
         <div className="mb-6 rounded-lg bg-slate-950 p-8 text-white shadow-xl">
@@ -4456,6 +4520,15 @@ const AdminPanel: React.FC = () => {
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setGiveLoginFor(property)}
+                            title="Give the builder / owner an email + password login for this property"
+                            className="flex items-center gap-1 rounded-lg border border-teal-200 px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Login
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteProperty(property._id, property.projectName || property.societyName)}

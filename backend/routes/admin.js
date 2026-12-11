@@ -383,6 +383,76 @@ router.post('/properties/:id/marketing-sheet/sync', isAdmin, async (req, res) =>
   }
 });
 
+// POST give a builder / owner an email + password login for this property
+// { email, password, name?, company?, phone?, overwritePassword? }
+// Creates the account (or updates the one with that email) and moves the
+// property under it, so they log in and see it on their Dashboard.
+router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
+  try {
+    const bcrypt = require('bcryptjs');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const name = String(req.body?.name || '').trim();
+    const company = String(req.body?.company || '').trim();
+    const phone = String(req.body?.phone || '').replace(/\D/g, '').slice(-10);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    if (req.body?.phone && !/^\d{10}$/.test(phone)) return res.status(400).json({ error: 'Mobile number must be 10 digits' });
+
+    const property = await Property.findById(req.params.id);
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+
+    let user = await User.findOne({ email }).select('+password');
+    if (user && ['admin'].includes(user.accountType)) return res.status(400).json({ error: 'This email belongs to an admin account' });
+    if (user && user.password && !req.body?.overwritePassword) {
+      return res.status(409).json({ error: `${email} already has a login. Change its password and move this property to it?`, needsOverwrite: true });
+    }
+    if (phone) {
+      const phoneOwner = await User.findOne({ phone }).select('_id email').lean();
+      if (phoneOwner && (!user || String(phoneOwner._id) !== String(user._id))) {
+        return res.status(400).json({ error: 'That mobile number already belongs to another account. Leave it empty or use another number.' });
+      }
+    }
+    const companyName = company || property.companyName || '';
+    const nameParts = (name || companyName || 'Builder').split(/\s+/);
+    const created = !user;
+    if (!user) {
+      user = new User({
+        firstName: nameParts[0], lastName: nameParts.slice(1).join(' '), email,
+        accountType: property.propertyShareOption === 'owner' ? 'owner' : 'builder',
+        isVerified: true, builderCompanyName: companyName, builderSubscriptionPlan: 'none'
+      });
+    } else {
+      if (name) { user.firstName = nameParts[0]; user.lastName = nameParts.slice(1).join(' '); }
+      if (companyName && !user.builderCompanyName) user.builderCompanyName = companyName;
+      user.isVerified = true;
+    }
+    if (phone && !user.phone) user.phone = phone;
+    user.password = await bcrypt.hash(password, 10);
+    await user.save();
+
+    // Update only these fields: a full save would re-check every required
+    // field, and older listings may be missing some (e.g. landmark).
+    const previousUserId = property.userId;
+    const move = { userId: String(user._id) };
+    if (user.phone) move.phone = user.phone;
+    if (company && !property.companyName) move.companyName = company;
+    await Property.updateOne({ _id: property._id }, { $set: move });
+    Object.assign(property, move);
+    console.log(`[admin] property ${property._id} login given to ${email} (was user ${previousUserId})`);
+
+    res.json({
+      success: true, created,
+      message: `${created ? 'Login created' : 'Login updated'}: ${email} can now log in with email + password and manage ${property.projectName || 'this property'}.`,
+      user: { _id: user._id, email: user.email, firstName: user.firstName, accountType: user.accountType },
+      property: { _id: property._id, userId: property.userId }
+    });
+  } catch (error) {
+    console.error('Error giving property login:', error);
+    res.status(error.code === 11000 ? 400 : 500).json({ error: error.code === 11000 ? 'That email or mobile is already used by another account' : 'Failed to create the login' });
+  }
+});
+
 // DELETE property (admin-only, e.g. when listing details are not proper)
 router.delete('/properties/:id', isAdmin, async (req, res) => {
   try {
