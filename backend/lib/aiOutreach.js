@@ -6,7 +6,9 @@
 // - Calls go out only between the calling hours (IST), a few at a time,
 //   from the same scheduler as the builders' lead calls (lib/aiCalls.js).
 // - Contacts who opted out (replied STOP) or have no valid mobile are skipped.
-// - Not answered / busy -> tried again later (up to maxAttempts).
+// - Calls go one at a time by default (atATime), so builders are called one by one.
+// - Not answered / busy -> tried again at other times of day (up to maxAttempts,
+//   default 5; same plan as lead calls: 2 hours later, next morning, next evening...).
 // - The result (outcome, summary, transcript, recording) is saved on the
 //   AiCall (kind 'outreach') and on the contact; interested / call back /
 //   wants a person -> admin alerted on WhatsApp.
@@ -78,17 +80,21 @@ const AGENT_PROMPT = [
   '',
   'At the end of the call set these variables:',
   '- outcome: interested (wants demo / login / more details), callback (busy, call later), not_interested, or wants_human (wants a person to call)',
-  '- callback_date: YYYY-MM-DD if they gave a day for the demo or call back, else empty',
+  '- demo_date: YYYY-MM-DD if they agreed a day for a demo, else empty',
+  '- callback_date: YYYY-MM-DD if they asked to be called back on a day, else empty',
   '- email: their email if they shared it, else empty',
   '- call_summary: 1 or 2 sentences in English: their projects, how they get leads now, what they asked and what they want next',
   '- Marketing_Budget: their monthly marketing / advertising budget if they mentioned it, else empty'
 ].join('\n');
 
-const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'Telugu', startHour: 10, endHour: 19, maxAttempts: 2, paused: false };
+const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'Telugu', startHour: 10, endHour: 19, maxAttempts: 5, atATime: 1, paused: false, plan: 2 };
 
 const getSettings = async () => {
   const doc = await AppSetting.findOne({ key: KEY }).lean();
-  return { ...DEFAULTS, ...(doc?.value || {}) };
+  const saved = doc?.value || {};
+  // Plan 2: 5 tries if not answered (was 2), calls one at a time.
+  if (doc && saved.plan !== 2) Object.assign(saved, { maxAttempts: 5, atATime: 1, plan: 2 });
+  return { ...DEFAULTS, ...saved };
 };
 
 const saveSettings = async (input = {}) => {
@@ -104,7 +110,8 @@ const saveSettings = async (input = {}) => {
   if (hour(input.startHour) !== null) next.startHour = hour(input.startHour);
   if (hour(input.endHour) !== null) next.endHour = hour(input.endHour);
   if (next.startHour >= next.endHour) throw Object.assign(new Error('Calling hours: start must be before end'), { status: 400 });
-  if ([1, 2, 3].includes(Number(input.maxAttempts))) next.maxAttempts = Number(input.maxAttempts);
+  if ([1, 2, 3, 4, 5].includes(Number(input.maxAttempts))) next.maxAttempts = Number(input.maxAttempts);
+  if ([1, 2, 3, 4].includes(Number(input.atATime))) next.atATime = Number(input.atATime);
   if (typeof input.paused === 'boolean') next.paused = input.paused;
   if (input.resetPitch) next.pitch = DEFAULT_PITCH;
   await AppSetting.updateOne({ key: KEY }, { $set: { value: next } }, { upsert: true });
@@ -186,8 +193,7 @@ const afterNotConnected = async (call, now = new Date()) => {
   const dnd = /NDNC|DND/i.test(call.failureReason || '');
   const startFailed = /^Could not start/.test(call.failureReason || '');
   if (!dnd && !startFailed && attempts < settings.maxAttempts) {
-    let next = new Date(now.getTime() + 3 * 3600 * 1000);
-    if (!ai.inHours(next, settings)) next = ai.nextCallingTime(next, settings);
+    const next = ai.retryTime(attempts, now, settings);
     contact.set({ 'aiIntro.state': 'retry', 'aiIntro.lastStatus': call.status, 'aiIntro.nextAttemptAt': next });
   } else {
     contact.set({
@@ -209,7 +215,7 @@ const finishCall = async (call, status) => {
   call.minutes = Math.max(1, Math.ceil(call.duration / 60));
   const v = call.variables || {};
   const raw = String(v.outcome || v.disposition || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
-  call.outcome = OUTCOMES.includes(raw) ? raw : raw === 'site_visit' || raw === 'demo' ? 'interested' : 'unknown';
+  call.outcome = OUTCOMES.includes(raw) ? raw : ['site_visit', 'demo', 'demo_booked'].includes(raw) ? 'interested' : 'unknown';
   const pick = (...keys) => { for (const k of keys) { const x = v[k]; if (x !== undefined && x !== null && String(x).trim()) return String(x).trim(); } return ''; };
   const budget = pick('Marketing_Budget', 'marketing_budget', 'budget');
   call.summary = [pick('summary', 'call_summary'), budget && `Marketing budget: ${budget}`].filter(Boolean).join(' · ').slice(0, 600);
@@ -217,10 +223,11 @@ const finishCall = async (call, status) => {
 
   const contact = await BuilderContact.findById(call.leadId).catch(() => null);
   if (!contact) return { ok: true };
-  const followUp = ai.validDate(v.callback_date) || (['interested', 'callback', 'wants_human'].includes(call.outcome) ? new Date(Date.now() + 24 * 3600 * 1000) : null);
+  const demoAt = ai.validDate(v.demo_date);
+  const followUp = ai.validDate(v.callback_date) || demoAt || (['interested', 'callback', 'wants_human'].includes(call.outcome) ? new Date(Date.now() + 24 * 3600 * 1000) : null);
   contact.set({
     'aiIntro.state': 'done', 'aiIntro.lastStatus': 'connected', 'aiIntro.outcome': call.outcome,
-    'aiIntro.summary': call.summary, 'aiIntro.followUpAt': followUp, 'aiIntro.nextAttemptAt': null, 'aiIntro.calledAt': new Date()
+    'aiIntro.summary': call.summary, 'aiIntro.followUpAt': followUp, 'aiIntro.demoAt': demoAt, 'aiIntro.nextAttemptAt': null, 'aiIntro.calledAt': new Date()
   });
   const email = String(v.email || '').trim();
   if (!contact.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) contact.email = email.toLowerCase();
@@ -231,7 +238,7 @@ const finishCall = async (call, status) => {
   await contact.save();
   const label = { interested: 'Interested in HomeFeet', callback: 'Asked for a call back', wants_human: 'Wants a person to call' }[call.outcome];
   if (label) {
-    await require('./builderCampaign').alertAdmin(contact, `AI intro call: ${label}${v.callback_date ? ` (${v.callback_date})` : ''}. ${call.summary}`).catch(() => {});
+    await require('./builderCampaign').alertAdmin(contact, `AI intro call: ${label}${v.demo_date ? ` · demo ${v.demo_date}` : ''}${v.callback_date ? ` · call back ${v.callback_date}` : ''}. ${call.summary}`).catch(() => {});
   }
   return { ok: true };
 };
@@ -241,6 +248,9 @@ const runOutreachCycle = async (now = new Date(), free = 1) => {
   if (free <= 0 || !isReady()) return 0;
   const settings = await getSettings();
   if (settings.paused || !ai.inHours(now, settings)) return 0;
+  // One by one: at most atATime intro calls ringing together.
+  free = Math.min(free, (settings.atATime || 1) - await AiCall.countDocuments({ kind: 'outreach', status: 'calling' }));
+  if (free <= 0) return 0;
   const due = await BuilderContact.find({
     'aiIntro.state': { $in: ['queued', 'retry'] },
     campaignOptOut: { $ne: true },
@@ -356,7 +366,54 @@ const overview = async () => {
 
 const fetchRecording = (call) => ai.fetchRecording(call, appId());
 
+// Admin "Builder leads" board: every contact the AI has called or will call,
+// with number, result, follow-up / demo date, notes and the call history.
+const BOARD_FILTERS = {
+  all: {},
+  followups: { 'aiIntro.followUpAt': { $ne: null } },
+  interested: { 'aiIntro.outcome': 'interested' },
+  callback: { 'aiIntro.outcome': 'callback' },
+  wants_human: { 'aiIntro.outcome': 'wants_human' },
+  not_interested: { 'aiIntro.outcome': 'not_interested' },
+  not_reached: { 'aiIntro.lastStatus': { $in: ['not_reached', 'failed'] } },
+  queue: { 'aiIntro.state': { $in: ['queued', 'retry', 'calling'] } }
+};
+const board = async (filter = 'all') => {
+  const contacts = await BuilderContact.find({ 'aiIntro.state': { $nin: ['', null] }, ...(BOARD_FILTERS[filter] || {}) })
+    .select('city companyName contactPersonName mobile email aiIntro campaignOptOut loginUserId')
+    .sort({ 'aiIntro.followUpAt': 1, 'aiIntro.lastAttemptAt': -1 }).limit(500).lean();
+  const ids = contacts.map((c) => String(c._id));
+  const calls = await AiCall.find({ kind: 'outreach', leadId: { $in: ids } }).sort({ startedAt: -1 }).lean();
+  const byContact = {};
+  for (const c of calls) {
+    (byContact[c.leadId] = byContact[c.leadId] || []).push({
+      _id: c._id, status: c.status, outcome: c.outcome, summary: c.summary, failureReason: c.failureReason,
+      duration: c.duration, language: c.language, attemptNo: c.attemptNo, startedAt: c.startedAt,
+      transcript: c.transcript || [], hasRecording: Boolean(c.interactionId)
+    });
+  }
+  const [all, due] = await Promise.all([
+    BuilderContact.countDocuments({ 'aiIntro.state': { $nin: ['', null] } }),
+    BuilderContact.countDocuments({ 'aiIntro.followUpAt': { $ne: null, $lte: new Date(Date.now() + 24 * 3600 * 1000) } })
+  ]);
+  return { total: all, followUpsDue: due, contacts: contacts.map((c) => ({ ...c, calls: byContact[String(c._id)] || [] })) };
+};
+
+// Admin edits a builder lead: follow-up / demo date, follow-up done, note.
+const updateLead = async (id, input = {}, by = 'Admin') => {
+  const contact = await BuilderContact.findById(id).catch(() => null);
+  if (!contact) throw Object.assign(new Error('Contact not found'), { status: 404 });
+  const date = (v) => (v === null || v === '' ? null : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? new Date(`${v}T11:00:00+05:30`) : undefined);
+  if (input.followUpAt !== undefined && date(input.followUpAt) !== undefined) contact.set('aiIntro.followUpAt', date(input.followUpAt));
+  if (input.demoAt !== undefined && date(input.demoAt) !== undefined) contact.set('aiIntro.demoAt', date(input.demoAt));
+  if (input.followUpDone) contact.set('aiIntro.followUpAt', null);
+  const text = String(input.note || '').trim();
+  if (text) contact.set('aiIntro.notes', [...(contact.aiIntro?.notes || []), { text: text.slice(0, 1000), at: new Date(), by }].slice(-50));
+  await contact.save();
+  return contact.aiIntro;
+};
+
 module.exports = {
   DEFAULT_PITCH, AGENT_PROMPT, OUTCOMES, getSettings, saveSettings, missingConfig, isReady,
-  runOutreachCycle, finishCall, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
+  runOutreachCycle, finishCall, board, updateLead, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
 };

@@ -957,6 +957,14 @@ router.post('/ai-outreach/cancel', isAdmin, async (req, res) => {
     res.json({ cancelled: await outreachLib().cancelQueue(ids && ids.length ? ids : null) });
   } catch (err) { outreachErr(res, err); }
 });
+// GET /api/admin/ai-outreach/leads?filter=all|followups|interested|callback|wants_human|not_interested|not_reached|queue
+router.get('/ai-outreach/leads', isAdmin, async (req, res) => {
+  try { res.json(await outreachLib().board(String(req.query.filter || 'all'))); } catch (err) { outreachErr(res, err); }
+});
+// PATCH /api/admin/ai-outreach/leads/:id { followUpAt?, demoAt?, followUpDone?, note? }
+router.patch('/ai-outreach/leads/:id', isAdmin, async (req, res) => {
+  try { res.json({ aiIntro: await outreachLib().updateLead(req.params.id, req.body || {}, adminName(req)) }); } catch (err) { outreachErr(res, err); }
+});
 // POST /api/admin/ai-outreach/test { phone } - the intro call to the admin's own phone.
 router.post('/ai-outreach/test', isAdmin, async (req, res) => {
   try { res.json(await outreachLib().testCall(req.body?.phone)); } catch (err) { outreachErr(res, err); }

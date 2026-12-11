@@ -92,6 +92,8 @@ const builderContactSchema = new mongoose.Schema({
     outcome: { type: String, default: '' },        // interested | callback | not_interested | wants_human | unknown
     summary: { type: String, default: '' },
     followUpAt: { type: Date, default: null },
+    demoAt: { type: Date, default: null },
+    notes: { type: [{ _id: false, text: String, at: Date, by: String }], default: [] },
     lastCallId: { type: String, default: '' },
     calledAt: { type: Date, default: null }
   }
