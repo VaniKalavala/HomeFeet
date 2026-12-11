@@ -306,7 +306,9 @@ export const AiCallingPanel: React.FC = () => {
   if (error) return <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>;
   if (!data) return <div className="flex h-40 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-violet-600" /></div>;
   const s = data.settings;
-  if (!s.enabled) {
+  // Off and never used: intro + buy. Off but with past calls: the history
+  // stays visible below (calls are never deleted).
+  if (!s.enabled && data.calls.length === 0) {
     return (
       <div className="rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white p-6">
         <p className="flex items-center gap-2 text-lg font-bold text-violet-900"><Bot className="h-6 w-6" /> AI Calling</p>
@@ -348,10 +350,17 @@ export const AiCallingPanel: React.FC = () => {
   return (
     <div className="space-y-4">
       {tabs}
+      {!s.enabled && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="font-bold text-amber-900">AI calling is off: new leads are not being called.</p>
+          <p className="mt-1 text-sm text-amber-800">Your past calls are below.{data.canBuy && data.pricing ? ' Buy minutes to switch it on again.' : ' Ask the builder (account owner) to buy minutes to switch it on again.'}</p>
+          {data.canBuy && data.pricing && <div className="mt-3"><BuyAiMinutes pricing={data.pricing} onBought={bought} /></div>}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className={`rounded-xl p-4 text-white bg-gradient-to-br ${s.paused ? 'from-slate-400 to-slate-500' : (s.minutesBalance || 0) > 0 ? 'from-violet-500 to-indigo-600' : 'from-red-500 to-rose-600'}`}>
+        <div className={`rounded-xl p-4 text-white bg-gradient-to-br ${!s.enabled ? 'from-slate-400 to-slate-500' : s.paused ? 'from-slate-400 to-slate-500' : (s.minutesBalance || 0) > 0 ? 'from-violet-500 to-indigo-600' : 'from-red-500 to-rose-600'}`}>
           <p className="text-xs font-semibold opacity-90">Status</p>
-          <p className="text-xl font-bold">{s.paused ? 'Paused' : (s.minutesBalance || 0) > 0 ? 'On' : 'No minutes'}</p>
+          <p className="text-xl font-bold">{!s.enabled ? 'Off' : s.paused ? 'Paused' : (s.minutesBalance || 0) > 0 ? 'On' : 'No minutes'}</p>
         </div>
         <div className={`rounded-xl p-4 text-white bg-gradient-to-br ${lowMinutes ? 'from-amber-500 to-orange-600' : 'from-emerald-500 to-green-600'}`}>
           <p className="text-xs font-semibold opacity-90">Minutes left</p>
@@ -369,7 +378,7 @@ export const AiCallingPanel: React.FC = () => {
           <p className="text-xs opacity-90">{data.last30Days.byOutcome.interested || 0} interested · {data.last30Days.byOutcome.wants_human || 0} want a person</p>
         </div>
       </div>
-      {lowMinutes && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Minutes are running low. Buy more below, or new leads will not be called.</p>}
+      {s.enabled && lowMinutes && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Minutes are running low. Buy more below, or new leads will not be called.</p>}
       {!data.serverReady && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200">HomeFeet is finishing the AI calling setup. Calls will start soon.</p>}
 
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
@@ -389,7 +398,7 @@ export const AiCallingPanel: React.FC = () => {
           </select>
         </label>
         <span className="text-xs text-slate-500">Up to {s.maxAttempts || 5} tries per lead</span>
-        {data.canChange && (
+        {data.canChange && s.enabled && (
           <button type="button" disabled={saving} onClick={() => change({ paused: !s.paused })}
             className={`ml-auto flex items-center gap-1 rounded px-3 py-1.5 font-semibold text-white disabled:opacity-50 ${s.paused ? 'bg-green-600 hover:bg-green-700' : 'bg-slate-600 hover:bg-slate-700'}`}>
             {s.paused ? <><Play className="h-4 w-4" /> Resume AI calls</> : <><Pause className="h-4 w-4" /> Pause AI calls</>}
@@ -397,7 +406,7 @@ export const AiCallingPanel: React.FC = () => {
         )}
       </div>
 
-      {data.canBuy && data.pricing && <BuyAiMinutes pricing={data.pricing} onBought={bought} />}
+      {s.enabled && data.canBuy && data.pricing && <BuyAiMinutes pricing={data.pricing} onBought={bought} />}
 
       <div className="rounded-lg border border-slate-200 bg-white">
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
