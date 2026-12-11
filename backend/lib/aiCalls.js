@@ -200,13 +200,14 @@ const outboundsUrl = (s) => `https://apps.sarvam.ai/api/outbounds/v1/orgs/${enco
 
 // Admin "Test setup": call the admin's own number with simpler and simpler
 // requests until Sarvam accepts one, to find which part it refuses.
-const testSetup = async (toPhone, language = 'Telugu') => {
-  const s = sarvam();
-  const missing = missingConfig();
+// opts (intro agent): { appId, appVersion, versionEnv, appIdEnv, vars, metadata, missing }
+const testSetup = async (toPhone, language = 'Telugu', opts = {}) => {
+  const s = { ...sarvam(), ...(opts.appId ? { appId: opts.appId, appVersion: opts.appVersion } : {}) };
+  const missing = opts.missing || missingConfig();
   if (missing.length) return { ok: false, results: [], message: `Missing on Render: ${missing.join(', ')}` };
   const phone = toE164(toPhone);
   if (!phone) return { ok: false, results: [], message: 'Enter a valid 10-digit Indian mobile number' };
-  const vars = {
+  const vars = opts.vars || {
     customer_name: 'Test', project_name: 'Test Project', project_location: 'Hyderabad',
     project_facts: '3 BHK homes; price 1 Cr onwards', builder_name: 'HomeFeet', language
   };
@@ -216,17 +217,18 @@ const testSetup = async (toPhone, language = 'Telugu') => {
   });
   const noPlus = (p) => String(p).replace(/^\+/, '');
   const variants = [
-    ['Full request (as used for leads)', { app_config: app({ agent_variables: vars, app_overrides: { initial_language_name: language } }), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
+    ['Full request (as used for real calls)', { app_config: app({ agent_variables: vars, app_overrides: { initial_language_name: language } }), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: opts.metadata || { test: true } } }],
     ['Without the language setting', { app_config: app({ agent_variables: vars }), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
     ['Without the agent variables', { app_config: app(), user_config: { user_phone_number: phone }, webhook_config: { url: webhookUrl(), metadata: { test: true } } }],
     ['Without the webhook', { app_config: app(), user_config: { user_phone_number: phone } }],
     ['Phone numbers without +', { app_config: app({}, noPlus(s.agentPhone)), user_config: { user_phone_number: noPlus(phone) } }],
     ['Customer number as 10 digits', { app_config: app(), user_config: { user_phone_number: phone.slice(-10) } }]
   ];
-  const rawVersion = env('SARVAM_APP_VERSION', '1');
+  const versionEnv = opts.versionEnv || 'SARVAM_APP_VERSION';
+  const rawVersion = env(versionEnv, '1');
   const using = {
-    SARVAM_ORG_ID: s.orgId, SARVAM_WORKSPACE_ID: s.workspaceId, SARVAM_APP_ID: s.appId,
-    SARVAM_APP_VERSION: `${s.appVersion}${String(s.appVersion) !== rawVersion ? ` (Render has "${rawVersion}" - must be a plain number)` : ''}`,
+    SARVAM_ORG_ID: s.orgId, SARVAM_WORKSPACE_ID: s.workspaceId, [opts.appIdEnv || 'SARVAM_APP_ID']: s.appId,
+    [versionEnv]: `${s.appVersion}${String(s.appVersion) !== rawVersion ? ` (Render has "${rawVersion}" - must be a plain number)` : ''}`,
     SARVAM_CONNECTION_ID: s.connectionId, SARVAM_AGENT_PHONE: s.agentPhone,
     SARVAM_API_KEY: s.apiKey ? `${s.apiKey.slice(0, 4)}…${s.apiKey.slice(-3)} (${s.apiKey.length} characters)` : ''
   };
@@ -239,7 +241,7 @@ const testSetup = async (toPhone, language = 'Telugu') => {
       try { data = JSON.parse(raw); } catch { /* not JSON */ }
       if (res.ok && data.attempt_id) {
         results.push({ label, ok: true, detail: `Accepted - your phone should ring (attempt ${data.attempt_id})` });
-        return { ok: true, using, results, message: label === variants[0][0] ? 'Setup is correct.' : `Sarvam accepted only: "${label}". The step before it shows what Sarvam refuses.` };
+        return { ok: true, attemptId: String(data.attempt_id), fullRequest: label === variants[0][0], using, results, message: label === variants[0][0] ? 'Setup is correct.' : `Sarvam accepted only: "${label}". The step before it shows what Sarvam refuses.` };
       }
       results.push({ label, ok: false, detail: `HTTP ${res.status}: ${sarvamError(data, raw)}`.slice(0, 400) });
       if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -249,7 +251,7 @@ const testSetup = async (toPhone, language = 'Telugu') => {
       results.push({ label, ok: false, detail: err.message });
     }
   }
-  return { ok: false, using, results, message: 'Sarvam refused every version. Check the App ID, App version (published?), Connection ID and agent phone number.' };
+  return { ok: false, using, results, message: `Sarvam refused every version. Check the App ID, the App version (is that version published in Sarvam?), and that the agent phone number / connection is attached to this agent.` };
 };
 
 // Ask Sarvam to call. Returns the AiCall document.

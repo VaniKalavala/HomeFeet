@@ -289,26 +289,28 @@ const callQueuedNow = async (now = new Date()) => {
   return runOutreachCycle(now, free);
 };
 
-// Admin test: call the admin's own phone with the real pitch.
+// Admin test: call the admin's own phone with the real pitch. If Sarvam
+// refuses, simpler and simpler requests show which part it refuses.
 const testCall = async (toPhone) => {
   const missing = missingConfig();
-  if (missing.length) return { ok: false, message: `Missing on Render: ${missing.join(', ')}` };
-  const phone = ai.toE164(toPhone);
-  if (!phone) return { ok: false, message: 'Enter a valid 10-digit Indian mobile number' };
+  if (missing.length) return { ok: false, results: [], message: `Missing on Render: ${missing.join(', ')}` };
+  if (!ai.toE164(toPhone)) return { ok: false, results: [], message: 'Enter a valid 10-digit Indian mobile number' };
   const settings = await getSettings();
-  const call = await AiCall.create({ kind: 'outreach', leadId: 'test', requestedBy: 'Admin test', language: settings.language, phone });
-  try {
-    call.attemptId = await sendCall(requestBody({
-      call, phone, language: settings.language,
-      vars: varsFor({ contactPersonName: 'Test', companyName: 'Test Builders', city: 'Hyderabad' }, settings)
-    }));
+  const call = await AiCall.create({ kind: 'outreach', leadId: 'test', requestedBy: 'Admin test', language: settings.language, phone: ai.toE164(toPhone) });
+  const vars = { ...varsFor({ contactPersonName: 'Test', companyName: 'Test Builders', city: 'Hyderabad' }, settings), language: settings.language };
+  const r = await ai.testSetup(toPhone, settings.language, {
+    appId: appId(), appVersion: appVersion(), appIdEnv: 'SARVAM_OUTREACH_APP_ID', versionEnv: 'SARVAM_OUTREACH_APP_VERSION',
+    vars, missing, metadata: { callId: String(call._id), leadId: 'test', kind: 'outreach' }
+  });
+  if (r.ok && r.fullRequest) {
+    call.attemptId = r.attemptId;
     await call.save();
-    return { ok: true, message: 'Calling your phone now. The result shows in the list below after the call.' };
-  } catch (err) {
-    call.status = 'failed'; call.failureReason = err.message.slice(0, 500); call.endedAt = new Date();
-    await call.save();
-    return { ok: false, message: err.message };
+    return { ...r, message: 'Setup is correct - calling your phone now. The result shows in the list below after the call.' };
   }
+  call.status = 'failed'; call.endedAt = new Date();
+  call.failureReason = (r.ok ? `Only a simpler request worked: ${r.message}` : `${r.message} ${(r.results[0] || {}).detail || ''}`).slice(0, 500);
+  await call.save();
+  return r;
 };
 
 // Admin overview: settings, setup status, queue and recent calls.

@@ -176,6 +176,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [test, setTest] = useState<{ ok: boolean; message: string; using?: Record<string, string>; results?: { label: string; ok: boolean; detail: string }[] } | null>(null);
 
   const load = async () => {
     try {
@@ -286,12 +287,27 @@ export const AdminAiOutreachPanel: React.FC = () => {
           <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="your mobile" className="w-40 rounded border border-slate-200 px-2 py-1" />
           <button type="button" disabled={busy === 'test' || testPhone.replace(/\D/g, '').length < 10}
             onClick={() => window.confirm(`The AI will call ${testPhone} (your own phone) with the saved pitch. Continue?`) && run('test', async () => {
-              const d = await post('/test', { phone: testPhone });
-              if (!d.ok) throw new Error(d.message);
-              return d.message;
+              setTest(null);
+              setTest(await post('/test', { phone: testPhone }));
             })}
             className="rounded bg-violet-600 px-3 py-1 font-semibold text-white hover:bg-violet-700 disabled:opacity-50">{busy === 'test' ? 'Calling…' : 'Test call'}</button>
         </div>
+        {test && (
+          <div className="mt-2 space-y-1">
+            <p className={`font-bold ${test.ok ? 'text-green-700' : 'text-red-700'}`}>{test.message}</p>
+            {(test.results || []).map((r) => (
+              <p key={r.label} className="text-xs"><span className={r.ok ? 'text-green-700' : 'text-red-600'}>{r.ok ? '✓' : '✗'}</span> <b>{r.label}</b>: {r.detail}</p>
+            ))}
+            {test.using && (
+              <div className="mt-2 rounded bg-white p-2 text-xs ring-1 ring-violet-200">
+                <p className="font-bold text-slate-700">Values the server is using (compare with Sarvam):</p>
+                {Object.entries(test.using).map(([k, v]) => (
+                  <p key={k} className="font-mono"><span className="text-slate-500">{k}</span> = <span className="break-all text-slate-900">{v ? `[${v}]` : '(empty)'}</span></p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <button type="button" onClick={() => setShowPrompt(!showPrompt)} className="mt-3 text-xs font-semibold text-violet-800 hover:underline">
           {showPrompt ? 'Hide' : 'Show'} the Sarvam agent prompt (paste into the new intro agent)
         </button>
