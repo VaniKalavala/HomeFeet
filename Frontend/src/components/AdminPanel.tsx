@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BadgeCheck, Bot, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { getPropertyNumber, normalizePropertyNumber } from '../lib/propertyNumber';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
@@ -1329,15 +1330,17 @@ const AdminPanel: React.FC = () => {
     }
 
     // Search query
-    // Project / builder name, place, phone, or the property id (a pasted
-    // homefeet.in/property/<id> link works too).
+    // Property number (TEL-SP-921), project / builder name, place, phone, or
+    // the property id (a pasted homefeet.in/property/<id> link works too).
     if (filters.searchQuery) {
       const query = filters.searchQuery.trim().toLowerCase();
       const id = query.match(/[a-f0-9]{24}/)?.[0];
+      const asNumber = normalizePropertyNumber(query);
       filtered = id
         ? filtered.filter(p => String(p._id).toLowerCase() === id)
         : filtered.filter(p => {
           const x = p as any;
+          if (asNumber.length >= 3 && normalizePropertyNumber(getPropertyNumber(x)).includes(asNumber)) return true;
           return [p.projectName, x.companyName, x.agentCompanyName, p.locality, p.societyName, p.city, p.landmark, p.developmentType, x.phone, x.contactPhone]
             .some(v => String(v || '').toLowerCase().includes(query));
         });
@@ -2350,7 +2353,7 @@ const AdminPanel: React.FC = () => {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search project, builder, location, phone or paste link"
+                placeholder="Search property no. (TEL-SP-921), project, builder, location or phone"
                 value={filters.searchQuery}
                 onChange={(e) => setFilters(prev => ({ ...prev, searchQuery: e.target.value }))}
                 className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-3 text-sm focus:ring-2 focus:ring-teal-500"
@@ -4517,6 +4520,7 @@ const AdminPanel: React.FC = () => {
                         <div className="min-w-0">
                           <h3 className="text-lg font-semibold text-gray-900">
                             {property.projectName || property.societyName || property.locality}
+                            <span className="ml-2 inline-block rounded-full bg-blue-50 px-2 py-0.5 align-middle text-xs font-black text-blue-800">{getPropertyNumber(property as any)}</span>
                           </h3>
                           {((property as any).companyName || (property.projectName && property.societyName && property.societyName !== property.projectName)) && (
                             <p className="text-xs font-semibold text-slate-500">

@@ -46,6 +46,7 @@ import {
   Zap
 } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
+import { getPropertyNumber } from '../lib/propertyNumber';
 import LoginModal from './LoginModal';
 
 const formatMoney = (value?: string) => {
@@ -65,28 +66,7 @@ const cleanType = (value?: string) =>
 const commercialDevelopmentTypes = ['commercial-plot', 'office-space', 'retail', 'hospitality', 'industrial'];
 const apartmentLikeTypes = ['apartment', 'standalone', 'high-rise', 'gated-community', 'group-house'];
 
-const propertyNumberPrefix = (property: any) => {
-  const intent = String(property?.listingIntent || 'development').toLowerCase();
-  const type = String(property?.developmentType || '').toLowerCase();
-  if (commercialDevelopmentTypes.includes(type)) return 'CP';
-  if (intent === 'sell' && apartmentLikeTypes.includes(type)) return 'SF';
-  if (intent === 'buy') return 'BY';
-  if (intent === 'sell') return 'SP';
-  return 'DP';
-};
-
-const propertyStatePrefix = (property: any) => {
-  const state = String(property?.state || property?.city || 'Telangana').replace(/[^a-z]/gi, '').toUpperCase();
-  return (state || 'TEL').slice(0, 3).padEnd(3, 'X');
-};
-
-const propertyNumber = (property: any) => {
-  const id = String(property?._id || '');
-  const stableNumber = id
-    .split('')
-    .reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return `${propertyStatePrefix(property)}-${propertyNumberPrefix(property)}-${101 + (stableNumber % 900)}`;
-};
+const propertyNumber = (property: any) => getPropertyNumber(property);
 
 const fallbackPropertyImage = 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=900&q=80';
 const isDisplayableImage = (url = '') => url && !url.toLowerCase().includes('.pdf');

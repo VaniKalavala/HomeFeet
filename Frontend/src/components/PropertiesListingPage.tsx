@@ -25,6 +25,7 @@ import {
   X
 } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
+import { getPropertyNumber } from '../lib/propertyNumber';
 import { fetchHappeningProjects, getBuilderInitial, getBuilderLabel, getBuilderLogo, getProjectConfiguration, getProjectImage, getProjectPriceRange } from '../lib/happeningProjects';
 import LoginModal from './LoginModal';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
@@ -119,27 +120,6 @@ const getStoredSelectedCity = () => localStorage.getItem('selectedCity') || DEFA
 const getCityCenter = (city?: string) => CITY_CENTERS[city || DEFAULT_CITY] || CITY_CENTERS[DEFAULT_CITY];
 const commercialDevelopmentTypes = ['commercial-plot', 'office-space', 'retail', 'hospitality', 'industrial'];
 const apartmentLikeTypes = ['apartment', 'standalone', 'high-rise', 'gated-community', 'group-house'];
-const getPropertyNumberPrefix = (property: Pick<Property, 'listingIntent' | 'developmentType'>, fallbackIntent = 'development') => {
-  const intent = String(property.listingIntent || fallbackIntent || 'development').toLowerCase();
-  const type = String(property.developmentType || '').toLowerCase();
-  if (commercialDevelopmentTypes.includes(type)) return 'CP';
-  if (intent === 'sell' && apartmentLikeTypes.includes(type)) return 'SF';
-  if (intent === 'buy') return 'BY';
-  if (intent === 'sell') return 'SP';
-  return 'DP';
-};
-
-const getPropertyStatePrefix = (property: Pick<Property, 'state' | 'city'>) => {
-  const state = String(property.state || property.city || 'Telangana').replace(/[^a-z]/gi, '').toUpperCase();
-  return (state || 'TEL').slice(0, 3).padEnd(3, 'X');
-};
-
-const getPropertyNumber = (property: Pick<Property, '_id' | 'listingIntent' | 'developmentType' | 'state' | 'city'>, fallbackIntent = 'development') => {
-  const id = String(property._id || '');
-  const stableNumber = id.split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return `${getPropertyStatePrefix(property)}-${getPropertyNumberPrefix(property, fallbackIntent)}-${101 + (stableNumber % 900)}`;
-};
-
 const PropertiesListingPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
