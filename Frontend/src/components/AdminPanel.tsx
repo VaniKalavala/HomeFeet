@@ -979,7 +979,7 @@ const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({
       const d = await res.json().catch(() => ({}));
       if (res.status === 409 && d.needsOverwrite) {
         if (window.confirm(d.error)) return submit(true);
-        setMsg({ ok: false, text: 'Not changed.' });
+        setMsg({ ok: false, text: 'Not changed. To move the property without changing their password, clear the Password box and tap Move property.' });
         return;
       }
       if (!res.ok) throw new Error(d.error || 'Could not create the login');
@@ -1000,9 +1000,9 @@ const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({
         </div>
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-slate-600">Email *<input type="email" required value={form.email} onChange={set('email')} className={input} autoComplete="off" /></label>
-          <label className="block text-xs font-semibold text-slate-600">Password * (min 6)
+          <label className="block text-xs font-semibold text-slate-600">Password (min 6). Leave empty if this email already has a login: the property is moved and their password stays the same.
             <div className="relative">
-              <input type={showPw ? 'text' : 'password'} required minLength={6} value={form.password} onChange={set('password')} className={`${input} pr-16`} autoComplete="new-password" />
+              <input type={showPw ? 'text' : 'password'} minLength={6} value={form.password} onChange={set('password')} className={`${input} pr-16`} autoComplete="new-password" />
               <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 mt-0.5 -translate-y-1/2 text-xs font-semibold text-teal-700">{showPw ? 'Hide' : 'Show'}</button>
             </div>
           </label>
@@ -1015,7 +1015,7 @@ const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({
         {msg && <p className={`mt-3 rounded-lg px-3 py-2 text-sm font-semibold ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{msg.text}</p>}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{msg?.ok ? 'Done' : 'Cancel'}</button>
-          {!msg?.ok && <button type="submit" disabled={busy} className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">{busy ? 'Saving…' : 'Create login'}</button>}
+          {!msg?.ok && <button type="submit" disabled={busy} className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">{busy ? 'Saving…' : form.password ? 'Create login' : 'Move property'}</button>}
         </div>
       </form>
     </div>

@@ -396,7 +396,7 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
     const company = String(req.body?.company || '').trim();
     const phone = String(req.body?.phone || '').replace(/\D/g, '').slice(-10);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
-    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    if (password && password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
     if (req.body?.phone && !/^\d{10}$/.test(phone)) return res.status(400).json({ error: 'Mobile number must be 10 digits' });
 
     const property = await Property.findById(req.params.id);
@@ -404,9 +404,13 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
 
     let user = await User.findOne({ email }).select('+password');
     if (user && ['admin'].includes(user.accountType)) return res.status(400).json({ error: 'This email belongs to an admin account' });
-    if (user && user.password && !req.body?.overwritePassword) {
-      return res.status(409).json({ error: `${email} already has a login. Change its password and move this property to it?`, needsOverwrite: true });
+    // Existing login + a password typed in: ask before changing it. Existing
+    // login + no password: just move the property (password unchanged).
+    if (user && user.password && password && !req.body?.overwritePassword) {
+      return res.status(409).json({ error: `${email} already has a login. Change its password and move this property to it? (Cancel, then leave Password empty to move the property without changing the password.)`, needsOverwrite: true });
     }
+    if (!user && !password) return res.status(400).json({ error: 'This email has no login yet: enter a password (min 6 characters)' });
+    if (user && !user.password && !password) return res.status(400).json({ error: 'This account has no password yet: enter one (min 6 characters)' });
     if (phone) {
       const phoneOwner = await User.findOne({ phone }).select('_id email').lean();
       if (phoneOwner && (!user || String(phoneOwner._id) !== String(user._id))) {
@@ -416,20 +420,27 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
     const companyName = company || property.companyName || '';
     const nameParts = (name || companyName || 'Builder').split(/\s+/);
     const created = !user;
+    const passwordChanged = Boolean(password);
     if (!user) {
       user = new User({
         firstName: nameParts[0], lastName: nameParts.slice(1).join(' '), email,
         accountType: property.propertyShareOption === 'owner' ? 'owner' : 'builder',
-        isVerified: true, builderCompanyName: companyName, builderSubscriptionPlan: 'none'
+        isVerified: true, builderCompanyName: companyName, builderSubscriptionPlan: 'none',
+        password: await bcrypt.hash(password, 10)
       });
+      if (phone) user.phone = phone;
+      await user.save();
     } else {
-      if (name) { user.firstName = nameParts[0]; user.lastName = nameParts.slice(1).join(' '); }
-      if (companyName && !user.builderCompanyName) user.builderCompanyName = companyName;
-      user.isVerified = true;
+      // Existing account: set only these fields. A full save re-checks every
+      // field, and older accounts can hold data that no longer passes.
+      const set = { isVerified: true };
+      if (name) Object.assign(set, { firstName: nameParts[0], lastName: nameParts.slice(1).join(' ') });
+      if (companyName && !user.builderCompanyName) set.builderCompanyName = companyName;
+      if (phone && !user.phone) set.phone = phone;
+      if (password) set.password = await bcrypt.hash(password, 10);
+      await User.updateOne({ _id: user._id }, { $set: set });
+      Object.assign(user, set);
     }
-    if (phone && !user.phone) user.phone = phone;
-    user.password = await bcrypt.hash(password, 10);
-    await user.save();
 
     // Update only these fields: a full save would re-check every required
     // field, and older listings may be missing some (e.g. landmark).
@@ -443,13 +454,13 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
 
     res.json({
       success: true, created,
-      message: `${created ? 'Login created' : 'Login updated'}: ${email} can now log in with email + password and manage ${property.projectName || 'this property'}.`,
+      message: `${property.projectName || 'This property'} is now under ${email}${created ? ' (new login created)' : passwordChanged ? ' (password changed)' : ' (password unchanged)'}. It shows in their Posted Properties after they log in with email + password.`,
       user: { _id: user._id, email: user.email, firstName: user.firstName, accountType: user.accountType },
       property: { _id: property._id, userId: property.userId }
     });
   } catch (error) {
     console.error('Error giving property login:', error);
-    res.status(error.code === 11000 ? 400 : 500).json({ error: error.code === 11000 ? 'That email or mobile is already used by another account' : 'Failed to create the login' });
+    res.status(error.code === 11000 ? 400 : 500).json({ error: error.code === 11000 ? 'That email or mobile is already used by another account' : `Failed: ${error.message || 'unknown error'}` });
   }
 });
 
