@@ -17,6 +17,8 @@ interface Property {
   developerRatio: string;
   imageUrl: string;
   plotDiagramUrl?: string;
+  companyName?: string;
+  agentCompanyName?: string;
 }
 
 interface PropertyCardProps {
@@ -61,6 +63,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property }) => {
       </div>
       <div className="p-5">
         <h3 className="line-clamp-1 text-lg font-black capitalize text-slate-950">{title}</h3>
+        {(property.companyName || property.agentCompanyName) && <p className="line-clamp-1 text-xs font-semibold text-slate-500">By {property.companyName || property.agentCompanyName}</p>}
         <p className="mt-2 flex items-center gap-2 text-sm text-slate-600">
           <MapPin className="h-4 w-4 text-teal-700" />
           {location}

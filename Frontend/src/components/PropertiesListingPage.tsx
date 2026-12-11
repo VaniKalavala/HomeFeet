@@ -2612,9 +2612,12 @@ const PropertiesListingPage: React.FC = () => {
 
                     {/* Property Details */}
                     <div className="flex flex-1 flex-col p-4">
-                      <h3 className="mb-2 line-clamp-1 text-lg font-semibold capitalize text-gray-900">
+                      <h3 className={`${listingIntent !== 'buy' && (property.companyName || property.agentCompanyName) ? 'mb-0.5' : 'mb-2'} line-clamp-1 text-lg font-semibold capitalize text-gray-900`}>
                         {listingIntent === 'buy' ? `Buyer requirement in ${getDisplayLocality(property)}` : propertyTitle(property)}
                       </h3>
+                      {listingIntent !== 'buy' && (property.companyName || property.agentCompanyName) && (
+                        <p className="mb-2 line-clamp-1 text-xs font-semibold text-slate-500">By {property.companyName || property.agentCompanyName}</p>
+                      )}
                       <div className="flex items-center text-sm text-gray-600 mb-3">
                         <MapPin className="h-4 w-4 mr-1 flex-shrink-0" />
                         <span className={`line-clamp-1 min-w-0 flex-1 ${
