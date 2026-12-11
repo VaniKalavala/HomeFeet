@@ -915,6 +915,63 @@ router.patch('/ai-calling/:builderUserId', isAdmin, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// ---------- AI intro calls to builder contacts (lib/aiOutreach.js) ----------
+const outreachLib = () => require('../lib/aiOutreach');
+const outreachErr = (res, err) => res.status(err.status || 500).json({ error: err.message });
+const adminName = (req) => `Admin ${req.user?.name || req.user?.phone || req.user?.email || ''}`.trim();
+
+// GET /api/admin/ai-outreach - pitch, setup, queue, recent calls.
+router.get('/ai-outreach', isAdmin, async (_req, res) => {
+  try { res.json(await outreachLib().overview()); } catch (err) { outreachErr(res, err); }
+});
+// PUT /api/admin/ai-outreach { pitch?, language?, startHour?, endHour?, maxAttempts?, paused?, resetPitch? }
+router.put('/ai-outreach', isAdmin, async (req, res) => {
+  try { res.json({ settings: await outreachLib().saveSettings(req.body || {}) }); } catch (err) { outreachErr(res, err); }
+});
+// POST /api/admin/ai-outreach/call { contactIds?: [], city?: 'Hyderabad', again?: bool }
+// One or more contacts, or every contact of a city not yet called.
+router.post('/ai-outreach/call', isAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let ids = Array.isArray(b.contactIds) ? b.contactIds.map(String).filter((id) => /^[a-f\d]{24}$/i.test(id)).slice(0, 500) : [];
+    if (!ids.length && b.city) {
+      const rows = await BuilderContact.find({
+        ...getBuilderContactCityQuery(String(b.city)),
+        campaignOptOut: { $ne: true },
+        mobile: { $nin: ['', null] },
+        isGenuineContact: { $ne: false },
+        $or: [{ 'aiIntro.state': { $in: ['', null] } }, { aiIntro: { $exists: false } }]
+      }).select('_id').limit(500).lean();
+      ids = rows.map((r) => String(r._id));
+    }
+    if (!ids.length) return res.status(400).json({ error: 'No contacts to call' });
+    const result = await outreachLib().queueContacts(ids, adminName(req), { again: Boolean(b.again) });
+    const started = result.queued ? await outreachLib().callQueuedNow() : 0;
+    res.json({ ...result, started });
+  } catch (err) { outreachErr(res, err); }
+});
+// POST /api/admin/ai-outreach/cancel { contactIds? } - empty = whole queue.
+router.post('/ai-outreach/cancel', isAdmin, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.contactIds) ? req.body.contactIds.map(String) : null;
+    res.json({ cancelled: await outreachLib().cancelQueue(ids && ids.length ? ids : null) });
+  } catch (err) { outreachErr(res, err); }
+});
+// POST /api/admin/ai-outreach/test { phone } - the intro call to the admin's own phone.
+router.post('/ai-outreach/test', isAdmin, async (req, res) => {
+  try { res.json(await outreachLib().testCall(req.body?.phone)); } catch (err) { outreachErr(res, err); }
+});
+// GET /api/admin/ai-outreach/calls/:callId/recording - wav audio.
+router.get('/ai-outreach/calls/:callId/recording', isAdmin, async (req, res) => {
+  try {
+    const call = await require('../models/AiCall').findOne({ _id: req.params.callId, kind: 'outreach' }).catch(() => null);
+    if (!call) return res.status(404).json({ error: 'Call not found' });
+    const audio = await outreachLib().fetchRecording(call);
+    if (!audio) return res.status(404).json({ error: 'Recording not available' });
+    res.set('Content-Type', 'audio/wav').send(audio);
+  } catch (err) { outreachErr(res, err); }
+});
+
 // Is there enough money on HomeFeet's Meta ad account for the live campaigns?
 router.get('/ad-campaigns/meta-funds', isAdmin, async (_req, res) => {
   try { res.json(await require('../lib/metaFunds').fundsSummary()); } catch (err) { res.status(500).json({ error: err.message }); }

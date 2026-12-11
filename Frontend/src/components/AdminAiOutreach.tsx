@@ -1,0 +1,329 @@
+// Admin: HomeFeet's own AI intro calls to builder contacts - the AI agent
+// explains HomeFeet to builders and how it compares with other portals.
+import React, { useEffect, useState } from 'react';
+import { Copy, PhoneCall, RefreshCw } from 'lucide-react';
+import { API_BASE } from '../lib/api';
+
+export interface AiIntro {
+  state?: string; attempts?: number; lastAttemptAt?: string | null; nextAttemptAt?: string | null;
+  lastStatus?: string; outcome?: string; summary?: string; followUpAt?: string | null; calledAt?: string | null;
+}
+
+interface OutreachSettings { pitch: string; language: string; startHour: number; endHour: number; maxAttempts: number; paused: boolean }
+interface OutreachCall {
+  _id: string; status: string; outcome?: string; summary?: string; failureReason?: string; duration?: number;
+  minutes?: number; language?: string; requestedBy?: string; attemptNo?: number; startedAt?: string;
+  transcript: { role: string; text: string }[]; hasRecording?: boolean;
+  contact?: { companyName?: string; contactPersonName?: string; city?: string; mobile?: string } | null;
+}
+interface Overview {
+  settings: OutreachSettings; defaultPitch: string; agentPrompt: string; missing: string[]; queue: number;
+  totals: { calls: number; connected: number; interested: number; minutes: number }; calls: OutreachCall[];
+}
+
+const IST = 'Asia/Kolkata';
+const headers = (json = false): Record<string, string> => ({
+  ...(json ? { 'Content-Type': 'application/json' } : {}),
+  Authorization: `Bearer ${localStorage.getItem('token') || ''}`
+});
+const when = (v?: string | null) => (v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: IST }) : '');
+const day = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: IST }) : '');
+const dur = (s?: number) => { const t = Math.round(s || 0); return t ? `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, '0')}s` : ''; };
+const hourLabel = (h: number) => (h === 0 || h === 24 ? '12 AM' : h === 12 ? '12 PM' : h < 12 ? `${h} AM` : `${h - 12} PM`);
+
+const OUTCOME: Record<string, { label: string; cls: string }> = {
+  interested: { label: '★ Interested', cls: 'bg-green-100 text-green-800' },
+  callback: { label: 'Call back', cls: 'bg-blue-100 text-blue-800' },
+  wants_human: { label: 'Wants a person', cls: 'bg-amber-100 text-amber-800' },
+  not_interested: { label: 'Not interested', cls: 'bg-slate-200 text-slate-700' },
+  unknown: { label: 'Result unclear', cls: 'bg-slate-100 text-slate-600' }
+};
+const STATUS: Record<string, string> = { calling: 'Ringing…', no_answer: 'Not answered', busy: 'Busy', failed: 'Failed', connected: 'Connected' };
+
+const post = async (path: string, body: object, method = 'POST') => {
+  const res = await fetch(`${API_BASE}/admin/ai-outreach${path}`, { method, headers: headers(true), body: JSON.stringify(body) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || 'Failed');
+  return d;
+};
+const queueMessage = (d: { queued: number; started: number; skipped: { companyName: string; why: string }[] }) => [
+  d.queued ? `${d.queued} contact${d.queued === 1 ? '' : 's'} queued for the AI intro call${d.started ? ` (${d.started} calling now)` : ' - calls go out during calling hours'}.` : 'Nobody queued.',
+  ...d.skipped.slice(0, 8).map((s) => `• ${s.companyName}: ${s.why}`),
+  d.skipped.length > 8 ? `• …and ${d.skipped.length - 8} more skipped` : ''
+].filter(Boolean).join('\n');
+
+// Badge on a builder contact card.
+export const AiIntroBadge: React.FC<{ intro?: AiIntro }> = ({ intro }) => {
+  if (!intro?.state) return null;
+  if (['queued', 'retry'].includes(intro.state)) {
+    return <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-700">🤖 AI intro call {intro.state === 'retry' ? `try ${(intro.attempts || 0) + 1} at ${when(intro.nextAttemptAt)}` : 'queued'}</span>;
+  }
+  if (intro.state === 'calling') return <span className="rounded-full bg-violet-100 px-2.5 py-1 text-violet-800">🤖 AI calling now…</span>;
+  const o = intro.lastStatus === 'connected' ? OUTCOME[intro.outcome || 'unknown'] || OUTCOME.unknown : null;
+  return (
+    <span title={intro.summary || ''} className={`rounded-full px-2.5 py-1 ${o ? o.cls : 'bg-red-50 text-red-700'}`}>
+      🤖 {o ? o.label : intro.lastStatus === 'not_reached' ? 'AI: not reached' : 'AI call failed'}
+      {intro.followUpAt && o ? ` · follow up ${day(intro.followUpAt)}` : ''}
+    </span>
+  );
+};
+
+// Summary line under the badges.
+export const AiIntroSummary: React.FC<{ intro?: AiIntro }> = ({ intro }) => (
+  intro?.summary ? <p className="mt-2 rounded bg-violet-50 px-2 py-1 text-xs text-violet-900">🤖 {intro.summary}{intro.calledAt ? ` (${day(intro.calledAt)})` : ''}</p> : null
+);
+
+// "AI intro call" button on a builder contact card.
+export const AiIntroCallButton: React.FC<{ contactId: string; intro?: AiIntro; optOut?: boolean; hasMobile: boolean; onDone: () => void }> = ({ contactId, intro, optOut, hasMobile, onDone }) => {
+  const [busy, setBusy] = useState(false);
+  const inQueue = ['queued', 'retry', 'calling'].includes(intro?.state || '');
+  const click = async () => {
+    const again = intro?.state === 'done';
+    if (!window.confirm(again ? 'This builder was already called by the AI. Call again?' : 'The AI agent will call this builder to introduce HomeFeet. Continue?')) return;
+    setBusy(true);
+    try { alert(queueMessage(await post('/call', { contactIds: [contactId], again }))); onDone(); } catch (err: any) { alert(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <button
+      type="button"
+      onClick={click}
+      disabled={busy || inQueue || optOut || !hasMobile}
+      title={optOut ? 'Opted out (replied STOP) - not called' : !hasMobile ? 'No mobile number' : inQueue ? 'Already in the AI call queue' : 'AI agent calls to introduce HomeFeet'}
+      className="inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+    >
+      <PhoneCall className="h-4 w-4" />
+      {busy ? 'Queuing…' : inQueue ? 'AI call queued' : intro?.state === 'done' ? 'AI intro call again' : 'AI intro call'}
+    </button>
+  );
+};
+
+// "Call all not yet called" for the selected city.
+export const AiIntroCallCityButton: React.FC<{ city: string; onDone: () => void }> = ({ city, onDone }) => {
+  const [busy, setBusy] = useState(false);
+  const click = async () => {
+    const where = city && city !== 'all' ? city : 'all cities';
+    if (!window.confirm(`The AI agent will call every genuine builder contact in ${where} that was not called yet (opted-out contacts are skipped). Continue?`)) return;
+    setBusy(true);
+    try { alert(queueMessage(await post('/call', { city: city || 'all' }))); onDone(); } catch (err: any) { alert(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <button type="button" onClick={click} disabled={busy}
+      className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50">
+      <PhoneCall className="h-4 w-4" />{busy ? 'Queuing…' : 'AI intro call: all not yet called'}
+    </button>
+  );
+};
+
+const Recording: React.FC<{ callId: string }> = ({ callId }) => {
+  const [url, setUrl] = useState('');
+  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  if (url) return <audio controls autoPlay src={url} className="mt-1 h-8 w-full max-w-md" />;
+  return (
+    <button type="button" disabled={state === 'loading'} className="text-xs font-semibold text-violet-700 hover:underline disabled:opacity-50"
+      onClick={async () => {
+        setState('loading');
+        try {
+          const res = await fetch(`${API_BASE}/admin/ai-outreach/calls/${callId}/recording`, { headers: headers() });
+          if (!res.ok) throw new Error();
+          setUrl(URL.createObjectURL(await res.blob()));
+        } catch { setState('error'); }
+      }}>
+      {state === 'loading' ? 'Loading recording…' : state === 'error' ? 'Recording not available' : '▶ Play recording'}
+    </button>
+  );
+};
+
+const CallRow: React.FC<{ call: OutreachCall }> = ({ call }) => {
+  const [open, setOpen] = useState(false);
+  const o = call.status === 'connected' ? OUTCOME[call.outcome || 'unknown'] || OUTCOME.unknown : null;
+  return (
+    <div className="rounded-lg border border-slate-200 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-bold text-slate-900">{call.contact?.companyName || 'Deleted contact'}</span>
+        {call.contact?.contactPersonName && <span className="text-slate-600">· {call.contact.contactPersonName}</span>}
+        {call.contact?.city && <span className="text-xs text-slate-500">{call.contact.city}</span>}
+        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${o ? o.cls : call.status === 'calling' ? 'bg-violet-100 text-violet-800' : 'bg-red-50 text-red-700'}`}>
+          {o ? o.label : STATUS[call.status] || call.status}
+        </span>
+        <span className="ml-auto text-xs text-slate-500">{when(call.startedAt)}{call.duration ? ` · ${dur(call.duration)}` : ''} · {call.language} · try {call.attemptNo || 1}</span>
+      </div>
+      {call.summary && <p className="mt-1 text-slate-700">{call.summary}</p>}
+      {call.failureReason && call.status !== 'connected' && <p className="mt-1 text-xs text-red-600">{call.failureReason}</p>}
+      <div className="mt-1 flex flex-wrap gap-3">
+        {call.transcript.length > 0 && (
+          <button type="button" onClick={() => setOpen(!open)} className="text-xs font-semibold text-violet-700 hover:underline">{open ? 'Hide conversation' : 'Show conversation'}</button>
+        )}
+        {call.hasRecording && <Recording callId={call._id} />}
+      </div>
+      {open && (
+        <div className="mt-2 max-h-72 space-y-1 overflow-y-auto rounded bg-slate-50 p-2 text-xs">
+          {call.transcript.map((t, i) => (
+            <p key={i}><b className={t.role === 'user' ? 'text-teal-700' : 'text-violet-700'}>{t.role === 'user' ? 'Builder' : 'AI'}:</b> {t.text}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const AdminAiOutreachPanel: React.FC = () => {
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState<OutreachSettings | null>(null);
+  const [busy, setBusy] = useState('');
+  const [testPhone, setTestPhone] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [filter, setFilter] = useState('all');
+
+  const load = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/admin/ai-outreach`, { headers: headers() });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Could not load');
+      setData(d); setForm((f) => f || d.settings); setError('');
+    } catch (err: any) { setError(err.message); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const run = async (key: string, fn: () => Promise<string | void>) => {
+    setBusy(key); setMsg(null);
+    try { const text = await fn(); if (text) setMsg({ ok: true, text }); await load(); } catch (err: any) { setMsg({ ok: false, text: err.message }); } finally { setBusy(''); }
+  };
+  const save = (patch: Partial<OutreachSettings> & { resetPitch?: boolean } = {}) => run('save', async () => {
+    const d = await post('', { ...form, ...patch }, 'PUT');
+    setForm(d.settings);
+    return patch.resetPitch ? 'Pitch reset to the default.' : patch.paused !== undefined ? (patch.paused ? 'AI intro calls paused.' : 'AI intro calls running.') : 'Saved.';
+  });
+
+  if (error) return <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>;
+  if (!data || !form) return <div className="flex h-40 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-violet-600" /></div>;
+  const calls = data.calls.filter((c) => filter === 'all' || (filter === 'connected' ? c.status === 'connected' : c.outcome === filter));
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg bg-white p-4 shadow">
+        <h3 className="text-lg font-black text-slate-950">🤖 HomeFeet intro calls to builders</h3>
+        <p className="mt-1 text-sm text-slate-600">
+          An AI voice agent calls builders from <b>Builder contacts</b> and explains what HomeFeet does for them and how it differs from other portals.
+          Start calls with the <b>AI intro call</b> button on a contact, or <b>AI intro call: all not yet called</b> for a city. Contacts who replied STOP are never called.
+          Interested, call-back and "wants a person" results are sent to the admin WhatsApp.
+        </p>
+      </div>
+
+      <div className={`rounded-lg p-4 text-sm ring-1 ${data.missing.length ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-green-50 text-green-900 ring-green-200'}`}>
+        {data.missing.length ? (
+          <>
+            <p className="font-bold">One more step: create the intro agent in Sarvam and add on Render (Environment):</p>
+            <p className="mt-1 font-mono text-xs">{data.missing.join(', ')}{data.missing.includes('SARVAM_OUTREACH_APP_ID') ? ' (and SARVAM_OUTREACH_APP_VERSION, the published version number)' : ''}</p>
+            <p className="mt-1 text-xs">It uses the same Sarvam account, phone number and webhook as the lead-calling agent. Paste the agent prompt below into the new Sarvam agent.</p>
+          </>
+        ) : <p className="font-bold">✓ The intro agent is set up.{form.paused ? ' Calls are paused.' : ''}</p>}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {[
+          ['In queue', data.queue], ['Calls', data.totals.calls], ['Connected', data.totals.connected],
+          ['Interested', data.totals.interested], ['Minutes', data.totals.minutes]
+        ].map(([label, v]) => (
+          <div key={String(label)} className="rounded-lg bg-white p-3 shadow"><p className="text-xs text-slate-500">{label}</p><p className="text-xl font-black text-slate-900">{v}</p></div>
+        ))}
+      </div>
+
+      {msg && <p className={`whitespace-pre-line rounded p-2 text-sm font-semibold ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{msg.text}</p>}
+
+      <div className="rounded-lg bg-white p-4 shadow">
+        <div className="flex flex-wrap items-end gap-3 text-sm">
+          <label className="flex flex-col gap-1"><span className="text-xs font-semibold text-slate-600">Language</span>
+            <select value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })} className="rounded border border-slate-200 px-2 py-1.5">
+              {['Telugu', 'English', 'Hindi'].map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1"><span className="text-xs font-semibold text-slate-600">Call from (IST)</span>
+            <select value={form.startHour} onChange={(e) => setForm({ ...form, startHour: Number(e.target.value) })} className="rounded border border-slate-200 px-2 py-1.5">
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1"><span className="text-xs font-semibold text-slate-600">until</span>
+            <select value={form.endHour} onChange={(e) => setForm({ ...form, endHour: Number(e.target.value) })} className="rounded border border-slate-200 px-2 py-1.5">
+              {Array.from({ length: 24 }, (_, i) => i + 1).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1"><span className="text-xs font-semibold text-slate-600">Tries if not answered</span>
+            <select value={form.maxAttempts} onChange={(e) => setForm({ ...form, maxAttempts: Number(e.target.value) })} className="rounded border border-slate-200 px-2 py-1.5">
+              {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={busy === 'save'} onClick={() => save()} className="rounded bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50">Save</button>
+          <button type="button" disabled={busy === 'save'} onClick={() => save({ paused: !form.paused })}
+            className={`rounded px-3 py-1.5 font-semibold ${form.paused ? 'bg-green-600 text-white hover:bg-green-700' : 'border border-amber-300 text-amber-800 hover:bg-amber-50'}`}>
+            {form.paused ? '▶ Resume calls' : '⏸ Pause calls'}
+          </button>
+          {data.queue > 0 && (
+            <button type="button" disabled={busy === 'cancel'} onClick={() => window.confirm(`Take all ${data.queue} waiting contacts out of the queue? (Calls already ringing finish.)`) && run('cancel', async () => `${(await post('/cancel', {})).cancelled} taken out of the queue.`)}
+              className="rounded border border-red-200 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50">Empty queue</button>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-lg bg-white p-4 shadow">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold text-slate-900">HomeFeet pitch (what the AI tells builders)</h4>
+          <button type="button" onClick={() => window.confirm('Replace your pitch with the default HomeFeet pitch?') && save({ resetPitch: true })} className="text-xs font-semibold text-slate-500 hover:underline">Reset to default</button>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">The AI uses only these facts. Keep them true: no prices or claims you cannot back up, and no names of other portals.</p>
+        <textarea value={form.pitch} onChange={(e) => setForm({ ...form, pitch: e.target.value })} rows={16} className="mt-2 w-full rounded border border-slate-200 p-2 font-mono text-xs" />
+        <div className="mt-2 flex items-center gap-3">
+          <button type="button" disabled={busy === 'save'} onClick={() => save()} className="rounded bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-50">Save pitch</button>
+          <span className="text-xs text-slate-500">{form.pitch.length} / 6000 characters</span>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-violet-200 bg-violet-50 p-4 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-violet-900">Test - the AI calls my own phone with this pitch:</span>
+          <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="your mobile" className="w-40 rounded border border-slate-200 px-2 py-1" />
+          <button type="button" disabled={busy === 'test' || testPhone.replace(/\D/g, '').length < 10}
+            onClick={() => window.confirm(`The AI will call ${testPhone} (your own phone) with the saved pitch. Continue?`) && run('test', async () => {
+              const d = await post('/test', { phone: testPhone });
+              if (!d.ok) throw new Error(d.message);
+              return d.message;
+            })}
+            className="rounded bg-violet-600 px-3 py-1 font-semibold text-white hover:bg-violet-700 disabled:opacity-50">{busy === 'test' ? 'Calling…' : 'Test call'}</button>
+        </div>
+        <button type="button" onClick={() => setShowPrompt(!showPrompt)} className="mt-3 text-xs font-semibold text-violet-800 hover:underline">
+          {showPrompt ? 'Hide' : 'Show'} the Sarvam agent prompt (paste into the new intro agent)
+        </button>
+        {showPrompt && (
+          <div className="mt-2">
+            <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded bg-white p-2 text-xs ring-1 ring-violet-200">{data.agentPrompt}</pre>
+            <button type="button" onClick={() => navigator.clipboard.writeText(data.agentPrompt).then(() => setMsg({ ok: true, text: 'Agent prompt copied.' }))}
+              className="mt-2 inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"><Copy className="h-3 w-3" /> Copy prompt</button>
+            <p className="mt-2 text-xs text-violet-900">
+              In Sarvam: agent variables <b>contact_name, company_name, city, homefeet_pitch, language</b>; end-of-call variables <b>outcome, callback_date, email, summary</b>; webhook = the same URL as the lead-calling agent.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-lg bg-white p-4 shadow">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h4 className="font-bold text-slate-900">Recent intro calls</h4>
+          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="rounded border border-slate-200 px-2 py-1 text-sm">
+            <option value="all">All</option>
+            <option value="connected">Connected</option>
+            <option value="interested">Interested</option>
+            <option value="callback">Call back</option>
+            <option value="wants_human">Wants a person</option>
+            <option value="not_interested">Not interested</option>
+          </select>
+          <button type="button" onClick={load} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:underline"><RefreshCw className="h-3 w-3" /> Refresh</button>
+        </div>
+        {calls.length === 0 ? <p className="text-sm text-slate-500">No intro calls yet.</p> : (
+          <div className="space-y-2">{calls.map((c) => <CallRow key={c._id} call={c} />)}</div>
+        )}
+      </div>
+    </div>
+  );
+};

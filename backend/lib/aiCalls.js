@@ -340,7 +340,7 @@ const handleWebhook = async (payload) => {
   const call = (attemptId && await AiCall.findOne({ attemptId })) || (callId && await AiCall.findById(callId).catch(() => null));
   if (!call) return { ok: false, reason: 'unknown call' };
   if (call.status !== 'calling') return { ok: true, duplicate: true };
-  const settings = await AiCallSettings.findOne({ builderUserId: call.builderUserId });
+  const settings = call.kind === 'outreach' ? null : await AiCallSettings.findOne({ builderUserId: call.builderUserId });
   const status = ['connected', 'no_answer', 'busy', 'failed'].includes(payload.status) ? payload.status : 'failed';
   call.status = status;
   call.attemptId = call.attemptId || attemptId;
@@ -350,6 +350,7 @@ const handleWebhook = async (payload) => {
   call.duration = Number(payload.duration) || 0;
   call.variables = payload.final_agent_variables || null;
   call.transcript = (payload.interaction_transcript || []).map((t) => ({ role: t.role, text: t.en_text || t.text || '' })).slice(0, 300);
+  if (call.kind === 'outreach') return require('./aiOutreach').finishCall(call, status);
 
   if (status !== 'connected') {
     await call.save();
@@ -485,10 +486,17 @@ const runAiCallCycle = async (now = new Date()) => {
     const stale = await AiCall.find({ status: 'calling', startedAt: { $lt: new Date(now - 90 * 60 * 1000) } }).limit(50);
     for (const c of stale) {
       c.status = 'failed'; c.failureReason = 'No result from Sarvam'; c.endedAt = now; await c.save();
+      if (c.kind === 'outreach') { await require('./aiOutreach').afterNotConnected(c, now); continue; }
       const st = await AiCallSettings.findOne({ builderUserId: c.builderUserId });
       if (st) await afterNotConnected(c.leadId, c, st, now);
     }
     let free = sarvam().concurrency - await AiCall.countDocuments({ status: 'calling' });
+    if (free <= 0) return summary;
+    // HomeFeet's own intro calls to builder contacts (admin queue) go first:
+    // they are few and started by an admin on purpose.
+    const intro = await require('./aiOutreach').runOutreachCycle(now, free).catch((err) => { console.error('[ai outreach]', err.message); return 0; });
+    summary.introCalls = intro;
+    free -= intro;
     if (free <= 0) return summary;
     const all = await AiCallSettings.find({ enabled: true, paused: false, minutesBalance: { $gt: 0 } });
     for (const settings of all) {
@@ -575,10 +583,10 @@ const publicSettings = (s) => (s ? {
 } : { enabled: false });
 
 // Recording (wav) of a connected call, from Sarvam.
-const fetchRecording = async (call) => {
+const fetchRecording = async (call, appId = sarvam().appId) => {
   const s = sarvam();
   if (!call.interactionId) return null;
-  const res = await fetch(`https://apps.sarvam.ai/api/analytics/v1/${encodeURIComponent(s.orgId)}/${encodeURIComponent(s.workspaceId)}/${encodeURIComponent(s.appId)}/recordings/${call.interactionId}`, {
+  const res = await fetch(`https://apps.sarvam.ai/api/analytics/v1/${encodeURIComponent(s.orgId)}/${encodeURIComponent(s.workspaceId)}/${encodeURIComponent(appId)}/recordings/${call.interactionId}`, {
     headers: { 'X-API-Key': s.apiKey }
   });
   if (!res.ok) return null;
@@ -586,6 +594,7 @@ const fetchRecording = async (call) => {
 };
 
 module.exports = {
+  sarvam, outboundsUrl, sarvamError, webhookKey, fmtDur, validDate, OUTCOMES,
   LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
   callsFilterFor, moveAiCalling, handleWebhook, runAiCallCycle, startAiCallScheduler, moveToFiveTryPlan, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
 };

@@ -7,6 +7,7 @@ import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
 import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import { AdminAiCallingPanel } from './AiCalling';
+import { AdminAiOutreachPanel, AiIntroBadge, AiIntroCallButton, AiIntroCallCityButton, AiIntroSummary, type AiIntro } from './AdminAiOutreach';
 import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
 
 interface Property {
@@ -948,6 +949,7 @@ interface BuilderContact {
   campaignInterested?: boolean;
   campaignLastReply?: string;
   campaignOptOut?: boolean;
+  aiIntro?: AiIntro;
 }
 
 interface Testimonial {
@@ -1135,6 +1137,7 @@ const AdminPanel: React.FC = () => {
       setInvitingContactId('');
     }
   };
+  const [aiAdminView, setAiAdminView] = useState<'leads' | 'intro'>('leads');
   const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'aiCalling'>('properties');
   // Ad campaigns waiting for review, for the count on the Ad Campaigns tab.
   const [adReviewCount, setAdReviewCount] = useState(0);
@@ -2869,6 +2872,7 @@ const AdminPanel: React.FC = () => {
                 >
                   Turn Off All
                 </button>
+                <AiIntroCallCityButton city={builderContactCity} onDone={() => fetchBuilderContacts()} />
                 <button
                   type="button"
                   disabled={!builderContacts.length}
@@ -2940,7 +2944,9 @@ const AdminPanel: React.FC = () => {
                           {contact.campaignLastReply && (
                             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700">Replied: “{contact.campaignLastReply}”</span>
                           )}
+                          <AiIntroBadge intro={contact.aiIntro} />
                         </div>
+                        <AiIntroSummary intro={contact.aiIntro} />
                       </div>
                       <div className="flex flex-col gap-2 sm:min-w-40">
                         <button
@@ -2962,6 +2968,13 @@ const AdminPanel: React.FC = () => {
                           <MessageCircle className="h-4 w-4" />
                           {invitingContactId === contact._id ? 'Sending…' : contact.campaignStatus === 'sent' ? 'Send invite again' : 'Send invite'}
                         </button>
+                        <AiIntroCallButton
+                          contactId={contact._id}
+                          intro={contact.aiIntro}
+                          optOut={contact.campaignOptOut}
+                          hasMobile={Boolean(contact.mobile)}
+                          onDone={() => fetchBuilderContacts()}
+                        />
                         {inviteResult?.id === contact._id && (
                           <p className={`max-w-48 text-xs font-semibold ${inviteResult.ok ? 'text-green-700' : 'text-red-600'}`}>{inviteResult.text}</p>
                         )}
@@ -4471,7 +4484,21 @@ const AdminPanel: React.FC = () => {
         )}
 
         {activeAdminPage === 'aiCalling' && (
-          <div className="mb-6"><AdminAiCallingPanel /></div>
+          <div className="mb-6">
+            <div className="mb-4 flex flex-wrap gap-2">
+              {([['leads', "Builders' lead calls"], ['intro', 'HomeFeet intro calls to builders']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setAiAdminView(key)}
+                  className={`rounded-lg px-4 py-2 text-sm font-semibold ${aiAdminView === key ? 'bg-violet-600 text-white' : 'bg-white text-slate-700 shadow hover:bg-violet-50'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {aiAdminView === 'leads' ? <AdminAiCallingPanel /> : <AdminAiOutreachPanel />}
+          </div>
         )}
 
         {/* Properties List */}

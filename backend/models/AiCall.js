@@ -2,6 +2,9 @@
 const mongoose = require('mongoose');
 
 const aiCallSchema = new mongoose.Schema({
+  // 'lead' = builder's Marketing Lead; 'outreach' = HomeFeet's intro call to a
+  // builder contact (leadId = BuilderContact id, no builder / project).
+  kind: { type: String, default: 'lead', index: true },
   leadId: { type: String, required: true, index: true },
   propertyId: { type: String, default: '', index: true },
   builderUserId: { type: String, default: '', index: true },

@@ -301,6 +301,7 @@ const recordCampaignDelivery = (messageId, status) =>
   BuilderContact.updateOne({ campaignMessageId: messageId }, { $set: { campaignDelivery: status } }).catch(() => {});
 
 module.exports = {
+  alertAdmin,
   BUILDER_TEMPLATE,
   sendInviteToContact,
   getAutoInvite,

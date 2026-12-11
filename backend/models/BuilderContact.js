@@ -80,7 +80,21 @@ const builderContactSchema = new mongoose.Schema({
   campaignLastReplyAt: { type: Date, default: null },
   // Tapped "Stop updates" / replied STOP: never send campaigns or digests again.
   campaignOptOut: { type: Boolean, default: false },
-  campaignOptOutAt: { type: Date, default: null }
+  campaignOptOutAt: { type: Date, default: null },
+  // HomeFeet intro call by the AI agent (lib/aiOutreach.js).
+  aiIntro: {
+    state: { type: String, default: '' },          // queued | calling | retry | done
+    attempts: { type: Number, default: 0 },
+    requestedBy: { type: String, default: '' },
+    lastAttemptAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: null },
+    lastStatus: { type: String, default: '' },     // connected | no_answer | busy | failed | not_reached
+    outcome: { type: String, default: '' },        // interested | callback | not_interested | wants_human | unknown
+    summary: { type: String, default: '' },
+    followUpAt: { type: Date, default: null },
+    lastCallId: { type: String, default: '' },
+    calledAt: { type: Date, default: null }
+  }
 }, {
   timestamps: true
 });
