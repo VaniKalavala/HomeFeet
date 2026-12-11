@@ -968,17 +968,22 @@ const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const submit = async (overwritePassword = false) => {
+  const submit = async (flags: { overwritePassword?: boolean; replacePhoneOwner?: boolean } = {}): Promise<void> => {
     setBusy(true); setMsg(null);
     try {
       const res = await fetch(`${API_BASE}/admin/properties/${property._id}/give-login`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, overwritePassword })
+        body: JSON.stringify({ ...form, ...flags })
       });
       const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && d.phoneTaken) {
+        if (window.confirm(d.error)) return submit({ ...flags, replacePhoneOwner: true });
+        setMsg({ ok: false, text: 'Not changed. Clear the Mobile box to continue without it.' });
+        return;
+      }
       if (res.status === 409 && d.needsOverwrite) {
-        if (window.confirm(d.error)) return submit(true);
+        if (window.confirm(d.error)) return submit({ ...flags, overwritePassword: true });
         setMsg({ ok: false, text: 'Not changed. To move the property without changing their password, clear the Password box and tap Move property.' });
         return;
       }

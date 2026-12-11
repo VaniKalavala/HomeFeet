@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const Property = require('../models/Property');
 const User = require('../models/User');
 const Interest = require('../models/Interest');
+const Shortlist = require('../models/Shortlist');
 const Message = require('../models/Message');
 const MembershipPayment = require('../models/MembershipPayment');
 const ContactInquiry = require('../models/ContactInquiry');
@@ -411,10 +412,25 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
     }
     if (!user && !password) return res.status(400).json({ error: 'This email has no login yet: enter a password (min 6 characters)' });
     if (user && !user.password && !password) return res.status(400).json({ error: 'This account has no password yet: enter one (min 6 characters)' });
+    // The mobile belongs to another account (e.g. they once logged in with
+    // OTP): after the admin confirms, that account's properties move to this
+    // login and that account is removed (kept, without the mobile, if it has
+    // payments / AI calling / team / ads, so nothing paid is lost).
+    let phoneOwner = null;
     if (phone) {
-      const phoneOwner = await User.findOne({ phone }).select('_id email').lean();
-      if (phoneOwner && (!user || String(phoneOwner._id) !== String(user._id))) {
-        return res.status(400).json({ error: 'That mobile number already belongs to another account. Leave it empty or use another number.' });
+      phoneOwner = await User.findOne({ phone }).lean();
+      if (phoneOwner && user && String(phoneOwner._id) === String(user._id)) phoneOwner = null;
+      if (phoneOwner && phoneOwner.accountType === 'admin') return res.status(400).json({ error: 'That mobile number belongs to an admin account' });
+      if (phone && user && /^\d{10}$/.test(user.phone || '') && user.phone !== phone) {
+        return res.status(400).json({ error: `${email} already has a different mobile (${user.phone}).` });
+      }
+      if (phoneOwner && !req.body?.replacePhoneOwner) {
+        const count = await Property.countDocuments({ $or: [{ userId: String(phoneOwner._id) }, { phone }] });
+        const who = [[phoneOwner.firstName, phoneOwner.lastName].filter(Boolean).join(' '), phoneOwner.email, phoneOwner.accountType].filter(Boolean).join(', ');
+        return res.status(409).json({
+          phoneTaken: true,
+          error: `${phone} is used by another account (${who || 'no name'}; ${count} propert${count === 1 ? 'y' : 'ies'}). Move its properties to ${email} and remove that account?`
+        });
       }
     }
     const companyName = company || property.companyName || '';
@@ -428,18 +444,50 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
         isVerified: true, builderCompanyName: companyName, builderSubscriptionPlan: 'none',
         password: await bcrypt.hash(password, 10)
       });
-      if (phone) user.phone = phone;
-      await user.save();
+      await user.save(); // the mobile is set below, after any other account frees it
     } else {
       // Existing account: set only these fields. A full save re-checks every
       // field, and older accounts can hold data that no longer passes.
       const set = { isVerified: true };
       if (name) Object.assign(set, { firstName: nameParts[0], lastName: nameParts.slice(1).join(' ') });
       if (companyName && !user.builderCompanyName) set.builderCompanyName = companyName;
-      if (phone && !user.phone) set.phone = phone;
       if (password) set.password = await bcrypt.hash(password, 10);
       await User.updateOne({ _id: user._id }, { $set: set });
       Object.assign(user, set);
+    }
+
+    // Free the mobile from the other account, move its properties here.
+    let phoneNote = '';
+    if (phoneOwner) {
+      const otherId = String(phoneOwner._id);
+      const theirs = await Property.find({ $or: [{ userId: otherId }, { phone }] }).select('_id').lean();
+      const ids = theirs.map((x) => x._id);
+      await Property.updateMany({ _id: { $in: ids } }, { $set: { userId: String(user._id), phone } });
+      await Interest.updateMany({ propertyId: { $in: ids } }, { $set: { ownerId: String(user._id) } });
+      const [ai, team, ads, ownerPays, memberPays] = await Promise.all([
+        require('../models/AiCallSettings').exists({ builderUserId: otherId }),
+        require('../models/TeamMember').exists({ builderUserId: otherId }),
+        require('../models/AdCampaign').exists({ ownerUserId: otherId }),
+        require('../models/OwnerPlanPayment').exists({ user: phoneOwner._id, status: 'paid' }),
+        MembershipPayment.exists({ user: phoneOwner._id, status: 'paid' })
+      ]);
+      const keep = ai || team || ads || ownerPays || memberPays || (phoneOwner.campaignPlan?.payments || []).length > 0;
+      if (keep) {
+        await User.updateOne({ _id: phoneOwner._id }, { $unset: { phone: 1 } });
+        phoneNote = ` Moved ${ids.length} propert${ids.length === 1 ? 'y' : 'ies'} from the other account; it was kept (it has payments / AI calling / team / ads) but no longer uses ${phone}.`;
+      } else {
+        await Promise.all([
+          BuilderContact.updateMany({ loginUserId: otherId }, { $set: { loginUserId: String(user._id) } }),
+          Shortlist.updateMany({ userId: otherId }, { $set: { userId: String(user._id) } }).catch(() => null),
+          User.deleteOne({ _id: phoneOwner._id })
+        ]);
+        phoneNote = ` Moved ${ids.length} propert${ids.length === 1 ? 'y' : 'ies'} from the other account and removed it.`;
+      }
+      console.log(`[admin] mobile ${phone} moved from user ${otherId} to ${email}${keep ? ' (old account kept)' : ' (old account removed)'}`);
+    }
+    if (phone && user.phone !== phone && !/^\d{10}$/.test(user.phone || '')) { // none yet, or an invalid old value
+      await User.updateOne({ _id: user._id }, { $set: { phone } });
+      user.phone = phone;
     }
 
     // Update only these fields: a full save would re-check every required
@@ -449,12 +497,13 @@ router.post('/properties/:id/give-login', isAdmin, async (req, res) => {
     if (user.phone) move.phone = user.phone;
     if (company && !property.companyName) move.companyName = company;
     await Property.updateOne({ _id: property._id }, { $set: move });
+    await Interest.updateMany({ propertyId: property._id }, { $set: { ownerId: String(user._id) } });
     Object.assign(property, move);
     console.log(`[admin] property ${property._id} login given to ${email} (was user ${previousUserId})`);
 
     res.json({
       success: true, created,
-      message: `${property.projectName || 'This property'} is now under ${email}${created ? ' (new login created)' : passwordChanged ? ' (password changed)' : ' (password unchanged)'}. It shows in their Posted Properties after they log in with email + password.`,
+      message: `${property.projectName || 'This property'} is now under ${email}${created ? ' (new login created)' : passwordChanged ? ' (password changed)' : ' (password unchanged)'}. It shows in their Posted Properties after they log in with email + password${user.phone ? ` or mobile ${user.phone} + OTP` : ''}.${phoneNote}`,
       user: { _id: user._id, email: user.email, firstName: user.firstName, accountType: user.accountType },
       property: { _id: property._id, userId: property.userId }
     });
