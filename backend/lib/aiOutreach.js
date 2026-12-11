@@ -202,7 +202,9 @@ const finishCall = async (call, status) => {
   const v = call.variables || {};
   const raw = String(v.outcome || v.disposition || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
   call.outcome = OUTCOMES.includes(raw) ? raw : raw === 'site_visit' || raw === 'demo' ? 'interested' : 'unknown';
-  call.summary = String(v.summary || '').slice(0, 600);
+  const pick = (...keys) => { for (const k of keys) { const x = v[k]; if (x !== undefined && x !== null && String(x).trim()) return String(x).trim(); } return ''; };
+  const budget = pick('Marketing_Budget', 'marketing_budget', 'budget');
+  call.summary = [pick('summary', 'call_summary'), budget && `Marketing budget: ${budget}`].filter(Boolean).join(' · ').slice(0, 600);
   await call.save();
 
   const contact = await BuilderContact.findById(call.leadId).catch(() => null);

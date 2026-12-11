@@ -365,7 +365,7 @@ const handleWebhook = async (payload) => {
   const v = call.variables || {};
   const outcome = String(v.outcome || v.disposition || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
   call.outcome = OUTCOMES.includes(outcome) ? outcome : 'unknown';
-  call.summary = String(v.summary || '').slice(0, 600);
+  call.summary = String(v.summary || v.call_summary || '').slice(0, 600);
   await call.save();
   if (settings) {
     await AiCallSettings.updateOne({ _id: settings._id }, { $inc: { minutesBalance: -call.minutes, minutesUsed: call.minutes }, $set: { lastError: '' } });
