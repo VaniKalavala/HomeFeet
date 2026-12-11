@@ -56,16 +56,17 @@ router.get('/my-ai-calling', handle(async (_req, res, ws) => {
   const builderUserId = String(ws.builder._id);
   await aiMinutes.reconcile(builderUserId).catch(() => 0);
   const settings = await AiCallSettings.findOne({ builderUserId });
-  const calls = await AiCall.find({ builderUserId }).sort({ startedAt: -1 }).limit(100).lean();
+  const mine = await aiCalls.callsFilterFor(builderUserId);
+  const calls = await AiCall.find(mine).sort({ startedAt: -1 }).limit(100).lean();
   const leads = await MarketingLead.find({ _id: { $in: calls.map((c) => c.leadId) } }).select('name phone propertyId').lean();
   const leadOf = Object.fromEntries(leads.map((l) => [String(l._id), l]));
   const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
   const month = await AiCall.aggregate([
-    { $match: { builderUserId, startedAt: { $gte: since } } },
+    { $match: { ...mine, startedAt: { $gte: since } } },
     { $group: { _id: '$status', n: { $sum: 1 }, minutes: { $sum: '$minutes' } } }
   ]);
   const outcomes = await AiCall.aggregate([
-    { $match: { builderUserId, startedAt: { $gte: since }, status: 'connected' } },
+    { $match: { ...mine, startedAt: { $gte: since }, status: 'connected' } },
     { $group: { _id: '$outcome', n: { $sum: 1 } } }
   ]);
   res.json({
@@ -105,7 +106,7 @@ router.get('/my-ai-calling/analytics', handle(async (req, res, ws) => {
   const builderUserId = String(ws.builder._id);
   const since = new Date(Date.now() - days * 24 * 3600 * 1000);
   const [calls, settings] = await Promise.all([
-    AiCall.find({ builderUserId, startedAt: { $gte: since } })
+    AiCall.find({ ...(await aiCalls.callsFilterFor(builderUserId)), startedAt: { $gte: since } })
       .select('leadId attemptNo language status duration minutes outcome summary transcript startedAt')
       .sort({ startedAt: -1 }).limit(5000).lean(),
     AiCallSettings.findOne({ builderUserId }).lean()

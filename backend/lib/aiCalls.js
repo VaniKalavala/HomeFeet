@@ -416,6 +416,40 @@ const projectIdsOf = async (builderUserId) => {
   return (await Property.find({ $or: match }).select('_id').lean()).map((p) => String(p._id));
 };
 
+// Which calls an account sees: the ones it made, plus every call on the
+// projects it owns now (a project may have been moved from another account).
+const callsFilterFor = async (builderUserId) => {
+  const projectIds = await projectIdsOf(builderUserId);
+  return { $or: [{ builderUserId: String(builderUserId) }, ...(projectIds.length ? [{ propertyId: { $in: projectIds } }] : [])] };
+};
+
+// Projects moved from one account to another: AI calling (settings, minutes,
+// history, online purchases) follows, once the old account owns no project.
+// If the new account already has AI calling, minutes and top-ups are added.
+const moveAiCalling = async (fromUserId, toUserId) => {
+  const from = String(fromUserId || ''), to = String(toUserId || '');
+  if (!from || !to || from === to) return '';
+  const src = await AiCallSettings.findOne({ builderUserId: from }).lean();
+  if (!src) return '';
+  // Owned by account id only: during a mobile takeover both accounts briefly share the number.
+  if (await Property.exists({ userId: from })) return 'AI calling stays with the old account (it still has other projects).';
+  const AiMinutePurchase = require('../models/AiMinutePurchase');
+  const dst = await AiCallSettings.findOne({ builderUserId: to }).lean();
+  if (!dst) {
+    await AiCallSettings.updateOne({ _id: src._id }, { $set: { builderUserId: to } });
+  } else {
+    await AiCallSettings.updateOne({ _id: dst._id }, {
+      $inc: { minutesBalance: src.minutesBalance || 0, minutesUsed: src.minutesUsed || 0 },
+      $push: { topUps: { $each: src.topUps || [] } },
+      $set: { enabled: Boolean(dst.enabled || src.enabled), enabledAt: dst.enabledAt || src.enabledAt || null, pricePerMinute: dst.pricePerMinute || src.pricePerMinute || 0 }
+    });
+    await AiCallSettings.deleteOne({ _id: src._id });
+  }
+  await AiCall.updateMany({ builderUserId: from }, { $set: { builderUserId: to } });
+  await AiMinutePurchase.updateMany({ builderUserId: from }, { $set: { builderUserId: to } });
+  return `AI calling (${src.minutesBalance || 0} minutes left, call history) moved too.`;
+};
+
 const activeSettings = (s) => s && s.enabled && !s.paused && s.minutesBalance > 0;
 
 // Call one lead now (button), if allowed.
@@ -553,5 +587,5 @@ const fetchRecording = async (call) => {
 
 module.exports = {
   LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
-  handleWebhook, runAiCallCycle, startAiCallScheduler, moveToFiveTryPlan, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
+  callsFilterFor, moveAiCalling, handleWebhook, runAiCallCycle, startAiCallScheduler, moveToFiveTryPlan, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
 };
