@@ -10,7 +10,7 @@ export interface LeadAiCall {
   state?: string; attempts?: number; lastAttemptAt?: string | null; nextAttemptAt?: string | null;
   lastStatus?: string; outcome?: string; summary?: string; needsHuman?: boolean; reason?: string;
 }
-export interface AiCallingInfo { enabled: boolean; active: boolean; minutesBalance: number }
+export interface AiCallingInfo { enabled: boolean; active: boolean; minutesBalance: number; hasCalls?: boolean }
 
 interface CallRow {
   id: string; leadId: string; attemptNo: number; requestedBy: string; language: string; status: string;

@@ -1013,7 +1013,7 @@ const Dashboard: React.FC = () => {
             {isTeamMember ? (
               <>
                 {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
-                  ...(workspace?.seesAll ? [['team', 'Team']] : []), ...(workspace?.seesAll && aiCalling?.enabled ? [['aiCalling', '🤖 AI Calling']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
+                  ...(workspace?.seesAll ? [['team', 'Team']] : []), ...(workspace?.seesAll && (aiCalling?.enabled || aiCalling?.hasCalls) ? [['aiCalling', '🤖 AI Calling']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
                   <button key={key} type="button" onClick={() => setActiveTab(key)}
                     className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
                     {label}
@@ -1129,7 +1129,7 @@ const Dashboard: React.FC = () => {
               </button>
             )}
             {/* Builders and owners always (they can buy minutes here); agents once AI calling is on. */}
-            {(['builder', 'owner'].includes(accountType) || (accountType !== 'buyer' && aiCalling?.enabled)) && (
+            {(['builder', 'owner'].includes(accountType) || (accountType !== 'buyer' && (aiCalling?.enabled || aiCalling?.hasCalls))) && (
               <button
                 type="button"
                 onClick={() => setActiveTab('aiCalling')}
@@ -1710,7 +1710,7 @@ const Dashboard: React.FC = () => {
             <TeamPanel onChanged={fetchMarketingLeads} />
           )}
 
-          {activeTab === 'aiCalling' && (['builder', 'owner'].includes(accountType) || workspace?.seesAll || aiCalling?.enabled) && <AiCallingPanel />}
+          {activeTab === 'aiCalling' && (['builder', 'owner'].includes(accountType) || workspace?.seesAll || aiCalling?.enabled || aiCalling?.hasCalls) && <AiCallingPanel />}
 
           {activeTab === 'myLeads' && (accountType === 'builder' || isTeamMember) && (
             <div>

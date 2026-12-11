@@ -1315,7 +1315,9 @@ router.get('/my-marketing-leads', async (req, res) => {
       assignees: await team.assignees(ws),
       aiCalling: await (async () => {
         const s = await AiCallSettings.findOne({ builderUserId: String(ws.builder._id) }).lean();
-        return { enabled: Boolean(s?.enabled), active: Boolean(s?.enabled && !s.paused && s.minutesBalance > 0), minutesBalance: s?.minutesBalance || 0 };
+        // hasCalls: past calls exist, so the AI Calling tab (history) shows even when off.
+        const hasCalls = Boolean(await require('../models/AiCall').exists(await require('../lib/aiCalls').callsFilterFor(ws.builder._id)));
+        return { enabled: Boolean(s?.enabled), active: Boolean(s?.enabled && !s.paused && s.minutesBalance > 0), minutesBalance: s?.minutesBalance || 0, hasCalls };
       })()
     });
   } catch (err) {
