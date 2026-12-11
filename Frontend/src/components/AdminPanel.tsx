@@ -1329,14 +1329,18 @@ const AdminPanel: React.FC = () => {
     }
 
     // Search query
+    // Project / builder name, place, phone, or the property id (a pasted
+    // homefeet.in/property/<id> link works too).
     if (filters.searchQuery) {
-      const query = filters.searchQuery.toLowerCase();
-      filtered = filtered.filter(p =>
-        p.locality?.toLowerCase().includes(query) ||
-        p.societyName?.toLowerCase().includes(query) ||
-        p.city?.toLowerCase().includes(query) ||
-        p.developmentType?.toLowerCase().includes(query)
-      );
+      const query = filters.searchQuery.trim().toLowerCase();
+      const id = query.match(/[a-f0-9]{24}/)?.[0];
+      filtered = id
+        ? filtered.filter(p => String(p._id).toLowerCase() === id)
+        : filtered.filter(p => {
+          const x = p as any;
+          return [p.projectName, x.companyName, x.agentCompanyName, p.locality, p.societyName, p.city, p.landmark, p.developmentType, x.phone, x.contactPhone]
+            .some(v => String(v || '').toLowerCase().includes(query));
+        });
     }
 
     setFilteredProperties(filtered);
@@ -2346,7 +2350,7 @@ const AdminPanel: React.FC = () => {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search by location..."
+                placeholder="Search project, builder, location, phone or paste link"
                 value={filters.searchQuery}
                 onChange={(e) => setFilters(prev => ({ ...prev, searchQuery: e.target.value }))}
                 className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-3 text-sm focus:ring-2 focus:ring-teal-500"
@@ -4512,8 +4516,13 @@ const AdminPanel: React.FC = () => {
                       <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0">
                           <h3 className="text-lg font-semibold text-gray-900">
-                            {property.societyName || property.locality}
+                            {property.projectName || property.societyName || property.locality}
                           </h3>
+                          {((property as any).companyName || (property.projectName && property.societyName && property.societyName !== property.projectName)) && (
+                            <p className="text-xs font-semibold text-slate-500">
+                              {[(property as any).companyName && `By ${(property as any).companyName}`, property.projectName && property.societyName !== property.projectName ? property.societyName : ''].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
                           <div className="mt-1 flex items-start text-sm text-gray-600">
                             <MapPin className="mr-1 mt-0.5 h-4 w-4 shrink-0" />
                             {property.locality}, {property.city}{property.state ? `, ${property.state}` : ''}
