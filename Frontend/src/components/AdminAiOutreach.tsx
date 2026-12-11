@@ -317,7 +317,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
             <button type="button" onClick={() => navigator.clipboard.writeText(data.agentPrompt).then(() => setMsg({ ok: true, text: 'Agent prompt copied.' }))}
               className="mt-2 inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"><Copy className="h-3 w-3" /> Copy prompt</button>
             <p className="mt-2 text-xs text-violet-900">
-              In Sarvam: agent variables <b>contact_name, company_name, city, homefeet_pitch, language</b>; end-of-call variables <b>outcome, callback_date, email, summary</b>; webhook = the same URL as the lead-calling agent.
+              In Sarvam: agent variables <b>contact_name, company_name, city, homefeet_pitch, language</b>; end-of-call variables <b>outcome, callback_date, email, call_summary, Marketing_Budget</b>; webhook = the same URL as the lead-calling agent.
             </p>
           </div>
         )}

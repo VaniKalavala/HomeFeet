@@ -17,7 +17,7 @@
 //   contact_name, company_name, city, homefeet_pitch, language
 // and must set at the end of the call:
 //   outcome (interested | callback | not_interested | wants_human),
-//   callback_date (YYYY-MM-DD), email, summary
+//   callback_date (YYYY-MM-DD), email, call_summary (or summary), Marketing_Budget
 const AiCall = require('../models/AiCall');
 const AppSetting = require('../models/AppSetting');
 const BuilderContact = require('../models/BuilderContact');
@@ -30,14 +30,14 @@ const appId = () => env('SARVAM_OUTREACH_APP_ID');
 const appVersion = () => Number(env('SARVAM_OUTREACH_APP_VERSION', '1')) || 1;
 
 const DEFAULT_PITCH = [
-  'HomeFeet (www.homefeet.in) is a property portal and sales platform made for builders in Hyderabad and across India.',
+  'HomeFeet (HomeFeet dot in) is a property portal and sales platform made for builders in Hyderabad and across India.',
   '',
   'What a builder gets:',
   '1. List projects free: every flat or villa type with sizes, UDS or plot area, facing, floors and price, with photos and brochure.',
   '2. Buyer enquiries come straight to the builder on WhatsApp and in the HomeFeet dashboard, with the buyer\'s name and number.',
   '3. Free marketing-lead CRM: Facebook and Instagram ad leads, Google Sheet leads and portal enquiries in one place, with stages (new, contacted, site visit, booked), follow-up dates and notes, and changes written back to the Google Sheet.',
   '4. Every new lead gets an automatic WhatsApp message with the project details at once.',
-  '5. AI calling (optional): an AI voice agent calls each new lead within minutes in Telugu, English or Hindi, answers project questions and books site visits. Costs Rs 3.50 per minute plus GST, bought online from 500 minutes.',
+  '5. AI calling (optional): an AI voice agent calls each new lead within minutes in Telugu, English or Hindi, answers project questions and books site visits. Costs three rupees fifty paise per minute plus GST, bought online from 500 minutes.',
   '6. Telecaller team: the builder adds his sales team; leads are shared out automatically and follow-ups and site visits are tracked.',
   '7. Optional paid help: Facebook / Instagram ad campaigns and social media posting run by HomeFeet.',
   '',
@@ -48,7 +48,7 @@ const DEFAULT_PITCH = [
   '- Leads from all sources (ads, Google Sheet, portal) are in one CRM, not only the portal\'s own.',
   '- Local team, Telugu support and quick setup: a project can be live the same day.',
   '',
-  'Next step: our team shares a login, or the builder can sign up at www.homefeet.in and post the project. A short demo can be arranged on phone or in person.'
+  'Next step: our team shares a login, or the builder can sign up at HomeFeet dot in and post the project. A short demo can be arranged on phone or in person.'
 ].join('\n');
 
 const AGENT_PROMPT = [
@@ -69,11 +69,19 @@ const AGENT_PROMPT = [
   '6. Do not argue. If they are not interested, thank them politely and end the call.',
   '7. If they ask something you do not know, or want to talk to a person, say our team will call them back.',
   '',
+  'How to say the website and other text:',
+  '- Never say "http", "https", "www", "slash", "dot com" or any link symbols.',
+  '- Say the website only as "HomeFeet dot in" (in Telugu and Hindi also say "HomeFeet dot in").',
+  '- Do not read out symbols such as /, :, -, *, #, brackets or bullet numbers. Speak in normal sentences.',
+  '- Say prices the way people speak, e.g. "three rupees fifty paise per minute plus GST", not "Rs 3.50".',
+  '- If the builder asks for the link, say: "I will send the link on WhatsApp" or "just search HomeFeet dot in on Google".',
+  '',
   'At the end of the call set these variables:',
   '- outcome: interested (wants demo / login / more details), callback (busy, call later), not_interested, or wants_human (wants a person to call)',
   '- callback_date: YYYY-MM-DD if they gave a day for the demo or call back, else empty',
   '- email: their email if they shared it, else empty',
-  '- summary: 1 or 2 sentences in English: their projects, how they get leads now, what they asked and what they want next'
+  '- call_summary: 1 or 2 sentences in English: their projects, how they get leads now, what they asked and what they want next',
+  '- Marketing_Budget: their monthly marketing / advertising budget if they mentioned it, else empty'
 ].join('\n');
 
 const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'Telugu', startHour: 10, endHour: 19, maxAttempts: 2, paused: false };
