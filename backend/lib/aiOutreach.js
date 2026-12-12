@@ -31,26 +31,17 @@ const env = (key, fallback = '') => String(process.env[key] ?? fallback).trim().
 const appId = () => env('SARVAM_OUTREACH_APP_ID');
 const appVersion = () => Number(env('SARVAM_OUTREACH_APP_VERSION', '1')) || 1;
 
+// Kept short: Sarvam refuses agent variables that are too long.
 const DEFAULT_PITCH = [
-  'HomeFeet (HomeFeet dot in) is a property portal and sales platform made for builders in Hyderabad and across India.',
-  '',
-  'What a builder gets:',
-  '1. List projects free: every flat or villa type with sizes, UDS or plot area, facing, floors and price, with photos and brochure.',
-  '2. Buyer enquiries come straight to the builder on WhatsApp and in the HomeFeet dashboard, with the buyer\'s name and number.',
-  '3. Free marketing-lead CRM: Facebook and Instagram ad leads, Google Sheet leads and portal enquiries in one place, with stages (new, contacted, site visit, booked), follow-up dates and notes, and changes written back to the Google Sheet.',
-  '4. Every new lead gets an automatic WhatsApp message with the project details at once.',
-  '5. AI calling (optional): an AI voice agent calls each new lead within minutes in Telugu, English or Hindi, answers project questions and books site visits. Costs three rupees fifty paise per minute plus GST, bought online from 500 minutes.',
-  '6. Telecaller team: the builder adds his sales team; leads are shared out automatically and follow-ups and site visits are tracked.',
-  '7. Optional paid help: Facebook / Instagram ad campaigns and social media posting run by HomeFeet.',
-  '',
-  'How HomeFeet is different from other portals:',
-  '- Listing is free; many portals need a paid yearly package before a builder sees enquiries.',
-  '- The enquiry belongs to the builder and comes directly to him, not through a middleman.',
-  '- Other portals mostly give a list of enquiries; HomeFeet also follows up every lead (WhatsApp, AI call, telecaller) until the site visit, so fewer leads are lost.',
-  '- Leads from all sources (ads, Google Sheet, portal) are in one CRM, not only the portal\'s own.',
-  '- Local team, Telugu support and quick setup: a project can be live the same day.',
-  '',
-  'Next step: our team shares a login, or the builder can sign up at HomeFeet dot in and post the project. A short demo can be arranged on phone or in person.'
+  'HomeFeet (HomeFeet dot in) is a property portal and sales platform for builders.',
+  '- Listing is free: every flat or villa type with size, UDS or plot area, facing, floors and price.',
+  '- Buyer enquiries come straight to the builder on WhatsApp, with name and number. No middleman.',
+  '- Free CRM: Facebook, Instagram, Google Sheet and portal leads in one place, with stages, notes and follow-up dates.',
+  '- Every new lead gets a WhatsApp message at once, and an optional AI call within minutes in Telugu, English or Hindi that answers questions and books site visits.',
+  '- Site visits are confirmed by a telecaller the evening before.',
+  '- Budget friendly: listing and CRM are free; AI calling is three rupees fifty paise per minute plus GST, only if wanted.',
+  '- Different from other portals: no paid package needed to start, and every lead is followed up until the site visit.',
+  'Next step: a short demo or a free login.'
 ].join('\n');
 
 const AGENT_PROMPT = [
