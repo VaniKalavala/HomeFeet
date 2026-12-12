@@ -331,6 +331,28 @@ const callNow = async (id, requestedBy = 'Admin', now = new Date()) => {
   return { ok: true, message: `Calling ${contact.companyName} now (${contact.mobile}). The result shows here after the call.` };
 };
 
+// Admin "Clear failed history": delete intro calls that never rang (Sarvam
+// refused to start them, or failed test calls) and the "AI call failed"
+// note on those builders. Real tries (not answered, busy, connected) stay.
+const clearFailedHistory = async () => {
+  const failed = await AiCall.find({ kind: 'outreach', status: 'failed', interactionId: { $in: ['', null] } }).select('_id leadId').lean();
+  const ids = failed.map((c) => c._id);
+  const { deletedCount } = await AiCall.deleteMany({ _id: { $in: ids } });
+  const r = await BuilderContact.updateMany(
+    { 'aiIntro.lastStatus': 'failed', 'aiIntro.summary': /^Could not start the call/ },
+    { $set: { 'aiIntro.lastStatus': '', 'aiIntro.summary': '', 'aiIntro.lastCallId': '' } }
+  );
+  // Builders whose only "call" was a failed start and who are not waiting in
+  // the queue: back to "not called yet".
+  await BuilderContact.updateMany(
+    { 'aiIntro.state': 'done', 'aiIntro.lastStatus': '', 'aiIntro.outcome': { $in: ['', null] } },
+    { $set: { 'aiIntro.state': '', 'aiIntro.attempts': 0 } }
+  );
+  const cur = await getSettings();
+  if (cur.lastError) await AppSetting.updateOne({ key: KEY }, { $set: { 'value.lastError': '' } });
+  return { deletedCalls: deletedCount || 0, buildersCleaned: r.modifiedCount || 0 };
+};
+
 const queueContacts = async (ids, requestedBy = 'Admin', { again = false } = {}) => {
   const contacts = await BuilderContact.find({ _id: { $in: ids } });
   const result = { queued: 0, skipped: [] };
@@ -503,5 +525,5 @@ const updateLead = async (id, input = {}, by = 'Admin') => {
 
 module.exports = {
   DEFAULT_PITCH, AGENT_PROMPT, OUTCOMES, getSettings, saveSettings, missingConfig, isReady,
-  runOutreachCycle, finishCall, board, updateLead, callNow, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
+  runOutreachCycle, finishCall, board, updateLead, callNow, clearFailedHistory, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
 };

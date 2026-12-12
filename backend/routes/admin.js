@@ -954,6 +954,10 @@ router.post('/ai-outreach/call', isAdmin, async (req, res) => {
 router.post('/ai-outreach/call-now', isAdmin, async (req, res) => {
   try { res.json(await outreachLib().callNow(String(req.body?.contactId || ''), adminName(req))); } catch (err) { outreachErr(res, err); }
 });
+// POST /api/admin/ai-outreach/clear-failed - delete intro calls that never rang.
+router.post('/ai-outreach/clear-failed', isAdmin, async (_req, res) => {
+  try { res.json(await outreachLib().clearFailedHistory()); } catch (err) { outreachErr(res, err); }
+});
 // POST /api/admin/ai-outreach/cancel { contactIds? } - empty = whole queue.
 router.post('/ai-outreach/cancel', isAdmin, async (req, res) => {
   try {

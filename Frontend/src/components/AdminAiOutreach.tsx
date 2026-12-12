@@ -450,7 +450,13 @@ export const AdminAiOutreachPanel: React.FC = () => {
             <option value="wants_human">Wants a person</option>
             <option value="not_interested">Not interested</option>
           </select>
-          <button type="button" onClick={load} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:underline"><RefreshCw className="h-3 w-3" /> Refresh</button>
+          <button type="button" disabled={busy === 'clear'}
+            onClick={() => window.confirm('Delete all intro calls that never rang (Sarvam refused to start them, failed test calls)? Real tries - not answered, busy, connected - are kept.') && run('clear', async () => {
+              const d = await post('/clear-failed', {});
+              return `Removed ${d.deletedCalls} failed call${d.deletedCalls === 1 ? '' : 's'} from the history${d.buildersCleaned ? ` and the "AI call failed" note on ${d.buildersCleaned} builder${d.buildersCleaned === 1 ? '' : 's'}` : ''}.`;
+            })}
+            className="ml-auto rounded border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">{busy === 'clear' ? 'Clearing…' : 'Clear failed history'}</button>
+          <button type="button" onClick={load} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:underline"><RefreshCw className="h-3 w-3" /> Refresh</button>
         </div>
         {calls.length === 0 ? <p className="text-sm text-slate-500">No intro calls yet.</p> : (
           <div className="space-y-2">{calls.map((c) => <CallRow key={c._id} call={c} />)}</div>
