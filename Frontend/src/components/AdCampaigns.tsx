@@ -26,7 +26,7 @@ export type AdCampaign = {
   videoUrl?: string;
   mediaChange?: { status?: string; kind?: string; note?: string; at?: string | null };
   offer?: string;
-  pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
+  pricing: { adBudget: number; serviceFee: number; gst: number; carryOver?: number; total: number };
   payment: { status: string };
   status: 'awaiting_payment' | 'in_review' | 'live' | 'paused' | 'ended' | 'rejected';
   statusNote?: string;
@@ -47,6 +47,7 @@ type Connection = {
 };
 type AdsConfig = {
   pricing: { serviceFeePercent: number; gstPercent: number; minDailyBudget: number; minDays: number; maxDays: number; ownAccountFee: number; ownAccountExtendFee?: number };
+  carry?: Carry;
   canPay: boolean;
   canConnect: { meta: boolean; google: boolean };
   connections: Partial<Record<'meta' | 'google', Connection>>;
@@ -84,6 +85,24 @@ const api = async (path: string, method = 'GET', body?: object) => {
   return data;
 };
 
+// Extra ad spend of earlier campaigns (+, added to the next payment) or
+// unused budget of ended ones (-, taken off it). Same rule as the server
+// (lib/adCarry.js): extra spend in full, a credit never below zero.
+interface Carry { amount: number; items: { campaignId: string; projectName: string; amount: number; ended: boolean }[] }
+type Price = { adBudget: number; serviceFee: number; gst: number; total: number; carryOver?: number };
+const withCarry = (price: Price, carry?: Carry | null): Price => {
+  if (!carry || !carry.items.length) return price;
+  const extra = carry.items.filter((i) => i.amount > 0).reduce((t, i) => t + i.amount, 0);
+  const credit = -carry.items.filter((i) => i.amount < 0).reduce((t, i) => t + i.amount, 0);
+  const carryOver = extra - Math.min(credit, price.total + extra);
+  return { ...price, carryOver, total: price.total + carryOver };
+};
+const CarryLine: React.FC<{ price: Price }> = ({ price }) => (price.carryOver ? (
+  <p className={`flex justify-between ${price.carryOver > 0 ? 'text-red-700' : 'text-green-700'}`}>
+    <span>{price.carryOver > 0 ? 'Previous extra ad spend' : 'Unused ad budget credit'}</span><b>{price.carryOver > 0 ? '+ ' : '− '}{rupees(Math.abs(price.carryOver))}</b>
+  </p>
+) : null);
+
 const quote = (cfg: AdsConfig['pricing'], mode: string, dailyBudget: number, days: number) => {
   const adBudget = mode === 'own_account' ? 0 : Math.round(dailyBudget * days);
   const serviceFee = mode === 'own_account' ? cfg.ownAccountFee : Math.round(adBudget * cfg.serviceFeePercent / 100);
@@ -104,6 +123,7 @@ const loadRazorpay = () => new Promise<void>((resolve, reject) => {
 const payForCampaign = async (campaign: AdCampaign): Promise<AdCampaign> => {
   await loadRazorpay();
   const order = await api(`/campaigns/${campaign._id}/pay`, 'POST');
+  if (order.noPayment) return order.campaign; // unused ad budget covered it
   if (!window.Razorpay) throw new Error('Payment window is not available');
   return new Promise((resolve, reject) => {
     const checkout = new window.Razorpay!({
@@ -180,11 +200,11 @@ const extendCampaign = async (campaign: AdCampaign, days: number): Promise<void>
   });
 };
 
-const ExtendModal: React.FC<{ campaign: AdCampaign; cfg: AdsConfig['pricing']; onClose: () => void; onDone: (msg: string) => void }> = ({ campaign: c, cfg, onClose, onDone }) => {
+const ExtendModal: React.FC<{ campaign: AdCampaign; cfg: AdsConfig['pricing']; carry?: Carry | null; onClose: () => void; onDone: (msg: string) => void }> = ({ campaign: c, cfg, carry, onClose, onDone }) => {
   const [days, setDays] = useState(Math.max(1, Math.min(7, cfg.maxDays)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const price = extendQuote(cfg, c, days);
+  const price = withCarry(extendQuote(cfg, c, days), carry);
   const base = Math.max(Date.now(), c.endDate ? new Date(c.endDate).getTime() : 0);
   const newEnd = new Date(base + days * 86400000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   const submit = async () => {
@@ -218,6 +238,7 @@ const ExtendModal: React.FC<{ campaign: AdCampaign; cfg: AdsConfig['pricing']; o
             : <p className="flex justify-between"><span>Ad budget ({rupees(c.dailyBudget)} × {days})</span><b>{rupees(price.adBudget)}</b></p>}
           {price.serviceFee > 0 && <p className="flex justify-between"><span>Service fee</span><b>{rupees(price.serviceFee)}</b></p>}
           {price.gst > 0 && <p className="flex justify-between"><span>GST</span><b>{rupees(price.gst)}</b></p>}
+          <CarryLine price={price} />
           <p className="flex justify-between border-t border-slate-200 pt-1 text-sm"><span>Total</span><b>{price.total > 0 ? rupees(price.total) : 'Free'}</b></p>
         </div>
         {error && <p className="mt-2 rounded bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
@@ -392,7 +413,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
   }, [propertyId]);
 
   const ownReady = form.platforms.every((p) => cfg?.connections[p]?.status === 'connected');
-  const price = cfg ? quote(cfg.pricing, form.mode, form.dailyBudget, form.days) : null;
+  const price = cfg ? withCarry(quote(cfg.pricing, form.mode, form.dailyBudget, form.days), cfg.carry) : null;
   const togglePlatform = (p: 'meta' | 'google') =>
     set({ platforms: form.platforms.includes(p) ? form.platforms.filter((x) => x !== p) : [...form.platforms, p] });
 
@@ -565,6 +586,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                   {form.mode === 'managed' && <p className="flex justify-between"><span>Ad budget ({form.days} × {rupees(form.dailyBudget)})</span><b>{rupees(price.adBudget)}</b></p>}
                   <p className="flex justify-between"><span>HomeFeet fee</span><b>{rupees(price.serviceFee)}</b></p>
                   <p className="flex justify-between"><span>GST ({cfg.pricing.gstPercent}% on fee)</span><b>{rupees(price.gst)}</b></p>
+                  <CarryLine price={price} />
                   <p className="mt-1 flex justify-between border-t border-slate-200 pt-1 text-base"><span className="font-bold">Total</span><b>{rupees(price.total)}</b></p>
                   {form.mode === 'own_account' && <p className="mt-1 text-xs text-slate-500">Ad spend ({rupees(form.dailyBudget)}/day) is billed by Facebook/Google to your account.</p>}
                 </div>
@@ -962,11 +984,13 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
   const [editing, setEditing] = useState<AdCampaign | null>(null);
   const [editingAd, setEditingAd] = useState<AdCampaign | null>(null);
   const [extending, setExtending] = useState<AdCampaign | null>(null);
+  const [carry, setCarry] = useState<Carry | null>(null);
 
   const load = async () => {
     try {
       const [c, conf] = await Promise.all([api('/campaigns'), api('/config')]);
       setCampaigns(c.campaigns);
+      setCarry(c.carry || null);
       setCfg(conf);
     } catch (err: any) {
       setError(err.message);
@@ -1020,7 +1044,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
           onSaved={(c) => { setEditing(null); setNotice(c.mediaChange?.note || 'Saved.'); load(); }} />
       )}
       {extending && (
-        <ExtendModal campaign={extending} cfg={cfg.pricing} onClose={() => setExtending(null)}
+        <ExtendModal campaign={extending} cfg={cfg.pricing} carry={carry} onClose={() => setExtending(null)}
           onDone={(m) => { setExtending(null); setNotice(m); load(); }} />
       )}
       {editingAd && (
@@ -1029,6 +1053,21 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
           loadDraft={async () => (await api(`/draft/${editingAd.propertyId}`)).draft}
           onClose={() => setEditingAd(null)}
           onSaved={(c) => { setEditingAd(null); setNotice(c?.mediaChange?.kind === 'text' && c.mediaChange.note ? c.mediaChange.note : 'Saved.'); load(); }} />
+      )}
+
+      {carry && carry.amount !== 0 && (
+        <div className={`rounded-xl p-3 text-sm ring-1 ${carry.amount > 0 ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-green-50 text-green-900 ring-green-200'}`}>
+          <p className="font-bold">
+            {carry.amount > 0
+              ? `Facebook/Google spent ${rupees(carry.amount)} more than you paid. It will be added to your next ad payment.`
+              : `${rupees(-carry.amount)} of your ad budget was not used. It will be taken off your next ad payment.`}
+          </p>
+          <div className="mt-1 space-y-0.5 text-xs">
+            {carry.items.map((i) => (
+              <p key={i.campaignId}>{i.projectName}: {i.amount > 0 ? `spent ${rupees(i.amount)} extra` : `${rupees(-i.amount)} unused (campaign ended)`}</p>
+            ))}
+          </div>
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

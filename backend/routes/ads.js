@@ -55,7 +55,8 @@ router.get('/config', requireUser, async (req, res) => {
       // For "Run ads under your own Facebook Page": who to share the Page with.
       homefeetBusinessId: (await builderPage.homefeetBusiness().catch(() => ({}))).id || '',
       myPage: builderPage.publicPage(await builderPage.getPage(req.user._id)),
-      connections: Object.fromEntries(conns.map((c) => [c.platform, connect.publicConnection(c)]))
+      connections: Object.fromEntries(conns.map((c) => [c.platform, connect.publicConnection(c)])),
+      carry: await require('../lib/adCarry').carryFor(String(req.user._id))
     });
   } catch (err) { send(res, err); }
 });
@@ -129,7 +130,11 @@ router.post('/plan/webhook', async (req, res) => {
 router.get('/campaigns', requireUser, async (req, res) => {
   try {
     const list = await ads.withAdLinks(await AdCampaign.find({ ownerUserId: String(req.user._id) }).sort({ createdAt: -1 }).lean());
-    res.json({ campaigns: list.map((c) => (c.mode === 'own_account' ? c : { ...c, links: {}, budget: ads.budgetOf(c) })) });
+    res.json({
+      campaigns: list.map((c) => (c.mode === 'own_account' ? c : { ...c, links: {}, budget: ads.budgetOf(c) })),
+      // Extra ad spend (+) / unused budget (-) going into the next ad payment.
+      carry: await require('../lib/adCarry').carryFor(String(req.user._id))
+    });
   } catch (err) { send(res, err); }
 });
 

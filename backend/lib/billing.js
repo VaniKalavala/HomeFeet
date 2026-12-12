@@ -27,7 +27,7 @@ const billingFor = async (userId) => {
   const id = String(userId);
   const [user, campaigns, ai, ownerPays, memberPays, contactPays] = await Promise.all([
     User.findById(id).select('firstName lastName phone email builderCompanyName accountType campaignPlan ownerPlanTier ownerPlanExpiresAt').lean(),
-    AdCampaign.find({ ownerUserId: id }).select('projectName platforms pricing payment extensions days startDate endDate status createdAt').sort({ createdAt: -1 }).lean(),
+    AdCampaign.find({ ownerUserId: id }).select('projectName platforms mode dailyBudget pricing payment extensions extension days startDate endDate status createdAt').sort({ createdAt: -1 }).lean(),
     AiCallSettings.findOne({ builderUserId: id }).lean(),
     OwnerPlanPayment.find({ user: id, status: 'paid' }).lean(),
     MembershipPayment.find({ user: id, status: 'paid' }).lean(),
@@ -51,19 +51,46 @@ const billingFor = async (userId) => {
   // Ad campaigns: the first payment and every paid extension.
   for (const c of campaigns) {
     const where = (c.platforms || []).map((x) => (x === 'meta' ? 'Facebook & Instagram' : x === 'google' ? 'Google' : x)).join(' + ');
+    const paidExt = (c.extensions || []).filter((e) => e.paymentId && e.amount);
     if (c.payment?.status === 'paid') {
+      // pricing also holds the paid extensions (listed on their own below):
+      // the first payment is what is left after taking them out.
+      const firstTotal = (c.pricing?.total || 0) - paidExt.reduce((t, e) => t + (e.amount || 0), 0);
+      const carry = c.pricing?.carryOver || 0;
+      // Each paid extension's ad budget / fee / GST (same price rule as when it was bought).
+      const { quote, pricing: adPricing } = require('./adsConfig');
+      const extPart = paidExt.reduce((t, e) => {
+        let q;
+        if (c.mode === 'own_account') {
+          const p = adPricing(); const fee = p.ownAccountExtendFee || 0;
+          q = { adBudget: 0, serviceFee: fee, gst: Math.round(fee * p.gstPercent / 100) };
+        } else q = quote({ mode: 'managed', dailyBudget: c.dailyBudget || 0, days: e.days || 0 });
+        return { adBudget: t.adBudget + q.adBudget, serviceFee: t.serviceFee + q.serviceFee, gst: t.gst + q.gst };
+      }, { adBudget: 0, serviceFee: 0, gst: 0 });
+      const first = {
+        adBudget: (c.pricing?.adBudget || 0) - extPart.adBudget,
+        serviceFee: (c.pricing?.serviceFee || 0) - extPart.serviceFee,
+        gst: (c.pricing?.gst || 0) - extPart.gst
+      };
+      const adds = Math.round(first.adBudget + first.serviceFee + first.gst + carry) === Math.round(firstTotal);
+      const carryPart = carry ? { [carry > 0 ? 'Previous extra ad spend' : 'Unused ad budget credit']: rupees(carry) } : {};
+      const breakdown = adds
+        ? { 'Ad budget': rupees(first.adBudget), 'Service fee': rupees(first.serviceFee), GST: rupees(first.gst), ...carryPart }
+        : (carry ? carryPart : null);
       add({
         date: c.payment.paidAt || c.createdAt, category: 'ads', title: c.projectName || 'Ad campaign',
-        detail: `${where}${c.days ? ` · ${c.days} days` : ''}`, amount: rupees(c.pricing?.total),
+        detail: `${where}${c.days ? ` · ${c.days} days` : ''}`, amount: rupees(firstTotal),
         reference: c.payment.paymentId || c.payment.orderId || '',
-        breakdown: { 'Ad budget': rupees(c.pricing?.adBudget), 'Service fee': rupees(c.pricing?.serviceFee), GST: rupees(c.pricing?.gst) }
+        breakdown
       });
     } else if (c.payment?.status === 'created' && c.status === 'awaiting_payment') {
       add({ date: c.createdAt, category: 'ads', title: c.projectName || 'Ad campaign', detail: `${where} · waiting for payment`, amount: rupees(c.pricing?.total), status: 'pending', reference: c.payment.orderId || '' });
     }
-    for (const e of c.extensions || []) {
-      if (!e.paymentId || !e.amount) continue;
-      add({ date: e.at, category: 'ads', title: `${c.projectName || 'Ad campaign'} · extended`, detail: `${e.days} more days`, amount: rupees(e.amount), reference: e.paymentId });
+    for (const e of paidExt) {
+      add({
+        date: e.at, category: 'ads', title: `${c.projectName || 'Ad campaign'} · extended`, detail: `${e.days} more days`, amount: rupees(e.amount), reference: e.paymentId,
+        breakdown: e.carryOver ? { 'Add days': rupees(e.amount - e.carryOver), [e.carryOver > 0 ? 'Previous extra ad spend' : 'Unused ad budget credit']: rupees(e.carryOver) } : null
+      });
     }
   }
 

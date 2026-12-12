@@ -73,7 +73,7 @@ const fundsSummary = async (now = new Date()) => {
   const ownerName = Object.fromEntries(owners.map((u) => [String(u._id), u.builderCompanyName || [u.firstName, u.lastName].filter(Boolean).join(' ')]));
   const projects = campaigns
     .filter((c) => c.status !== 'rejected' && c.status !== 'awaiting_payment')
-    .map((c) => ({ id: String(c._id), projectName: c.projectName, owner: ownerName[c.ownerUserId] || '', status: c.status, endDate: c.endDate, ...budgetOf(c, now) }))
+    .map((c) => ({ id: String(c._id), projectName: c.projectName, owner: ownerName[c.ownerUserId] || '', status: c.status, endDate: c.endDate, ...budgetOf(c, now), nextBill: Math.round(require('./adCarry').outstandingOf(c)) }))
     .sort((a, b) => (a.status === 'live' ? 0 : 1) - (b.status === 'live' ? 0 : 1));
 
   const account = await readAccount();

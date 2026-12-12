@@ -287,7 +287,7 @@ type MetaFunds = {
   live: { id: string; projectName: string; perDay: number; daysLeft: number; needed: number }[];
   perDay: number; perDayWithGst: number; neededTillEnd: number; neededTillEndWithGst: number;
   daysCovered: number | null; topUp: number | null; receivedForMeta: number; spentOnMeta: number; unspent: number;
-  projects?: { id: string; projectName: string; owner: string; status: string; endDate?: string; paid: number; spent: number; left: number; daysLeft: number; needed: number; shortfall: number }[];
+  projects?: { id: string; projectName: string; owner: string; status: string; endDate?: string; paid: number; spent: number; left: number; daysLeft: number; needed: number; shortfall: number; nextBill?: number }[];
 };
 const LEVEL_CLS: Record<string, string> = {
   red: 'border-red-300 bg-red-50', amber: 'border-amber-300 bg-amber-50', ok: 'border-slate-200 bg-white', unknown: 'border-slate-200 bg-white'
@@ -346,7 +346,9 @@ export const MetaFundsPanel: React.FC = () => {
                   <td className="py-1 pr-3">{p.status === 'live' ? p.daysLeft : '–'}</td>
                   <td className="py-1 pr-3">{p.status === 'live' ? rupees(p.needed) : '–'}</td>
                   <td className="py-1 pr-3">
-                    {p.left < 0 ? <span className="font-semibold text-red-700">HomeFeet paid {rupees(-p.left)} extra</span>
+                    {(p.nextBill || 0) > 0 ? <span className="font-semibold text-red-700">HomeFeet paid {rupees(p.nextBill || 0)} extra · added to the builder's next payment</span>
+                      : (p.nextBill || 0) < 0 ? <span className="font-semibold text-blue-700">{rupees(-(p.nextBill || 0))} unused · taken off the builder's next payment</span>
+                      : p.left < 0 ? <span className="font-semibold text-slate-600">extra spend already collected</span>
                       : p.shortfall > 0 ? <span className="font-semibold text-amber-800">short {rupees(p.shortfall)}</span>
                       : p.status === 'live' ? <span className="text-green-700">covered</span> : null}
                   </td>

@@ -75,7 +75,18 @@ const adCampaignSchema = new mongoose.Schema({
     adBudget: { type: Number, default: 0 },      // dailyBudget x days (managed only)
     serviceFee: { type: Number, default: 0 },
     gst: { type: Number, default: 0 },
+    // + extra ad spend of earlier campaigns added / - unused budget taken off
+    // (lib/adCarry.js); already inside total.
+    carryOver: { type: Number, default: 0 },
     total: { type: Number, default: 0 }
+  },
+  // Where pricing.carryOver came from (settled when this campaign is paid).
+  carryFrom: { type: [{ _id: false, campaignId: String, projectName: String, amount: Number }], default: [] },
+  // Carry of THIS campaign already settled in later payments
+  // (+ extra spend collected, - unused budget credited).
+  carry: {
+    _id: false,
+    settled: { type: Number, default: 0 }
   },
   payment: {
     _id: false,
@@ -119,12 +130,13 @@ const adCampaignSchema = new mongoose.Schema({
     _id: false,
     status: { type: String, default: '' },
     days: { type: Number, default: 0 },
-    pricing: { _id: false, adBudget: Number, serviceFee: Number, gst: Number, total: Number },
+    pricing: { _id: false, adBudget: Number, serviceFee: Number, gst: Number, carryOver: Number, total: Number },
+    carryFrom: { type: [{ _id: false, campaignId: String, projectName: String, amount: Number }], default: [] },
     orderId: { type: String, default: '' }
   },
   // Every time the same campaign was continued / extended.
   extensions: {
-    type: [{ _id: false, at: Date, days: Number, by: String, reason: String, paymentId: String, amount: Number, endDateBefore: Date, endDateAfter: Date, errors: [String] }],
+    type: [{ _id: false, at: Date, days: Number, by: String, reason: String, paymentId: String, amount: Number, carryOver: Number, endDateBefore: Date, endDateAfter: Date, errors: [String] }],
     default: []
   },
 

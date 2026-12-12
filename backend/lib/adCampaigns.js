@@ -14,6 +14,7 @@ const { quote, pricing, metaManaged, googleManaged, readiness, SITE } = require(
 const { decrypt } = require('./adCrypto');
 const metaAds = require('./metaAds');
 const googleAds = require('./googleAds');
+const adCarry = require('./adCarry');
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -78,7 +79,8 @@ const credsFor = async (campaign, platform) => {
 // it covers the days still to run. Amounts without GST, like Meta's spend.
 const budgetOf = (c, now = new Date()) => {
   if (c.mode === 'own_account') return null;
-  const paid = c.payment?.status === 'paid' ? (c.pricing?.adBudget || 0) : 0;
+  // Paid ad budget, plus extra spend collected later / minus unused budget credited.
+  const paid = c.payment?.status === 'paid' ? (c.pricing?.adBudget || 0) + (c.carry?.settled || 0) : 0;
   const spentOf = (r) => (c.platforms || []).reduce((t, p) => t + (r?.[p]?.spend || 0), 0);
   const spent = spentOf(c) + (c.history || []).reduce((t, h) => t + spentOf(h), 0);
   const running = c.status === 'live';
@@ -138,7 +140,8 @@ const createCampaign = async ({ userId, propertyId, input }) => {
   if (days < p.minDays || days > p.maxDays) throw httpError(`Run the campaign for ${p.minDays} to ${p.maxDays} days.`);
   const draft = await adDraft(property);
   const startDate = input.startDate ? new Date(input.startDate) : new Date();
-  const price = quote({ mode, dailyBudget, days });
+  // Extra ad spend of earlier campaigns is added; unused budget taken off.
+  const { price, carryFrom } = adCarry.withCarry(quote({ mode, dailyBudget, days }), await adCarry.carryFor(String(property.userId || userId)));
   const campaign = await AdCampaign.create({
     propertyId: String(property._id),
     ownerUserId: String(property.userId || userId),
@@ -160,9 +163,11 @@ const createCampaign = async ({ userId, propertyId, input }) => {
     landingUrl: draft.landingUrl,
     offer: String(input.offer || '').slice(0, 60),
     pricing: price,
+    carryFrom,
     payment: { status: price.total > 0 ? 'created' : 'not_required' },
     status: price.total > 0 ? 'awaiting_payment' : 'in_review'
   });
+  if (price.total <= 0) await adCarry.settleCarry(carryFrom); // the credit covered it
   return campaign;
 };
 
@@ -170,6 +175,20 @@ const createCampaign = async ({ userId, propertyId, input }) => {
 const createPaymentOrder = async (campaign) => {
   if (campaign.status !== 'awaiting_payment') throw httpError('This campaign does not need a payment now.');
   if (!isRazorpayConfigured()) throw httpError('Online payment is not set up on the server. Contact HomeFeet.', 503);
+  // The carry-over may have changed since the campaign was made: use today's.
+  const base = { adBudget: campaign.pricing.adBudget || 0, serviceFee: campaign.pricing.serviceFee || 0, gst: campaign.pricing.gst || 0 };
+  base.total = base.adBudget + base.serviceFee + base.gst;
+  const { price, carryFrom } = adCarry.withCarry(base, await adCarry.carryFor(campaign.ownerUserId));
+  campaign.pricing = price;
+  campaign.carryFrom = carryFrom;
+  campaign.markModified('pricing');
+  if (price.total <= 0) {
+    campaign.payment = { status: 'not_required', orderId: '', paymentId: '', paidAt: null };
+    campaign.status = 'in_review';
+    await campaign.save();
+    await adCarry.settleCarry(carryFrom);
+    return { noPayment: true, campaign };
+  }
   const res = await razorpayApi.post('/orders', {
     amount: Math.round(campaign.pricing.total * 100),
     currency: 'INR',
@@ -191,6 +210,7 @@ const verifyPayment = async (campaign, { razorpay_order_id: orderId, razorpay_pa
   campaign.payment.paidAt = new Date();
   campaign.status = 'in_review';
   await campaign.save();
+  await adCarry.settleCarry(campaign.carryFrom);
   return campaign;
 };
 
@@ -331,7 +351,7 @@ const relaunchCampaign = async (campaign, { reason, formId } = {}) => {
 // days. ("Launch again" instead makes a brand-new campaign.)
 const CONTINUABLE = ['live', 'paused', 'ended'];
 
-const continueCampaign = async (campaign, { days, by = 'admin', reason = '', paymentId = '', amount = 0 } = {}) => {
+const continueCampaign = async (campaign, { days, by = 'admin', reason = '', paymentId = '', amount = 0, carryOver = 0 } = {}) => {
   if (!CONTINUABLE.includes(campaign.status)) throw httpError('Only a launched campaign can be continued.');
   if (!campaign.platforms.some((p) => campaign[p]?.campaignId)) throw httpError('This campaign was never created on Facebook/Google. Use "Approve & launch" instead.');
   const p = pricing();
@@ -365,7 +385,7 @@ const continueCampaign = async (campaign, { days, by = 'admin', reason = '', pay
     throw httpError(errors.join(' · '), 502);
   }
   campaign.extensions = [...(campaign.extensions || []), {
-    at: now, days: add, by, reason: String(reason || '').slice(0, 200), paymentId, amount, endDateBefore: before, endDateAfter: endDate, errors
+    at: now, days: add, by, reason: String(reason || '').slice(0, 200), paymentId, amount, carryOver, endDateBefore: before, endDateAfter: endDate, errors
   }];
   if (!campaign.startDate) campaign.startDate = now;
   campaign.endDate = endDate;
@@ -393,8 +413,12 @@ const createExtensionOrder = async (campaign, { days } = {}) => {
   const p = pricing();
   const add = Math.round(Number(days) || 0);
   if (add < 1 || add > p.maxDays) throw httpError(`Add 1 to ${p.maxDays} days.`);
-  const price = extensionQuote(campaign, add);
-  if (price.total <= 0) return { applied: true, ...(await continueCampaign(campaign, { days: add, by: 'builder', reason: 'Extended by the builder' })) };
+  const { price, carryFrom } = adCarry.withCarry(extensionQuote(campaign, add), await adCarry.carryFor(campaign.ownerUserId));
+  if (price.total <= 0) {
+    const done = await continueCampaign(campaign, { days: add, by: 'builder', reason: price.carryOver ? 'Extended (paid from unused ad budget)' : 'Extended by the builder', carryOver: price.carryOver || 0 });
+    await adCarry.settleCarry(carryFrom);
+    return { applied: true, ...done };
+  }
   if (!isRazorpayConfigured()) throw httpError('Online payment is not set up on the server. Contact HomeFeet.', 503);
   const res = await razorpayApi.post('/orders', {
     amount: Math.round(price.total * 100),
@@ -402,7 +426,7 @@ const createExtensionOrder = async (campaign, { days } = {}) => {
     receipt: `adx_${String(campaign._id).slice(-12)}`,
     notes: { adCampaignId: String(campaign._id), project: campaign.projectName, extendDays: String(add) }
   });
-  campaign.extension = { status: 'created', days: add, pricing: price, orderId: res.data.id };
+  campaign.extension = { status: 'created', days: add, pricing: price, carryFrom, orderId: res.data.id };
   campaign.markModified('extension');
   await campaign.save();
   return { keyId, order: res.data, pricing: price, days: add };
@@ -410,17 +434,23 @@ const createExtensionOrder = async (campaign, { days } = {}) => {
 
 const verifyExtensionPayment = async (campaign, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) => {
   if (!orderId || !paymentId || !signature) throw httpError('Missing payment details.');
-  const ext = campaign.extension || {};
+  // Plain copy: the subdocument is replaced below.
+  const ext = campaign.extension?.toObject ? campaign.extension.toObject() : (campaign.extension || {});
   if (ext.status !== 'created' || orderId !== ext.orderId) throw httpError('This payment is for a different order.');
   const expected = crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
   if (expected !== signature) throw httpError('Payment verification failed.');
   // Paid: count the money, then continue the same campaign.
   const price = ext.pricing || {};
+  // Ad budget / fee / GST belong to this campaign; the carry-over is settled
+  // on the campaigns it came from (not added to this one's ad budget).
   for (const k of ['adBudget', 'serviceFee', 'gst', 'total']) campaign.pricing[k] = (campaign.pricing[k] || 0) + (Number(price[k]) || 0);
   campaign.markModified('pricing');
-  campaign.extension = { status: 'applied', days: ext.days, pricing: price, orderId };
+  const carryFrom = ext.carryFrom || [];
+  campaign.extension = { status: 'applied', days: ext.days, pricing: price, carryFrom, orderId };
   campaign.markModified('extension');
-  return continueCampaign(campaign, { days: ext.days, by: 'builder', reason: 'Paid to add days', paymentId, amount: Number(price.total) || 0 });
+  const done = await continueCampaign(campaign, { days: ext.days, by: 'builder', reason: 'Paid to add days', paymentId, amount: Number(price.total) || 0, carryOver: Number(price.carryOver) || 0 });
+  await adCarry.settleCarry(carryFrom);
+  return done;
 };
 
 // ---------- New banner / video for an existing campaign ----------
