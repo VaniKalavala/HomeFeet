@@ -276,7 +276,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
   const [filter, setFilter] = useState('all');
-  const [test, setTest] = useState<{ ok: boolean; message: string; using?: Record<string, string>; results?: { label: string; ok: boolean; detail: string }[] } | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; message: string; using?: Record<string, string>; results?: { label: string; ok: boolean; detail: string }[]; extra?: { label: string; ok: boolean; detail: string }[] } | null>(null);
 
   const load = async () => {
     try {
@@ -399,7 +399,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
           <span className="font-semibold text-violet-900">Test - the AI calls my own phone with this pitch:</span>
           <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="your mobile" className="w-40 rounded border border-slate-200 px-2 py-1" />
           <button type="button" disabled={busy === 'test' || testPhone.replace(/\D/g, '').length < 10}
-            onClick={() => window.confirm(`The AI will call ${testPhone} (your own phone) with the saved pitch. Continue?`) && run('test', async () => {
+            onClick={() => window.confirm(`The AI will call ${testPhone} (your own phone) with the saved pitch. If Sarvam refuses, a few more test calls may ring while it finds the problem - you can reject them. Continue?`) && run('test', async () => {
               setTest(null);
               setTest(await post('/test', { phone: testPhone }));
             })}
@@ -408,7 +408,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
         {test && (
           <div className="mt-2 space-y-1">
             <p className={`font-bold ${test.ok ? 'text-green-700' : 'text-red-700'}`}>{test.message}</p>
-            {(test.results || []).map((r) => (
+            {[...(test.results || []), ...(test.extra || [])].map((r) => (
               <p key={r.label} className="text-xs"><span className={r.ok ? 'text-green-700' : 'text-red-600'}>{r.ok ? '✓' : '✗'}</span> <b>{r.label}</b>: {r.detail}</p>
             ))}
             {test.using && (

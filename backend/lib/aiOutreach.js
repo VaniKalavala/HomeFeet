@@ -359,10 +359,41 @@ const testCall = async (toPhone) => {
     await call.save();
     return { ...r, message: 'Setup is correct - calling your phone now. The result shows in the list below after the call.' };
   }
+  if (r.ok && /without the agent variables/i.test(r.message)) Object.assign(r, await findRefusedVariable(toPhone, vars));
   call.status = 'failed'; call.endedAt = new Date();
   call.failureReason = (r.ok ? `Only a simpler request worked: ${r.message}` : `${r.message} ${(r.results[0] || {}).detail || ''}`).slice(0, 500);
   await call.save();
   return r;
+};
+
+// Sarvam takes the call without our variables but not with them: find out
+// which one it refuses. Each accepted try rings the admin's phone, so try
+// "pitch shortened" and then "all but one" (normally only one rings).
+const findRefusedVariable = async (toPhone, vars) => {
+  const s = ai.sarvam();
+  const phone = ai.toE164(toPhone);
+  const tryVars = async (agentVariables) => {
+    try {
+      await sendCall({
+        app_config: { app_id: appId(), app_version: appVersion(), connection_config: { connection_id: s.connectionId, agent_phone_number: s.agentPhone }, agent_variables: agentVariables },
+        user_config: { user_phone_number: phone }
+      });
+      return { ok: true, detail: 'Accepted - your phone rings again' };
+    } catch (err) { return { ok: false, detail: err.message }; }
+  };
+  const extra = [];
+  const short = { ...vars, homefeet_pitch: String(vars.homefeet_pitch || '').slice(0, 300) };
+  let t = await tryVars(short);
+  extra.push({ label: 'All variables, pitch shortened to 300 characters', ...t });
+  if (t.ok) return { extra, message: `Sarvam refuses the pitch because it is too long (${String(vars.homefeet_pitch || '').length} characters). Make the HomeFeet pitch shorter (or raise the variable's length limit in Sarvam), then test again.` };
+  for (const name of Object.keys(vars)) {
+    const rest = { ...short };
+    delete rest[name];
+    t = await tryVars(rest);
+    extra.push({ label: `All variables except ${name}`, ...t });
+    if (t.ok) return { extra, message: `Sarvam refuses the variable "${name}". In Sarvam add an Input variable named exactly ${name} (lower case), publish the agent, put the new version number in SARVAM_OUTREACH_APP_VERSION on Render, then test again.` };
+  }
+  return { extra, message: `Sarvam refuses more than one of these variables: ${Object.keys(vars).join(', ')}. The published agent version (SARVAM_OUTREACH_APP_VERSION = ${appVersion()}) probably has no Input variables. In Sarvam add all of them as Input variables (exact names, lower case), publish, put the new version number on Render, then test again.` };
 };
 
 // Admin overview: settings, setup status, queue and recent calls.
