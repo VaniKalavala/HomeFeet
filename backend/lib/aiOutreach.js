@@ -150,7 +150,7 @@ const requestBody = ({ call, vars, phone, language }) => {
   };
 };
 
-const varsFor = (contact, settings) => ({
+const varsFor = (contact, settings) => ai.speakableVars({
   contact_name: contact.contactPersonName || 'Sir/Madam',
   company_name: contact.companyName || '',
   city: contact.city || '',

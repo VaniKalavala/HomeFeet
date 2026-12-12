@@ -185,6 +185,15 @@ const builderNameOf = async (userId) => {
 
 const pushActivity = (text) => ({ $push: { activity: { $each: [{ at: new Date(), by: 'AI call', text }], $slice: -50 } } });
 
+// Text the AI reads out: no links. "https://www.homefeet.in/..." -> "HomeFeet dot in";
+// other web links / emails-like URLs are dropped (the AI would read "h t t p s").
+const speakable = (text) => String(text ?? '')
+  .replace(/\b(?:https?\s*(?::\/\/|\.)\s*)?(?:www\s*\.\s*)?homefeet\.in\b(?:\/[^\s,;)]*)?/gi, 'HomeFeet dot in')
+  .replace(/\bhttps?:\/\/[^\s,;)]+/gi, '')
+  .replace(/\bwww\.[^\s,;)]+/gi, '')
+  .replace(/[ \t]{2,}/g, ' ');
+const speakableVars = (vars) => Object.fromEntries(Object.entries(vars || {}).map(([k, v]) => [k, typeof v === 'string' ? speakable(v) : v]));
+
 // Sarvam's reason for refusing a request, readable.
 const sarvamError = (data, raw) => {
   const d = data?.detail ?? data?.error ?? data?.message ?? data?.errors;
@@ -207,10 +216,10 @@ const testSetup = async (toPhone, language = 'Telugu', opts = {}) => {
   if (missing.length) return { ok: false, results: [], message: `Missing on Render: ${missing.join(', ')}` };
   const phone = toE164(toPhone);
   if (!phone) return { ok: false, results: [], message: 'Enter a valid 10-digit Indian mobile number' };
-  const vars = opts.vars || {
+  const vars = speakableVars(opts.vars || {
     customer_name: 'Test', project_name: 'Test Project', project_location: 'Hyderabad',
     project_facts: '3 BHK homes; price 1 Cr onwards', builder_name: 'HomeFeet', language
-  };
+  });
   const app = (extra = {}, agentPhone = s.agentPhone) => ({
     app_id: s.appId, app_version: s.appVersion,
     connection_config: { connection_id: s.connectionId, agent_phone_number: agentPhone }, ...extra
@@ -268,14 +277,14 @@ const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now =
       app_id: s.appId,
       app_version: s.appVersion,
       connection_config: { connection_id: s.connectionId, agent_phone_number: s.agentPhone },
-      agent_variables: {
+      agent_variables: speakableVars({
         customer_name: lead.name || '',
         project_name: property?.projectName || '',
         project_location: [property?.locality, property?.city].filter(Boolean).join(', '),
         project_facts: projectFacts(property),
         builder_name: await builderNameOf(settings.builderUserId),
         language
-      },
+      }),
       app_overrides: { initial_language_name: language }
     },
     user_config: { user_phone_number: phone },
@@ -596,7 +605,7 @@ const fetchRecording = async (call, appId = sarvam().appId) => {
 };
 
 module.exports = {
-  sarvam, outboundsUrl, sarvamError, webhookKey, fmtDur, validDate, OUTCOMES,
+  sarvam, outboundsUrl, sarvamError, speakable, speakableVars, webhookKey, fmtDur, validDate, OUTCOMES,
   LANGUAGES, missingConfig, isReady, webhookUrl, toE164, inHours, nextCallingTime, retryTime, projectFacts,
   callsFilterFor, moveAiCalling, handleWebhook, runAiCallCycle, startAiCallScheduler, moveToFiveTryPlan, callLeadNow, publicSettings, fetchRecording, activeSettings, testSetup
 };
