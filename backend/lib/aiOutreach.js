@@ -87,13 +87,15 @@ const AGENT_PROMPT = [
   '- Marketing_Budget: their monthly marketing / advertising budget if they mentioned it, else empty'
 ].join('\n');
 
-const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'Telugu', startHour: 10, endHour: 19, maxAttempts: 5, atATime: 1, paused: false, plan: 2 };
+const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'English', startHour: 10, endHour: 19, maxAttempts: 5, atATime: 1, paused: false, plan: 3 };
 
 const getSettings = async () => {
   const doc = await AppSetting.findOne({ key: KEY }).lean();
   const saved = doc?.value || {};
   // Plan 2: 5 tries if not answered (was 2), calls one at a time.
-  if (doc && saved.plan !== 2) Object.assign(saved, { maxAttempts: 5, atATime: 1, plan: 2 });
+  if (doc && (saved.plan || 0) < 2) Object.assign(saved, { maxAttempts: 5, atATime: 1, plan: 2 });
+  // Plan 3: intro calls start in English (the agent still switches if the builder prefers Telugu / Hindi).
+  if (doc && saved.plan < 3) Object.assign(saved, { language: 'English', plan: 3 });
   return { ...DEFAULTS, ...saved };
 };
 
@@ -165,7 +167,7 @@ const varsFor = (contact, settings) => ({
 // Place one call to a contact that is already claimed (state 'calling').
 const placeCall = async (contact, settings, now = new Date()) => {
   const phone = ai.toE164(contact.mobile);
-  const language = settings.language || 'Telugu';
+  const language = settings.language || 'English';
   const call = await AiCall.create({
     kind: 'outreach', leadId: String(contact._id), propertyId: '', builderUserId: '',
     attemptNo: contact.aiIntro?.attempts || 1, requestedBy: contact.aiIntro?.requestedBy || 'Admin',
