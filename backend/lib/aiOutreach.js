@@ -32,6 +32,8 @@ const appId = () => env('SARVAM_OUTREACH_APP_ID');
 const appVersion = () => Number(env('SARVAM_OUTREACH_APP_VERSION', '1')) || 1;
 
 // Kept short: Sarvam refuses agent variables that are too long.
+const CALLBACK_LINE = '- To talk to the HomeFeet team, they can call back on 9014011885 (say: nine zero one four, zero one one, eight eight five).';
+
 const DEFAULT_PITCH = [
   'HomeFeet (HomeFeet dot in) is a property portal and sales platform for builders.',
   '- Listing is free: every flat or villa type with size, UDS or plot area, facing, floors and price.',
@@ -41,6 +43,7 @@ const DEFAULT_PITCH = [
   '- Site visits are confirmed by a telecaller the evening before.',
   '- Budget friendly: listing and CRM are free; AI calling is three rupees fifty paise per minute plus GST, only if wanted.',
   '- Different from other portals: no paid package needed to start, and every lead is followed up until the site visit.',
+  CALLBACK_LINE,
   'Next step: a short demo or a free login.'
 ].join('\n');
 
@@ -54,18 +57,20 @@ const AGENT_PROMPT = [
   '{{homefeet_pitch}}',
   '',
   'How to talk:',
-  '1. Greet, say your name and HomeFeet, and ask if it is a good time for 2 minutes. If not, ask when to call back.',
+  '1. When the call connects, listen first. If you hear a recorded message (for example "this call is being recorded"), a caller tune or silence, do not speak: wait until it has fully ended and the person says hello. Then greet, say your name and HomeFeet, and ask if it is a good time for 2 minutes. If not, ask when to call back.',
   '2. Ask if they have an ongoing or upcoming project and how they get buyer enquiries now.',
   '3. Explain the 2 or 3 benefits that fit their answer, in short sentences. Do not read the whole list.',
   '4. If they compare with other portals, use the "different from other portals" points. Never name or criticise any other portal or company.',
   '5. Ask if they would like a short demo or a free login.',
   '6. Do not argue. If they are not interested, thank them politely and end the call.',
-  '7. If they ask something you do not know, or want to talk to a person, say our team will call them back.',
+  '7. If they ask something you do not know, or want to talk to a person, say our team will call them back, or they can call 9014011885.',
+  '8. Before ending every call, say: "For a demo or any questions, please call us back on nine zero one four, zero one one, eight eight five." Repeat the number once slowly if they want to note it.',
   '',
   'How to say the website and other text:',
   '- Never say "http", "https", "www", "slash", "over" (for a / sign), "dot com" or any link symbols. Read "Sir/Madam" as "Sir".',
   '- Say the website only as "HomeFeet dot in" (in Telugu and Hindi also say "HomeFeet dot in").',
   '- Do not read out symbols such as /, :, -, *, #, brackets or bullet numbers. Speak in normal sentences.',
+  '- Say the phone number 9014011885 digit by digit in groups: "nine zero one four, zero one one, eight eight five". Never say it as one big number.',
   '- Say prices the way people speak, e.g. "three rupees fifty paise per minute plus GST", not "Rs 3.50".',
   '- If the builder asks for the link, say: "I will send the link on WhatsApp" or "just search HomeFeet dot in on Google".',
   '',
@@ -78,7 +83,7 @@ const AGENT_PROMPT = [
   '- Marketing_Budget: their monthly marketing / advertising budget if they mentioned it, else empty'
 ].join('\n');
 
-const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'English', startHour: 10, endHour: 19, maxAttempts: 5, atATime: 1, paused: false, plan: 3 };
+const DEFAULTS = { pitch: DEFAULT_PITCH, language: 'English', startHour: 10, endHour: 19, maxAttempts: 5, atATime: 1, paused: false, plan: 4 };
 
 const getSettings = async () => {
   const doc = await AppSetting.findOne({ key: KEY }).lean();
@@ -87,6 +92,9 @@ const getSettings = async () => {
   if (doc && (saved.plan || 0) < 2) Object.assign(saved, { maxAttempts: 5, atATime: 1, plan: 2 });
   // Plan 3: intro calls start in English (the agent still switches if the builder prefers Telugu / Hindi).
   if (doc && saved.plan < 3) Object.assign(saved, { language: 'English', plan: 3 });
+  // Plan 4: the pitch tells the builder the call back number (added to a pitch the admin edited too).
+  if (doc && saved.pitch && !saved.pitch.includes('9014011885')) saved.pitch = `${saved.pitch.trim()}\n${CALLBACK_LINE}`;
+  if (doc && saved.plan < 4) saved.plan = 4;
   return { ...DEFAULTS, ...saved };
 };
 
