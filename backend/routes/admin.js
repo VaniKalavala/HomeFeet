@@ -950,6 +950,10 @@ router.post('/ai-outreach/call', isAdmin, async (req, res) => {
     res.json({ ...result, started });
   } catch (err) { outreachErr(res, err); }
 });
+// POST /api/admin/ai-outreach/call-now { contactId } - one builder, right now (any time).
+router.post('/ai-outreach/call-now', isAdmin, async (req, res) => {
+  try { res.json(await outreachLib().callNow(String(req.body?.contactId || ''), adminName(req))); } catch (err) { outreachErr(res, err); }
+});
 // POST /api/admin/ai-outreach/cancel { contactIds? } - empty = whole queue.
 router.post('/ai-outreach/cancel', isAdmin, async (req, res) => {
   try {

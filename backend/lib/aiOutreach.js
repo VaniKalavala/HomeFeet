@@ -300,6 +300,37 @@ const runOutreachCycle = async (now = new Date(), free = 1) => {
 };
 
 // Admin: queue contacts for an intro call. Returns counts and reasons.
+// Admin "AI call now" for one builder: any time, even outside calling hours,
+// while paused, or with other builders waiting in the queue. Opted-out
+// builders and numbers that are invalid are still never called.
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const callNow = async (id, requestedBy = 'Admin', now = new Date()) => {
+  const missing = missingConfig();
+  if (missing.length) throw fail(400, `Missing on Render: ${missing.join(', ')}`);
+  const contact = await BuilderContact.findById(id).catch(() => null);
+  if (!contact) throw fail(404, 'Builder contact not found');
+  if (contact.campaignOptOut) throw fail(400, 'This builder opted out (replied STOP) - not called');
+  if (!ai.toE164(contact.mobile)) throw fail(400, 'This builder has no valid mobile number');
+  if (contact.aiIntro?.state === 'calling' || await AiCall.exists({ kind: 'outreach', leadId: String(contact._id), status: 'calling' })) {
+    throw fail(409, 'The AI is already on a call with this builder');
+  }
+  if (ai.sarvam().concurrency - await AiCall.countDocuments({ status: 'calling' }) <= 0) throw fail(409, 'All AI phone lines are busy - try again in a minute');
+  const continuing = ['queued', 'retry'].includes(contact.aiIntro?.state || '');
+  const claimed = await BuilderContact.findOneAndUpdate(
+    { _id: contact._id, 'aiIntro.state': { $ne: 'calling' } },
+    { $set: {
+      'aiIntro.state': 'calling', 'aiIntro.lastAttemptAt': now, 'aiIntro.nextAttemptAt': null,
+      'aiIntro.requestedBy': requestedBy, 'aiIntro.attempts': continuing ? (contact.aiIntro.attempts || 0) + 1 : 1
+    } },
+    { new: true }
+  );
+  if (!claimed) throw fail(409, 'The AI is already on a call with this builder');
+  const settings = await getSettings();
+  const call = await placeCall(claimed, settings, now);
+  if (call.status === 'failed') throw fail(502, call.failureReason || 'Sarvam did not start the call');
+  return { ok: true, message: `Calling ${contact.companyName} now (${contact.mobile}). The result shows here after the call.` };
+};
+
 const queueContacts = async (ids, requestedBy = 'Admin', { again = false } = {}) => {
   const contacts = await BuilderContact.find({ _id: { $in: ids } });
   const result = { queued: 0, skipped: [] };
@@ -472,5 +503,5 @@ const updateLead = async (id, input = {}, by = 'Admin') => {
 
 module.exports = {
   DEFAULT_PITCH, AGENT_PROMPT, OUTCOMES, getSettings, saveSettings, missingConfig, isReady,
-  runOutreachCycle, finishCall, board, updateLead, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
+  runOutreachCycle, finishCall, board, updateLead, callNow, afterNotConnected, queueContacts, cancelQueue, callQueuedNow, testCall, overview, fetchRecording
 };

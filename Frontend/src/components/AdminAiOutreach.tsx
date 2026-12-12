@@ -77,23 +77,23 @@ export const AiIntroSummary: React.FC<{ intro?: AiIntro }> = ({ intro }) => (
 // "AI intro call" button on a builder contact card.
 export const AiIntroCallButton: React.FC<{ contactId: string; intro?: AiIntro; optOut?: boolean; hasMobile: boolean; onDone: () => void }> = ({ contactId, intro, optOut, hasMobile, onDone }) => {
   const [busy, setBusy] = useState(false);
-  const inQueue = ['queued', 'retry', 'calling'].includes(intro?.state || '');
+  const calling = intro?.state === 'calling';
   const click = async () => {
     const again = intro?.state === 'done';
-    if (!window.confirm(again ? 'This builder was already called by the AI. Call again?' : 'The AI agent will call this builder to introduce HomeFeet. Continue?')) return;
+    if (!window.confirm(again ? 'This builder was already called by the AI. The AI will call again now. Continue?' : 'The AI agent will call this builder now to introduce HomeFeet. Continue?')) return;
     setBusy(true);
-    try { alert(queueMessage(await post('/call', { contactIds: [contactId], again }))); onDone(); } catch (err: any) { alert(err.message); } finally { setBusy(false); }
+    try { alert((await post('/call-now', { contactId })).message); onDone(); } catch (err: any) { alert(err.message); onDone(); } finally { setBusy(false); }
   };
   return (
     <button
       type="button"
       onClick={click}
-      disabled={busy || inQueue || optOut || !hasMobile}
-      title={optOut ? 'Opted out (replied STOP) - not called' : !hasMobile ? 'No mobile number' : inQueue ? 'Already in the AI call queue' : 'AI agent calls to introduce HomeFeet'}
+      disabled={busy || calling || optOut || !hasMobile}
+      title={optOut ? 'Opted out (replied STOP) - not called' : !hasMobile ? 'No mobile number' : calling ? 'The AI is on a call with this builder' : 'The AI calls this builder right now (any time, even if calls are paused)'}
       className="inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:bg-slate-300"
     >
       <PhoneCall className="h-4 w-4" />
-      {busy ? 'Queuing…' : inQueue ? 'AI call queued' : intro?.state === 'done' ? 'AI intro call again' : 'AI intro call'}
+      {busy ? 'Calling…' : calling ? 'AI calling now…' : intro?.state === 'done' ? 'AI call again now' : 'AI call now'}
     </button>
   );
 };
@@ -171,7 +171,7 @@ const CallRow: React.FC<{ call: OutreachCall; inHistory?: boolean }> = ({ call, 
 
 interface LeadRow {
   _id: string; city: string; companyName: string; contactPersonName?: string; mobile?: string; email?: string;
-  loginUserId?: string; aiIntro: AiIntro; calls: OutreachCall[];
+  loginUserId?: string; campaignOptOut?: boolean; aiIntro: AiIntro; calls: OutreachCall[];
 }
 const LEAD_FILTERS: [string, string][] = [
   ['all', 'All'], ['followups', 'Follow-ups'], ['interested', 'Interested'], ['callback', 'Call back'],
@@ -229,6 +229,7 @@ const LeadCard: React.FC<{ lead: LeadRow; onChanged: () => void }> = ({ lead, on
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note" className="min-w-40 flex-1 rounded border border-slate-200 px-2 py-0.5" />
         <button type="button" disabled={saving || !note.trim()} onClick={() => patch({ note })} className="rounded bg-slate-900 px-2 py-0.5 font-semibold text-white disabled:opacity-40">Save note</button>
         {lead.calls.length > 0 && <button type="button" onClick={() => setOpen(!open)} className="font-semibold text-violet-700 hover:underline">{open ? 'Hide call history' : 'Call history'}</button>}
+        <AiIntroCallButton contactId={lead._id} intro={a} optOut={lead.campaignOptOut} hasMobile={Boolean(lead.mobile)} onDone={onChanged} />
       </div>
       {open && <div className="mt-2 space-y-1">{lead.calls.map((c) => <CallRow key={c._id} call={c} inHistory />)}</div>}
     </div>
@@ -308,7 +309,7 @@ export const AdminAiOutreachPanel: React.FC = () => {
         <h3 className="text-lg font-black text-slate-950">🤖 HomeFeet intro calls to builders</h3>
         <p className="mt-1 text-sm text-slate-600">
           An AI voice agent calls builders from <b>Builder contacts</b> and explains what HomeFeet does for them and how it differs from other portals.
-          Start calls with the <b>AI intro call</b> button on a contact, or <b>AI intro call: all not yet called</b> for a city. Contacts who replied STOP are never called.
+          Call one builder right now, any time, with <b>AI call now</b> (on Builder contacts or in the list below), or queue many with <b>Call all saved builders</b> / <b>AI intro call: all not yet called</b> (one by one, within calling hours). Contacts who replied STOP are never called.
           Interested, call-back and "wants a person" results are sent to the admin WhatsApp.
         </p>
         <div className="mt-3"><AiIntroCallCityButton city="all" label="Call all saved builders (one by one)" onDone={load} /></div>
