@@ -113,6 +113,7 @@ const saveSettings = async (input = {}) => {
   if ([1, 2, 3, 4, 5].includes(Number(input.maxAttempts))) next.maxAttempts = Number(input.maxAttempts);
   if ([1, 2, 3, 4].includes(Number(input.atATime))) next.atATime = Number(input.atATime);
   if (typeof input.paused === 'boolean') next.paused = input.paused;
+  if (input.paused === false) next.lastError = '';
   if (input.resetPitch) next.pitch = DEFAULT_PITCH;
   await AppSetting.updateOne({ key: KEY }, { $set: { value: next } }, { upsert: true });
   return next;
@@ -179,9 +180,36 @@ const placeCall = async (contact, settings, now = new Date()) => {
     call.failureReason = `Could not start the call: ${err.message}`.slice(0, 500);
     call.endedAt = new Date();
     await call.save();
-    await afterNotConnected(call, now);
+    {
+      // Sarvam would not start the call (agent / setup problem, or Sarvam
+      // down): the same would happen for every builder. Keep this builder in
+      // the queue (this try does not count) and pause, so the admin fixes it.
+      await BuilderContact.updateOne({ _id: contact._id }, { $set: { 'aiIntro.state': 'queued' }, $inc: { 'aiIntro.attempts': -1 } });
+      await pauseForSetup(call.failureReason);
+      call.setupPaused = true;
+      return call;
+    }
   }
   return call;
+};
+
+const pauseForSetup = async (reason) => {
+  const cur = await getSettings();
+  await AppSetting.updateOne({ key: KEY }, { $set: { value: { ...cur, paused: true, lastError: `Paused automatically: Sarvam did not start the call (${reason.replace(/^Could not start the call: /, '')}). Fix the agent in Sarvam, run Test call, then Resume calls.`.slice(0, 600) } } }, { upsert: true });
+};
+
+// One time: builders marked "AI call failed" only because Sarvam refused to
+// start the call go back into the queue (paused until the setup is fixed).
+const repairRefusedStarts = async () => {
+  const cur = await getSettings();
+  if (cur.repair1) return 0;
+  const r = await BuilderContact.updateMany(
+    { 'aiIntro.state': 'done', 'aiIntro.lastStatus': 'failed', 'aiIntro.summary': /^Could not start the call/ },
+    { $set: { 'aiIntro.state': 'queued', 'aiIntro.attempts': 0, 'aiIntro.lastStatus': '', 'aiIntro.summary': '', 'aiIntro.nextAttemptAt': null } }
+  );
+  const n = r.modifiedCount || 0;
+  await AppSetting.updateOne({ key: KEY }, { $set: { value: { ...cur, repair1: true, ...(n ? { paused: true, lastError: `Paused: ${n} builders could not be called because Sarvam refused the calls (422 Invalid Parameter). They are back in the queue. Fix the agent in Sarvam, run Test call, then Resume calls.` } : {}) } } }, { upsert: true });
+  return n;
 };
 
 // Not answered / busy / failed: try again later or give up.
@@ -246,6 +274,7 @@ const finishCall = async (call, status) => {
 // Called by the AI call scheduler with the free call slots. Returns calls placed.
 const runOutreachCycle = async (now = new Date(), free = 1) => {
   if (free <= 0 || !isReady()) return 0;
+  await repairRefusedStarts();
   const settings = await getSettings();
   if (settings.paused || !ai.inHours(now, settings)) return 0;
   // One by one: at most atATime intro calls ringing together.
@@ -268,7 +297,8 @@ const runOutreachCycle = async (now = new Date(), free = 1) => {
       { new: true }
     );
     if (!claimed) continue;
-    await placeCall(claimed, settings, now);
+    const call = await placeCall(claimed, settings, now);
+    if (call.setupPaused) break;
     placed += 1;
   }
   return placed;
@@ -335,6 +365,7 @@ const testCall = async (toPhone) => {
 
 // Admin overview: settings, setup status, queue and recent calls.
 const overview = async () => {
+  await repairRefusedStarts();
   const settings = await getSettings();
   const [calls, queue, totals] = await Promise.all([
     AiCall.find({ kind: 'outreach' }).sort({ startedAt: -1 }).limit(100).lean(),

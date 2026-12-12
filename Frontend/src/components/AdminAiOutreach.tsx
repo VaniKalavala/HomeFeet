@@ -10,7 +10,7 @@ export interface AiIntro {
   demoAt?: string | null; notes?: { text: string; at: string; by: string }[];
 }
 
-interface OutreachSettings { pitch: string; language: string; startHour: number; endHour: number; maxAttempts: number; atATime?: number; paused: boolean }
+interface OutreachSettings { pitch: string; language: string; startHour: number; endHour: number; maxAttempts: number; atATime?: number; paused: boolean; lastError?: string }
 interface OutreachCall {
   _id: string; status: string; outcome?: string; summary?: string; failureReason?: string; duration?: number;
   minutes?: number; language?: string; requestedBy?: string; attemptNo?: number; startedAt?: string;
@@ -332,6 +332,13 @@ export const AdminAiOutreachPanel: React.FC = () => {
           <div key={String(label)} className="rounded-lg bg-white p-3 shadow"><p className="text-xs text-slate-500">{label}</p><p className="text-xl font-black text-slate-900">{v}</p></div>
         ))}
       </div>
+
+      {data.settings.paused && data.settings.lastError && (
+        <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 ring-1 ring-red-200">
+          <p className="font-bold">⏸ {data.settings.lastError}</p>
+          <p className="mt-1 text-xs">{data.queue} builders are waiting in the queue. Nothing is lost: after Resume calls they are called one by one.</p>
+        </div>
+      )}
 
       {msg && <p className={`whitespace-pre-line rounded p-2 text-sm font-semibold ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{msg.text}</p>}
 
