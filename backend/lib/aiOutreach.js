@@ -353,6 +353,13 @@ const clearFailedHistory = async () => {
   return { deletedCalls: deletedCount || 0, buildersCleaned: r.modifiedCount || 0 };
 };
 
+// One time: remove the old 422 "Could not start the call" history.
+const clearOldFailuresOnce = async () => {
+  if ((await getSettings()).cleared1) return;
+  await AppSetting.updateOne({ key: KEY }, { $set: { 'value.cleared1': true } }, { upsert: true });
+  await clearFailedHistory();
+};
+
 const queueContacts = async (ids, requestedBy = 'Admin', { again = false } = {}) => {
   const contacts = await BuilderContact.find({ _id: { $in: ids } });
   const result = { queued: 0, skipped: [] };
@@ -445,6 +452,7 @@ const findRefusedVariable = async (toPhone, vars) => {
 // Admin overview: settings, setup status, queue and recent calls.
 const overview = async () => {
   await repairRefusedStarts();
+  await clearOldFailuresOnce();
   const settings = await getSettings();
   const [calls, queue, totals] = await Promise.all([
     AiCall.find({ kind: 'outreach' }).sort({ startedAt: -1 }).limit(100).lean(),
@@ -489,6 +497,7 @@ const BOARD_FILTERS = {
   queue: { 'aiIntro.state': { $in: ['queued', 'retry', 'calling'] } }
 };
 const board = async (filter = 'all') => {
+  await clearOldFailuresOnce();
   const contacts = await BuilderContact.find({ 'aiIntro.state': { $nin: ['', null] }, ...(BOARD_FILTERS[filter] || {}) })
     .select('city companyName contactPersonName mobile email aiIntro campaignOptOut loginUserId')
     .sort({ 'aiIntro.followUpAt': 1, 'aiIntro.lastAttemptAt': -1 }).limit(500).lean();
