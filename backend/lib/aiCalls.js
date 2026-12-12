@@ -191,6 +191,9 @@ const speakable = (text) => String(text ?? '')
   .replace(/\b(?:https?\s*(?::\/\/|\.)\s*)?(?:www\s*\.\s*)?homefeet\.in\b(?:\/[^\s,;)]*)?/gi, 'HomeFeet dot in')
   .replace(/\bhttps?:\/\/[^\s,;)]+/gi, '')
   .replace(/\bwww\.[^\s,;)]+/gi, '')
+  // The voice reads "/" as "over" (Sir/Madam -> "Sir over Madam"): say "or".
+  .replace(/([A-Za-z\u0900-\u0D7F])\s*\/\s*(?=[A-Za-z0-9\u0900-\u0D7F])/g, '$1 or ')
+  .replace(/\s+\/\s+/g, ' or ')
   .replace(/[ \t]{2,}/g, ' ');
 const speakableVars = (vars) => Object.fromEntries(Object.entries(vars || {}).map(([k, v]) => [k, typeof v === 'string' ? speakable(v) : v]));
 

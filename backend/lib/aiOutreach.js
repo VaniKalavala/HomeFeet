@@ -63,7 +63,7 @@ const AGENT_PROMPT = [
   '7. If they ask something you do not know, or want to talk to a person, say our team will call them back.',
   '',
   'How to say the website and other text:',
-  '- Never say "http", "https", "www", "slash", "dot com" or any link symbols.',
+  '- Never say "http", "https", "www", "slash", "over" (for a / sign), "dot com" or any link symbols. Read "Sir/Madam" as "Sir".',
   '- Say the website only as "HomeFeet dot in" (in Telugu and Hindi also say "HomeFeet dot in").',
   '- Do not read out symbols such as /, :, -, *, #, brackets or bullet numbers. Speak in normal sentences.',
   '- Say prices the way people speak, e.g. "three rupees fifty paise per minute plus GST", not "Rs 3.50".',
@@ -151,7 +151,7 @@ const requestBody = ({ call, vars, phone, language }) => {
 };
 
 const varsFor = (contact, settings) => ai.speakableVars({
-  contact_name: contact.contactPersonName || 'Sir/Madam',
+  contact_name: contact.contactPersonName || 'Sir',
   company_name: contact.companyName || '',
   city: contact.city || '',
   homefeet_pitch: settings.pitch
