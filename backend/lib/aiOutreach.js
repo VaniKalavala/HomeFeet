@@ -16,7 +16,7 @@
 // Sarvam agent: env SARVAM_OUTREACH_APP_ID (+ SARVAM_OUTREACH_APP_VERSION);
 // API key, org, workspace, connection and agent phone are shared with the
 // lead-calling agent. It receives:
-//   contact_name, company_name, city, homefeet_pitch, language
+//   contact_name, company_name, city, homefeet_pitch (starting language via app_overrides)
 // and must set at the end of the call:
 //   outcome (interested | callback | not_interested | wants_human),
 //   callback_date (YYYY-MM-DD), email, call_summary (or summary), Marketing_Budget
@@ -46,7 +46,7 @@ const DEFAULT_PITCH = [
 
 const AGENT_PROMPT = [
   'You are Priya, calling on behalf of HomeFeet, a property portal and sales platform for builders.',
-  'You are calling {{contact_name}} from {{company_name}} in {{city}}. Speak in {{language}}; switch if the person prefers another language (Telugu, English or Hindi).',
+  'You are calling {{contact_name}} from {{company_name}} in {{city}}. Start in English; switch if the person prefers Telugu or Hindi.',
   '',
   'Goal: in about 2 minutes, introduce HomeFeet and find out if the builder wants a demo or a login.',
   '',
@@ -140,7 +140,9 @@ const requestBody = ({ call, vars, phone, language }) => {
       app_id: appId(),
       app_version: appVersion(),
       connection_config: { connection_id: s.connectionId, agent_phone_number: s.agentPhone },
-      agent_variables: { ...vars, language },
+      // No 'language' variable: the intro agent does not have one (Sarvam
+      // refuses unknown variables); the starting language is set below.
+      agent_variables: vars,
       app_overrides: { initial_language_name: language }
     },
     user_config: { user_phone_number: phone },
@@ -340,7 +342,7 @@ const testCall = async (toPhone) => {
   if (!ai.toE164(toPhone)) return { ok: false, results: [], message: 'Enter a valid 10-digit Indian mobile number' };
   const settings = await getSettings();
   const call = await AiCall.create({ kind: 'outreach', leadId: 'test', requestedBy: 'Admin test', language: settings.language, phone: ai.toE164(toPhone) });
-  const vars = { ...varsFor({ contactPersonName: 'Test', companyName: 'Test Builders', city: 'Hyderabad' }, settings), language: settings.language };
+  const vars = varsFor({ contactPersonName: 'Test', companyName: 'Test Builders', city: 'Hyderabad' }, settings);
   const r = await ai.testSetup(toPhone, settings.language, {
     appId: appId(), appVersion: appVersion(), appIdEnv: 'SARVAM_OUTREACH_APP_ID', versionEnv: 'SARVAM_OUTREACH_APP_VERSION',
     vars, missing, metadata: { callId: String(call._id), leadId: 'test', kind: 'outreach' }
