@@ -115,7 +115,7 @@ const projectFacts = (p) => {
   const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin} to ${p.flatSizeMax}` : p.flatSize;
   if (size) parts.push(`home size ${size} square feet built-up area (square FEET, not square yards)`);
   if (p.totalArea && p.areaUnit) parts.push(`${p.developmentType === 'plotted' ? 'plot / land' : 'total project land'} ${p.totalArea} ${Number(p.totalArea) === 1 ? spokenUnit(p.areaUnit).replace(/s$/, '') : spokenUnit(p.areaUnit)}`);
-  if (p.totalBudget) parts.push(`price ${p.totalBudget}${p.totalBudgetOnwards ? ' onwards' : ''}`);
+  if (p.totalBudget) parts.push(`price ${spokenPrice(p.totalBudget)}${p.totalBudgetOnwards ? ' onwards' : ''}`);
   else if (p.priceRange) parts.push(`price ${p.priceRange}`);
   if (p.squareFeetPrice) parts.push(`Rs ${p.squareFeetPrice} per square foot`);
   // Building: floors and units ("how many floors?").
