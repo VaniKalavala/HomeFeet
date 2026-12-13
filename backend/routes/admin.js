@@ -992,6 +992,16 @@ router.get('/ai-outreach/calls/:callId/recording', isAdmin, async (req, res) => 
 router.get('/ad-campaigns/meta-funds', isAdmin, async (_req, res) => {
   try { res.json(await require('../lib/metaFunds').fundsSummary()); } catch (err) { res.status(500).json({ error: err.message }); }
 });
+// Campaign report: builder, project, amount spent, leads, success ratio.
+router.get('/campaign-report', isAdmin, async (req, res) => {
+  try {
+    const day = (v, end) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? new Date(`${v}T${end ? '23:59:59.999' : '00:00:00'}+05:30`) : null);
+    res.json(await require('../lib/campaignReport').buildReport({ from: day(req.query.from), to: day(req.query.to, true) }));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+router.put('/campaign-report/spend', isAdmin, async (req, res) => {
+  try { res.json(await require('../lib/campaignReport').setSheetSpend(req.body.id, req.body.amount)); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
   res.json({
     readiness: adsReadiness(),

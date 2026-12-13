@@ -7,6 +7,7 @@ import MarketingLeadsPanel, { MarketingLead, MarketingProject, Workspace, Assign
 import TeamPanel from './TeamPanel';
 import { AiCallingPanel, type AiCallingInfo } from './AiCalling';
 import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
+import AdminCampaignReport from './AdminCampaignReport';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
@@ -140,7 +141,7 @@ const Dashboard: React.FC = () => {
   const pauseTabs = () => { tabsNextMoveAt.current = Math.max(tabsNextMoveAt.current, Date.now() + 4000); };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling' | 'campaignReport'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => {
       if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
@@ -153,7 +154,7 @@ const Dashboard: React.FC = () => {
         if (cached?.isTeamMember) return 'marketingLeads';
       } catch { /* ignore */ }
       // Admin: no Posted Properties / Marketing Leads tabs here (they are in the Admin Panel).
-      return isAdmin ? 'adCampaigns' : 'posted';
+      return isAdmin ? 'campaignReport' : 'posted';
     }
   );
   // "Promote" form for a project, and a counter to reload the campaigns list.
@@ -1022,6 +1023,17 @@ const Dashboard: React.FC = () => {
                 ))}
               </>
             ) : (<>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('campaignReport')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'campaignReport' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Campaign Report
+              </button>
+            )}
             {accountType === 'buyer' ? (
               <>
                 <button
@@ -1664,6 +1676,7 @@ const Dashboard: React.FC = () => {
             </div>
           )}
 
+          {activeTab === 'campaignReport' && isAdmin && <AdminCampaignReport />}
           {activeTab === 'adCampaigns' && accountType !== 'buyer' && (
             <div>
               <h1 className="text-2xl font-black text-slate-950">Ad Campaigns</h1>
