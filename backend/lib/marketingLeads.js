@@ -411,6 +411,22 @@ const extractTabRows = (headers, dataRows, map, campaign, ownTexts) => {
 
 // ---------- Sync (all tabs of the linked spreadsheet) ----------
 
+const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+const rekeyRenamedLeads = async (propertyId, docs) => {
+  const existing = await MarketingLead.find({ propertyId, source: { $nin: ['meta_ads', 'google_ads'] } }).select('rowKey phone').lean();
+  const have = new Set(existing.map((l) => l.rowKey));
+  const want = new Set(docs.map((d) => d.rowKey));
+  const stale = existing.filter((l) => !want.has(l.rowKey) && last10(l.phone).length === 10);
+  for (const doc of docs) {
+    if (have.has(doc.rowKey) || last10(doc.phone).length !== 10) continue;
+    const i = stale.findIndex((l) => last10(l.phone) === last10(doc.phone));
+    if (i < 0) continue;
+    const [old] = stale.splice(i, 1);
+    await MarketingLead.updateOne({ _id: old._id }, { $set: { rowKey: doc.rowKey } });
+    have.add(doc.rowKey);
+  }
+};
+
 const syncPropertyMarketingLeads = async (propertyOrId) => {
   const property = typeof propertyOrId === 'string' ? await Property.findById(propertyOrId) : propertyOrId;
   if (!property) throw new Error('Property not found');
@@ -497,6 +513,12 @@ const syncPropertyMarketingLeads = async (propertyOrId) => {
     });
 
     const propertyId = String(property._id);
+    // A person whose key changed (name edited in the sheet, or the name column
+    // re-detected) keeps their lead: same phone -> the old lead takes the new
+    // key, so its id, CRM stage, notes, dates, AI calls and chat stay with it
+    // (otherwise it was deleted and re-created empty, and open cards showed
+    // "Lead not found").
+    await rekeyRenamedLeads(propertyId, docs);
     await MarketingLead.bulkWrite(docs.map((doc) => ({
       updateOne: { filter: { propertyId, rowKey: doc.rowKey }, update: { $set: doc }, upsert: true }
     })), { ordered: false });
@@ -563,6 +585,6 @@ module.exports = {
   parseLeadDate,
   heuristicMap,
   extractTabRows,
-  syncPropertyMarketingLeads,
+  syncPropertyMarketingLeads, rekeyRenamedLeads,
   setPropertyMarketingSheet
 };

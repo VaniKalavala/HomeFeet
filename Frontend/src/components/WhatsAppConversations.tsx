@@ -178,6 +178,8 @@ export const LeadWhatsAppThread: React.FC<{ leadId: string; leadName?: string }>
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE}/my-marketing-leads/lead/${leadId}/whatsapp`, { headers: { Authorization: `Bearer ${token}` } });
       const body = await res.json().catch(() => ({}));
+      // 404: the lead changed since this page was opened (e.g. updated from the sheet).
+      if (res.status === 404) throw new Error('This lead was updated since the page was opened. Refresh the page (F5) to see the chat.');
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
       setMessages(body.messages || []);
     } catch (err: any) {
