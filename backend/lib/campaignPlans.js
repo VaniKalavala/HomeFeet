@@ -1,7 +1,7 @@
 // Social Media Marketing plans: unlock "Promote" (ad campaigns) for a number
 // of projects while a plan is running.
 //   Monthly = 1 project, Quarterly = 2, Half-Yearly = 3.
-//   15-day free trial (once per user): 1 project, no payment.
+//   30-day free trial (once per user): 1 project, no payment.
 // Paid plans are Razorpay Subscriptions (UPI Autopay / card / e-mandate):
 //   - "Subscribe now": first charge at checkout, then auto-debit every period.
 //   - "Continue" during the trial: the mandate is set up now and the first
@@ -13,7 +13,7 @@ const { keyId, keySecret, razorpayApi, isRazorpayConfigured } = require('../conf
 const AppSetting = require('../models/AppSetting');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TRIAL_DAYS = 15;
+const TRIAL_DAYS = 30;
 const TRIAL_PROJECTS = 1;
 const PLANS = {
   // recurring: Monthly auto-renews until cancelled. Quarterly and Half-Yearly
@@ -84,7 +84,7 @@ const planStatus = (user) => {
 const checkProject = (user, propertyId) => {
   if (isAdminUser(user)) return false;
   const p = activePlan(user);
-  if (!p) throw httpError('Promote needs a Social Media Marketing plan. Start the 15-day free trial or choose a plan under Social Media Marketing Plans.', 402);
+  if (!p) throw httpError('Promote needs a Social Media Marketing plan. Start the 30-day free trial or choose a plan under Social Media Marketing Plans.', 402);
   const ids = (p.projectIds || []).map(String);
   if (ids.includes(String(propertyId))) return false;
   const limit = limitOf(p);
@@ -102,6 +102,30 @@ const useProjectSlot = async (user, propertyId) => {
 };
 
 // ---------- Free trial ----------
+// The trial went from 15 to 30 days: trials started earlier get 30 days from
+// their start too (also ones that ended less than 30 days after starting),
+// unless the user already set up auto-debit (Razorpay's first charge date is
+// fixed) or paid. Runs once (AppSetting flag).
+const extendTrialsTo30Once = async () => {
+  const AppSetting = require('../models/AppSetting');
+  const User = require('../models/User');
+  if ((await AppSetting.findOne({ key: 'trial30' }).lean())?.value) return 0;
+  const now = Date.now();
+  const users = await User.find({ 'campaignPlan.status': 'trial', 'campaignPlan.startedAt': { $gt: new Date(now - TRIAL_DAYS * DAY_MS) } });
+  let n = 0;
+  for (const user of users) {
+    const p = plain(user.campaignPlan);
+    if (p.autoRenew || p.subscriptionId || p.pendingSubscriptionId || (p.payments || []).length) continue;
+    const end = new Date(new Date(p.startedAt).getTime() + TRIAL_DAYS * DAY_MS);
+    if (p.expiresAt && new Date(p.expiresAt) >= end) continue;
+    await save(user, { ...p, expiresAt: end });
+    n += 1;
+  }
+  await AppSetting.updateOne({ key: 'trial30' }, { $set: { value: true } }, { upsert: true });
+  if (n) console.log(`[campaign plans] ${n} free trial(s) extended to 30 days`);
+  return n;
+};
+
 const startTrial = async (user, tier) => {
   if (!['owner', 'mediator', 'builder'].includes(user.accountType)) throw httpError('The trial is for Owner, Agent (Mediator) and Builder accounts.', 403);
   const p = plain(user.campaignPlan);
@@ -316,5 +340,5 @@ const handleWebhook = async (User, rawBody, signatureHeader) => {
 
 module.exports = {
   PLANS, TRIAL_DAYS, TRIAL_PROJECTS, isAdminUser, activePlan, planStatus, checkProject, useProjectSlot,
-  startTrial, activate, cancel, startSubscription, verifySubscription, cancelAutoDebit, handleWebhook
+  startTrial, extendTrialsTo30Once, activate, cancel, startSubscription, verifySubscription, cancelAutoDebit, handleWebhook
 };

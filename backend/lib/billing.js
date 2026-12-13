@@ -120,7 +120,7 @@ const billingFor = async (userId) => {
   const aiUsed30 = ai ? (await AiCall.aggregate([{ $match: { builderUserId: id, startedAt: { $gte: since30 } } }, { $group: { _id: null, m: { $sum: '$minutes' } } }]))[0]?.m || 0 : 0;
   const current = {
     socialMedia: cp.status && cp.status !== 'none' ? {
-      label: cp.status === 'trial' ? '15-day free trial' : `${PLANS[cp.tier]?.label || cp.tier} plan`,
+      label: cp.status === 'trial' ? '30-day free trial' : `${PLANS[cp.tier]?.label || cp.tier} plan`,
       status: cp.status, expiresAt: cp.expiresAt, autoRenew: Boolean(cp.autoRenew),
       nextTier: cp.nextTier ? PLANS[cp.nextTier]?.label || cp.nextTier : '', nextStartsAt: cp.nextStartsAt,
       projects: (cp.projectIds || []).length, limit: PLANS[cp.tier]?.projects || 1

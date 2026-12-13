@@ -149,6 +149,6 @@ export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: Campai
   { label: 'Performance report', render: (p) => p.report },
   { label: 'Dedicated campaign manager', render: (p) => yesNo(p.manager) },
   { label: 'Payment', render: (p) => (p.months === 1 ? 'Auto-debit every month for 12 months, cancel anytime' : `One payment for ${p.months} months, no auto-renewal`) },
-  { label: '15-day free trial', render: () => '1 project, no payment (new users, once)' },
+  { label: '30-day free trial', render: () => '1 project, no payment (new users, once)' },
   { label: 'Ad budget (Meta / Google)', render: () => 'Additional, as per budget' }
 ];

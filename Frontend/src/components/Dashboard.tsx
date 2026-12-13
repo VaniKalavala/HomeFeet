@@ -681,7 +681,7 @@ const Dashboard: React.FC = () => {
     return data;
   };
 
-  // 15-day free trial: 1 project, no payment.
+  // 30-day free trial: 1 project, no payment.
   const startCampaignTrial = async (plan: CampaignPlan) => {
     if (!localStorage.getItem('token')) { setShowLoginModal(true); return; }
     setCampaignPlanSending(`trial-${plan.value}`);
@@ -689,7 +689,7 @@ const Dashboard: React.FC = () => {
     try {
       const data = await planCall('/trial', { tier: plan.value });
       setCampaignPlan(data.plan);
-      setCampaignPlanMessage('Your 15-day free trial has started. You can promote 1 project from Posted Properties. Like it? Choose a plan and click Continue before the trial ends.');
+      setCampaignPlanMessage('Your 30-day free trial has started. You can promote 1 project from Posted Properties. Like it? Choose a plan and click Continue before the trial ends.');
     } catch (e) {
       setCampaignPlanMessage(e instanceof Error ? e.message : 'Could not start the trial');
     } finally {
@@ -970,7 +970,7 @@ const Dashboard: React.FC = () => {
       return (
         <>
           <button type="button" disabled={busy} onClick={() => startCampaignTrial(plan)} className={`${outline} mt-3`}>
-            {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 15-day free trial'}
+            {campaignPlanSending === `trial-${plan.value}` ? 'Starting...' : 'Start 30-day free trial'}
           </button>
           <button type="button" disabled={busy} onClick={() => { setPlanDisclaimer(plan); setPlanAgreed(false); }} className={`${solid} mt-2`}>{opening || 'Subscribe now'}</button>
         </>
@@ -1416,7 +1416,7 @@ const Dashboard: React.FC = () => {
                                       type="button"
                                       onClick={() => showCampaignPlans(campaignPlan.active
                                         ? `Your ${campaignPlan.label} plan covers ${campaignPlan.limit} project${campaignPlan.limit === 1 ? '' : 's'}, already in use. Choose a bigger plan to promote this project.`
-                                        : 'Promote needs a Social Media Marketing plan. Start the 15-day free trial (1 project, no payment) or choose a plan: Monthly covers 1 project, Quarterly 2 and Half-Yearly 3.')}
+                                        : 'Promote needs a Social Media Marketing plan. Start the 30-day free trial (1 project, no payment) or choose a plan: Monthly covers 1 project, Quarterly 2 and Half-Yearly 3.')}
                                       title="Needs a Social Media Marketing plan"
                                       className="flex items-center gap-1.5 rounded-lg border border-teal-600 bg-white px-3 py-1.5 text-sm font-semibold text-teal-700 hover:bg-teal-50"
                                     >
@@ -2019,7 +2019,7 @@ const Dashboard: React.FC = () => {
               </p>
               {!campaignPlan.admin && !campaignPlan.active && campaignPlan.trialAvailable && (
                 <p className="mt-4 text-sm font-semibold text-amber-700">
-                  New here? Try it free for 15 days: 1 project, no payment. Like it? Continue with a plan and pay by auto-debit when the trial ends.
+                  New here? Try it free for 30 days: 1 project, no payment. Like it? Continue with a plan and pay by auto-debit when the trial ends.
                 </p>
               )}
               {campaignPlan.active && !campaignPlan.admin && (
@@ -2030,7 +2030,7 @@ const Dashboard: React.FC = () => {
                     <p className={`text-xs font-bold uppercase tracking-wide ${campaignPlan.status === 'trial' ? 'text-amber-700' : 'text-teal-700'}`}>
                       {campaignPlan.status === 'trial' ? `Free trial: ${campaignPlan.daysLeft} day${campaignPlan.daysLeft === 1 ? '' : 's'} left` : 'Your active plan'}
                     </p>
-                    <p className="text-lg font-black text-slate-950">{campaignPlan.status === 'trial' ? '15-Day Free Trial' : `${campaignPlan.label} Plan`}</p>
+                    <p className="text-lg font-black text-slate-950">{campaignPlan.status === 'trial' ? '30-Day Free Trial' : `${campaignPlan.label} Plan`}</p>
                     <p className="text-xs text-slate-600">
                       {campaignPlan.autoRenew
                         ? (campaignPlan.nextTier

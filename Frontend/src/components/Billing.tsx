@@ -139,7 +139,7 @@ const Billing: React.FC = () => {
                 <p>{c.socialMedia.status === 'trial' ? 'Trial ends' : c.socialMedia.autoRenew ? 'Renews' : 'Valid till'} <b>{day(c.socialMedia.expiresAt)}</b></p>
                 <p className="text-xs text-slate-500">{c.socialMedia.projects} of {c.socialMedia.limit} project{c.socialMedia.limit === 1 ? '' : 's'} in use{c.socialMedia.autoRenew ? ' · auto-debit on' : ''}</p>
                 {c.socialMedia.nextTier && <p className="text-xs text-slate-500">Next: {c.socialMedia.nextTier} from {day(c.socialMedia.nextStartsAt)}</p>}
-              </>) : <p className="text-slate-500">No plan yet. Start with a 15-day free trial.</p>}
+              </>) : <p className="text-slate-500">No plan yet. Start with a 30-day free trial.</p>}
             </PlanCard>
             <PlanCard icon={Megaphone} title="Ad campaigns (Meta / Google)" accent="bg-blue-50 text-blue-600" to="/dashboard?tab=adCampaigns" link="Open Ad Campaigns">
               {c.ads.total ? (<>
