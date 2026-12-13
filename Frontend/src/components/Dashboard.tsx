@@ -152,7 +152,8 @@ const Dashboard: React.FC = () => {
         const cached = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
         if (cached?.isTeamMember) return 'marketingLeads';
       } catch { /* ignore */ }
-      return 'posted';
+      // Admin: no Posted Properties / Marketing Leads tabs here (they are in the Admin Panel).
+      return isAdmin ? 'adCampaigns' : 'posted';
     }
   );
   // "Promote" form for a project, and a counter to reload the campaigns list.
@@ -1042,7 +1043,7 @@ const Dashboard: React.FC = () => {
                   Contacted Properties
                 </button>
               </>
-            ) : (
+            ) : !isAdmin && (
               <button
                 type="button"
                 onClick={() => setActiveTab('posted')}
@@ -1075,7 +1076,7 @@ const Dashboard: React.FC = () => {
                 Direct Leads
               </button>
             )}
-            {accountType !== 'buyer' && (
+            {accountType !== 'buyer' && !isAdmin && (
               <button
                 type="button"
                 onClick={() => openMarketingLeads('all')}
