@@ -1,4 +1,5 @@
 // routes/admin.js
+const { placeName } = require('../lib/placeName');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const Property = require('../models/Property');
@@ -620,7 +621,7 @@ router.get('/owner-contact-access', isAdmin, async (req, res) => {
         _id: entry._id,
         propertyId: property?._id || entry.propertyId || null,
         propertyName: property?.projectName || property?.companyName || 'Untitled property',
-        propertyLocation: [property?.locality, property?.city].filter(Boolean).join(', '),
+        propertyLocation: placeName(property?.locality, property?.city),
         buyerName: buyer ? `${buyer.firstName || ''} ${buyer.lastName || ''}`.trim() : '',
         buyerPhone: buyer?.phone || '',
         buyerEmail: buyer?.email || '',

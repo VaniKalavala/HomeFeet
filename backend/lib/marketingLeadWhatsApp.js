@@ -12,6 +12,7 @@
 // are created in Meta by HomeFeet itself (see leadTemplates.js); a message is
 // only sent once Meta has approved its template, so leads simply wait until
 // then.
+const { placeName } = require('./placeName');
 const { visitDayOf } = require('./visitConfirm');
 const Property = require('../models/Property');
 const User = require('../models/User');
@@ -138,7 +139,7 @@ const buildTemplateParams = (property, owner, lead) => {
   return [
     param(lead.name?.split(/\s+/)[0], 'there'),
     param(property.projectName, 'our project'),
-    param([property.locality, property.city].filter(Boolean).join(', '), 'Hyderabad'),
+    param(placeName(property.locality, property.city), 'Hyderabad'),
     param(descriptionText(property), '-', 250),
     param(priceText(property)),
     param(typeText(property)),
@@ -365,7 +366,7 @@ const buildReminderParams = (property, owner, lead, when = 'today') => {
     param(lead.name?.split(/\s+/)[0], 'there'),
     param(property.projectName, 'our project'),
     param(reminderLine(lead, when)),
-    param(mapsLink(property) || [property.locality, property.city].filter(Boolean).join(', ')),
+    param(mapsLink(property) || placeName(property.locality, property.city)),
     param(`${site}/share/property/${property._id}`),
     param(contact.name),
     param(contact.phone, 'the number on the project page')

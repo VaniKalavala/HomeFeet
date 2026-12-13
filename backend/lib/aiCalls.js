@@ -17,6 +17,7 @@
 // and must set these at the end of the call:
 //   outcome (site_visit | interested | callback | not_interested | wants_human),
 //   visit_date (YYYY-MM-DD), callback_date (YYYY-MM-DD), bhk, budget, summary
+const { placeName } = require('./placeName');
 const AiCall = require('../models/AiCall');
 const AiCallSettings = require('../models/AiCallSettings');
 const MarketingLead = require('../models/MarketingLead');
@@ -283,7 +284,7 @@ const placeCall = async ({ lead, settings, property, requestedBy = 'Auto', now =
       agent_variables: speakableVars({
         customer_name: lead.name || '',
         project_name: property?.projectName || '',
-        project_location: [property?.locality, property?.city].filter(Boolean).join(', '),
+        project_location: placeName(property?.locality, property?.city),
         project_facts: projectFacts(property),
         builder_name: await builderNameOf(settings.builderUserId),
         language

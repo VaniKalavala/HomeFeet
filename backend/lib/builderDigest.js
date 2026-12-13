@@ -1,3 +1,4 @@
+const { placeName } = require('./placeName');
 const BuilderContact = require('../models/BuilderContact');
 const Property = require('../models/Property');
 const BuilderDigestLog = require('../models/BuilderDigestLog');
@@ -61,7 +62,7 @@ const propertyTitle = (property) => {
 
 const formatListingLine = (property, index) => {
   const area = formatArea(property);
-  const location = [property.locality, property.city].filter(Boolean).join(', ');
+  const location = placeName(property.locality, property.city);
   const price = formatPrice(property);
   return [
     `${index + 1}. ${propertyTitle(property)}`,
