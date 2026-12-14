@@ -249,6 +249,24 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   const [myTasks, setMyTasks] = useState(false);
   const [waMode, setWaMode] = useState<WaMode>(() => (localStorage.getItem(WA_MODE_KEY) === 'app' ? 'app' : 'web'));
   const changeWaMode = (m: WaMode) => { setWaMode(m); localStorage.setItem(WA_MODE_KEY, m); };
+  // App mode: when the WhatsApp app opens, the browser loses focus. If that
+  // has not happened 2.5 s after the tap, the app is probably not installed
+  // (or the browser's "Open WhatsApp?" prompt was not accepted): offer
+  // WhatsApp Web for this chat.
+  const [waHint, setWaHint] = useState<{ webUrl: string; name: string } | null>(null);
+  const watchAppOpened = (webUrl: string, name: string) => {
+    setWaHint(null);
+    let opened = false;
+    const mark = () => { opened = true; };
+    const onVis = () => { if (document.hidden) opened = true; };
+    window.addEventListener('blur', mark, { once: true });
+    document.addEventListener('visibilitychange', onVis);
+    window.setTimeout(() => {
+      window.removeEventListener('blur', mark);
+      document.removeEventListener('visibilitychange', onVis);
+      if (!opened && document.hasFocus()) setWaHint({ webUrl, name });
+    }, 2500);
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkTo, setBulkTo] = useState('');
   const [assigning, setAssigning] = useState(false);
@@ -422,6 +440,18 @@ const MarketingLeadsPanel: React.FC<Props> = ({
 
   return (
     <div>
+      {waHint && (
+        <div role="alert" className="fixed bottom-4 left-1/2 z-50 w-[min(560px,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 shadow-lg">
+          <p className="font-bold">The WhatsApp app did not open.</p>
+          <p className="mt-1">It is probably not installed on this computer, or the browser asked "Open WhatsApp?" and it was not allowed.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a href={waHint.webUrl} target="_blank" rel="noopener noreferrer" onClick={() => setWaHint(null)} className="rounded-full bg-green-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-green-700">Open chat with {waHint.name} in WhatsApp Web</a>
+            <a href="https://www.whatsapp.com/download" target="_blank" rel="noopener noreferrer" className="rounded-full border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100">Install WhatsApp app</a>
+            <button type="button" onClick={() => { changeWaMode('web'); setWaHint(null); }} className="text-xs font-semibold text-amber-900 underline">Always use WhatsApp Web on this computer</button>
+            <button type="button" onClick={() => setWaHint(null)} className="ml-auto text-xs font-semibold text-amber-800 hover:underline">Close</button>
+          </div>
+        </div>
+      )}
       <div className="mb-4 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
         <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
           <select
@@ -492,7 +522,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
               WhatsApp opens in
               <select value={waMode} onChange={(e) => changeWaMode(e.target.value as WaMode)} className="rounded border border-slate-300 px-1.5 py-1 text-xs text-slate-800">
                 <option value="web">WhatsApp Web (new tab)</option>
-                <option value="app">WhatsApp app (same window)</option>
+                <option value="app">WhatsApp app (same window, needs the app installed)</option>
               </select>
             </label>
           )}
@@ -680,7 +710,10 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                           <a
                             href={waLink(waNumber(lead.phone), waMessage(lead, projects.find((p) => p.propertyId === lead.propertyId), workspace), waMode)}
                             {...(!IS_MOBILE && waMode === 'app' ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
-                            onClick={() => logWhatsAppOpened(lead)}
+                            onClick={() => {
+                              logWhatsAppOpened(lead);
+                              if (!IS_MOBILE && waMode === 'app') watchAppOpened(waLink(waNumber(lead.phone || ''), waMessage(lead, projects.find((p) => p.propertyId === lead.propertyId), workspace), 'web'), lead.name || 'the customer');
+                            }}
                             title={lead.whatsappChatStartedAt ? `Chat started${lead.whatsappChatStartedBy ? ` by ${lead.whatsappChatStartedBy}` : ''}: opens WhatsApp with a short greeting` : 'First chat: opens WhatsApp with a greeting and the project details'}
                             className="flex shrink-0 items-center gap-1 rounded-full bg-green-600 px-2.5 py-0.5 text-xs font-bold text-white hover:bg-green-700"
                           >
