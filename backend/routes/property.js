@@ -778,6 +778,57 @@ router.get('/files/:id', async (req, res) => {
   }
 });
 
+// GET /api/files/:id/preview - a small JPEG (1200x630, under ~300 KB) of an
+// uploaded image, for link previews: WhatsApp drops the picture when the
+// image is too large. Kept in memory (last 60). If the image library is not
+// available, it falls back to the original file.
+const previewCache = new Map();
+let sharpLib;
+const loadSharp = () => {
+  if (sharpLib === undefined) {
+    try { sharpLib = require('sharp'); } catch (err) { console.error('[preview] sharp not available:', err.message); sharpLib = null; }
+  }
+  return sharpLib;
+};
+router.get('/files/:id/preview', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Invalid file id' });
+    const id = req.params.id;
+    const send = (buf) => {
+      res.set('Content-Type', 'image/jpeg');
+      res.set('Content-Disposition', 'inline; filename="preview.jpg"');
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(buf);
+    };
+    if (previewCache.has(id)) return send(previewCache.get(id));
+    const sharp = loadSharp();
+    if (!sharp) return res.redirect(302, `/api/files/${id}`);
+    const bucket = getUploadBucket();
+    const fileId = new mongoose.Types.ObjectId(id);
+    const files = await bucket.find({ _id: fileId }).toArray();
+    if (!files.length) return res.status(404).json({ error: 'File not found' });
+    if (!/^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(String(files[0].contentType || ''))) return res.status(415).json({ error: 'Not an image' });
+    if ((files[0].length || 0) > 25 * 1024 * 1024) return res.redirect(302, `/api/files/${id}`);
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      bucket.openDownloadStream(fileId).on('data', (c) => chunks.push(c)).on('error', reject).on('end', resolve);
+    });
+    let out;
+    for (const quality of [72, 60, 48]) {
+      out = await sharp(Buffer.concat(chunks)).rotate().resize(1200, 630, { fit: 'cover', position: 'attention' })
+        .jpeg({ quality, mozjpeg: true }).toBuffer();
+      if (out.length <= 280 * 1024) break;
+    }
+    previewCache.set(id, out);
+    if (previewCache.size > 60) previewCache.delete(previewCache.keys().next().value);
+    send(out);
+  } catch (err) {
+    console.error('Preview image error:', err.message);
+    if (!res.headersSent) res.redirect(302, `/api/files/${req.params.id}`);
+  }
+});
+
 router.get('/resolve-map-link', async (req, res) => {
   try {
     const rawUrl = String(req.query.url || '').trim();

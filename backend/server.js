@@ -244,7 +244,10 @@ app.get('/share/property/:id', async (req, res) => {
     const apiOrigin = process.env.API_PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
     const frontendOrigin = (process.env.FRONTEND_ORIGIN || 'https://www.homefeet.in').replace(/\/$/, '');
     const propertyUrl = `${frontendOrigin}/property/${property._id}`;
-    const imageUrl = absoluteUrl(apiOrigin, property.imageUrl || property.plotDiagramUrl, frontendOrigin);
+    // Uploaded photos: the small preview copy (WhatsApp drops large images).
+    const mainImage = property.imageUrl || property.plotDiagramUrl;
+    const fileMatch = /^\/api\/files\/([a-f0-9]{24})$/i.exec(String(mainImage || ''));
+    const imageUrl = fileMatch ? `${apiOrigin}/api/files/${fileMatch[1]}/preview` : absoluteUrl(apiOrigin, mainImage, frontendOrigin);
     const type = cleanType(property.developmentType);
     const location = require('./lib/placeName').placeName(property.locality, property.city, property.state);
     const plotSize = property.totalArea ? `${property.totalArea} ${property.areaUnit || ''}`.trim() : 'Plot size available';
@@ -283,7 +286,7 @@ app.get('/share/property/:id', async (req, res) => {
     <meta property="og:image" content="${escapeHtml(imageUrl)}" />
     <meta property="og:image:secure_url" content="${escapeHtml(imageUrl)}" />
     <meta property="og:image:type" content="image/jpeg" />
-    <meta property="og:image:alt" content="${escapeHtml(title)}" />
+${fileMatch ? '    <meta property="og:image:width" content="1200" />\n    <meta property="og:image:height" content="630" />\n' : ''}    <meta property="og:image:alt" content="${escapeHtml(title)}" />
     <meta property="og:url" content="${escapeHtml(shareUrl)}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtml(title)}" />
