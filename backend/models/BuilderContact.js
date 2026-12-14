@@ -68,6 +68,12 @@ const builderContactSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // Came from HomeFeet's own Facebook ad (lib/portalCampaigns.js).
+  portalCampaignId: { type: String, default: '', index: true },
+  portalCampaignName: { type: String, default: '' },
+  adLeadAt: { type: Date, default: null },
+  adAnswers: { type: [{ _id: false, label: String, value: String }], default: [] },
+  adLeadIds: { type: [String], default: [], index: true },
   // HomeFeet portal WhatsApp campaign (lib/builderCampaign.js).
   campaignStatus: { type: String, default: '' },        // sent | failed
   campaignSentAt: { type: Date, default: null },

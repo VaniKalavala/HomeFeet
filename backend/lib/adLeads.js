@@ -66,6 +66,14 @@ const metaTokenFor = async (campaign) => {
 
 const ingestMetaLead = async ({ leadgen_id: leadgenId, form_id: formId, ad_id: adId, created_time: createdTime }) => {
   if (!leadgenId) return { saved: false, reason: 'no lead id' };
+  // HomeFeet's own campaign for builders: the lead becomes a Builder contact.
+  const portal = require('./portalCampaigns');
+  let portalCampaign = await portal.findPortalCampaign({ formId, adId });
+  if (portalCampaign) {
+    const lead = await fetchMetaLead(String(leadgenId), metaManaged().token);
+    const r = await portal.savePortalLead(portalCampaign, lead, leadgenId);
+    return { saved: Boolean(r.contact), portalCampaignId: String(portalCampaign._id) };
+  }
   let campaign = await AdCampaign.findOne({ $or: [{ 'meta.formId': String(formId || '-') }, { 'meta.adId': String(adId || '-') }] })
     // An earlier run of a campaign that was launched again.
     || await AdCampaign.findOne({ $or: [{ 'history.meta.formId': String(formId || '-') }, { 'history.meta.adId': String(adId || '-') }] });
@@ -74,6 +82,10 @@ const ingestMetaLead = async ({ leadgen_id: leadgenId, form_id: formId, ad_id: a
   if (!token) return { saved: false, reason: 'no Meta token on the server' };
   const lead = await fetchMetaLead(String(leadgenId), token);
   if (!campaign && lead.campaign_id) campaign = await AdCampaign.findOne({ $or: [{ 'meta.campaignId': String(lead.campaign_id) }, { 'history.meta.campaignId': String(lead.campaign_id) }] });
+  if (!campaign && lead.campaign_id && (portalCampaign = await portal.findPortalCampaign({ campaignId: lead.campaign_id }))) {
+    const r = await portal.savePortalLead(portalCampaign, lead, leadgenId);
+    return { saved: Boolean(r.contact), portalCampaignId: String(portalCampaign._id) };
+  }
   if (!campaign) {
     console.warn('[meta lead] no HomeFeet campaign for form', formId, 'campaign', lead.campaign_id);
     return { saved: false, reason: 'no matching campaign' };

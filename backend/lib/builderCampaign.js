@@ -250,11 +250,11 @@ const adminAlertNumber = () => toWhatsAppNumber(
   process.env.ADMIN_ALERT_WHATSAPP || String(process.env.ADMIN_PHONES || '9014011885').split(',')[0]
 );
 
-const alertAdmin = async (contact, text) => {
+const alertAdmin = async (contact, text, title = 'HomeFeet builder campaign') => {
   const to = adminAlertNumber();
   if (!to) return;
   await sendTemplate(to, templateName('replyAlert'), [
-    'HomeFeet builder campaign',
+    String(title).slice(0, 120),
     String(contact.companyName || 'Builder').slice(0, 120),
     String(contact.mobile || ''),
     String(text || '').replace(/[\r\n\t]+/g, ' ').slice(0, 500) || '(no text)',

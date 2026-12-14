@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Megaphone, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { EditCampaignModal } from './AdCampaigns';
+import AdminPortalCampaigns from './AdminPortalCampaigns';
 
 // Admin Panel > Ad Campaigns: review builders' campaign requests, launch them
 // (automatically through Meta/Google, or by hand with their ids), pause,
@@ -549,6 +550,7 @@ const AdminAdCampaigns: React.FC = () => {
   const waiting = (campaigns || []).filter((c) => c.status === 'in_review').length;
   return (
     <div className="space-y-4">
+      <AdminPortalCampaigns />
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="flex items-center gap-2 text-xl font-semibold"><Megaphone className="h-5 w-5 text-teal-600" /> Project Ad Campaigns</h2>
         {waiting > 0 && <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">{waiting} waiting for review</span>}

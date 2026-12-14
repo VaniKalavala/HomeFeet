@@ -1003,6 +1003,39 @@ router.get('/campaign-report', isAdmin, async (req, res) => {
 router.put('/campaign-report/spend', isAdmin, async (req, res) => {
   try { res.json(await require('../lib/campaignReport').setSheetSpend(req.body.id, req.body.amount)); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+// "Promote HomeFeet to builders": HomeFeet's own Facebook lead campaign.
+const portalSend = (res, err) => res.status(err.status || 500).json({ error: err.message });
+const portalBy = (req) => req.user?.name || req.user?.email || 'Admin';
+router.get('/portal-campaigns', isAdmin, async (_req, res) => {
+  try {
+    const portal = require('../lib/portalCampaigns');
+    res.json({ campaigns: await portal.listPortalCampaigns(), questions: portal.leadFormQuestions() });
+  } catch (err) { portalSend(res, err); }
+});
+router.post('/portal-campaigns', isAdmin, async (req, res) => {
+  try { res.status(201).json({ campaign: await require('../lib/portalCampaigns').createPortalCampaign(req.body || {}, portalBy(req)) }); } catch (err) { portalSend(res, err); }
+});
+router.patch('/portal-campaigns/:id', isAdmin, async (req, res) => {
+  try { res.json({ campaign: await require('../lib/portalCampaigns').updatePortalCampaign(req.params.id, req.body || {}) }); } catch (err) { portalSend(res, err); }
+});
+router.delete('/portal-campaigns/:id', isAdmin, async (req, res) => {
+  try { await require('../lib/portalCampaigns').deletePortalCampaign(req.params.id); res.json({ success: true }); } catch (err) { portalSend(res, err); }
+});
+router.post('/portal-campaigns/:id/launch', isAdmin, async (req, res) => {
+  try { res.json({ campaign: await require('../lib/portalCampaigns').launchPortalCampaign(req.params.id), message: 'The campaign is live on HomeFeet\'s Facebook Page. Leads appear in Builder contacts.' }); } catch (err) { portalSend(res, err); }
+});
+router.post('/portal-campaigns/:id/sync', isAdmin, async (req, res) => {
+  try {
+    const portal = require('../lib/portalCampaigns');
+    const c = await require('../models/PortalCampaign').findById(req.params.id);
+    if (!c) return res.status(404).json({ error: 'Campaign not found.' });
+    res.json({ campaign: await portal.syncPortalResults(c, { force: true }) });
+  } catch (err) { portalSend(res, err); }
+});
+router.post('/portal-campaigns/:id/:action', isAdmin, async (req, res) => {
+  if (!['pause', 'resume', 'end'].includes(req.params.action)) return res.status(404).json({ error: 'Not found' });
+  try { res.json({ campaign: await require('../lib/portalCampaigns').setPortalStatus(req.params.id, req.params.action) }); } catch (err) { portalSend(res, err); }
+});
 router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
   res.json({
     readiness: adsReadiness(),
@@ -1198,7 +1231,7 @@ router.get('/builder-contacts', isAdmin, async (req, res) => {
     await normalizeMumbaiBuilderContactCities();
     await normalizeMumbaiBuilderContactSourceNotes();
     const query = getBuilderContactCityQuery(city);
-    const contacts = await BuilderContact.find(query).sort({ city: 1, companyName: 1 }).lean();
+    const contacts = await BuilderContact.find(query).sort({ adLeadAt: -1, city: 1, companyName: 1 }).lean();
     res.json(contacts);
   } catch (error) {
     console.error('Error fetching builder contacts:', error);
@@ -1546,7 +1579,7 @@ router.patch('/builder-contacts/daily-digest', isAdmin, async (req, res) => {
     const result = await BuilderContact.updateMany(query, {
       $set: { dailyDigestEnabled: Boolean(enabled) }
     });
-    const contacts = await BuilderContact.find(query).sort({ city: 1, companyName: 1 }).lean();
+    const contacts = await BuilderContact.find(query).sort({ adLeadAt: -1, city: 1, companyName: 1 }).lean();
 
     res.json({
       message: `Daily digest ${enabled ? 'enabled' : 'disabled'} for builder contacts`,

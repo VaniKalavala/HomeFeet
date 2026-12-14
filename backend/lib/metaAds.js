@@ -298,4 +298,4 @@ const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { ap
   return out;
 };
 
-module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions };
+module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions, pageToken, uploadImage, createCreative };

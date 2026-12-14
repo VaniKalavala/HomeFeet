@@ -57,6 +57,12 @@ const fundsSummary = async (now = new Date()) => {
       const daysLeft = c.endDate ? Math.max(0, Math.ceil((new Date(c.endDate) - now) / DAY)) : 0;
       return { id: String(c._id), projectName: c.projectName, perDay, daysLeft, needed: perDay * daysLeft, endDate: c.endDate };
     });
+  // HomeFeet's own campaigns for builders run on the same account.
+  const portal = await require('../models/PortalCampaign').find({ status: 'live', 'meta.campaignId': { $ne: '' } }).select('name dailyBudget endDate').lean().catch(() => []);
+  for (const c of portal) {
+    const daysLeft = c.endDate ? Math.max(0, Math.ceil((new Date(c.endDate) - now) / DAY)) : 0;
+    live.push({ id: `portal:${c._id}`, projectName: `HomeFeet for builders: ${c.name}`, perDay: c.dailyBudget, daysLeft, needed: c.dailyBudget * daysLeft, endDate: c.endDate });
+  }
   const withGst = (n) => Math.round(n * (1 + gstPercent / 100));
   const perDay = live.reduce((t, c) => t + c.perDay, 0);
   const neededTillEnd = live.reduce((t, c) => t + c.needed, 0);

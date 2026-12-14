@@ -4,7 +4,7 @@ import { API_BASE } from '../lib/api';
 
 // Admin "Campaign Report": builder, project, amount spent, leads, success ratio.
 type Row = {
-  id: string; kind: 'homefeet' | 'sheet'; builder: string; project: string; campaign: string; status: string;
+  id: string; kind: 'homefeet' | 'sheet' | 'portal'; builder: string; project: string; campaign: string; status: string;
   startDate: string | null; endDate: string | null; paid: number | null; spent: number;
   spentSource: 'meta_google' | 'entered' | 'unknown'; leads: number; visits: number; won: number;
   successRatio: number; costPerLead: number | null;
@@ -79,13 +79,15 @@ const AdminCampaignReport: React.FC = () => {
     const t = { spent: sum('spent'), leads: sum('leads'), visits: sum('visits'), won: sum('won') };
     // Cost per lead only over campaigns whose spend is known.
     const pricedLeads = shown.filter((r) => r.spentSource !== 'unknown').reduce((n, r) => n + r.leads, 0);
-    return { ...t, successRatio: t.leads ? Math.round((t.visits / t.leads) * 1000) / 10 : 0, costPerLead: t.spent && pricedLeads ? Math.round(t.spent / pricedLeads) : null };
+    // Success: site visits; for HomeFeet's own builder campaigns, builders who signed up.
+    const wins = shown.reduce((n, r) => n + (r.kind === 'portal' ? r.won : r.visits), 0);
+    return { ...t, successRatio: t.leads ? Math.round((wins / t.leads) * 1000) / 10 : 0, costPerLead: t.spent && pricedLeads ? Math.round(t.spent / pricedLeads) : null };
   }, [shown]);
 
   const downloadCsv = () => {
-    const head = ['Builder', 'Project', 'Campaign', 'Type', 'Start', 'End', 'Amount spent (Rs)', 'Spend source', 'Leads', 'Site visits', 'Booked', 'Success ratio %', 'Cost per lead (Rs)'];
+    const head = ['Builder', 'Project', 'Campaign', 'Type', 'Start', 'End', 'Amount spent (Rs)', 'Spend source', 'Leads', 'Site visits / demos', 'Booked / signed up', 'Success ratio %', 'Cost per lead (Rs)'];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = shown.map((r) => [r.builder, r.project, r.campaign, r.kind === 'homefeet' ? 'HomeFeet ad' : 'Sheet campaign', day(r.startDate), day(r.endDate),
+    const lines = shown.map((r) => [r.builder, r.project, r.campaign, r.kind === 'homefeet' ? 'HomeFeet ad' : r.kind === 'portal' ? 'HomeFeet builder ad' : 'Sheet campaign', day(r.startDate), day(r.endDate),
       r.spentSource === 'unknown' ? '' : r.spent, r.spentSource === 'meta_google' ? 'Meta/Google' : r.spentSource === 'entered' ? 'Entered by admin' : 'Not known',
       r.leads, r.visits, r.won, r.successRatio, r.costPerLead ?? ''].map(esc).join(','));
     lines.push(['Total', '', '', '', '', '', totals.spent, '', totals.leads, totals.visits, totals.won, totals.successRatio, totals.costPerLead ?? ''].map(esc).join(','));
@@ -158,8 +160,8 @@ const AdminCampaignReport: React.FC = () => {
                   <th className="px-3 py-2">Campaign</th>
                   <th className="px-3 py-2 text-right">Amount spent</th>
                   <th className="px-3 py-2 text-right">Leads</th>
-                  <th className="px-3 py-2 text-right">Site visits</th>
-                  <th className="px-3 py-2 text-right">Booked</th>
+                  <th className="px-3 py-2 text-right">Site visits / demos</th>
+                  <th className="px-3 py-2 text-right">Booked / signed up</th>
                   <th className="px-3 py-2 text-right">Success ratio</th>
                   <th className="px-3 py-2 text-right">Cost / lead</th>
                 </tr>
@@ -172,7 +174,7 @@ const AdminCampaignReport: React.FC = () => {
                     <td className="max-w-[280px] px-3 py-2">
                       <p className="text-slate-800">{r.campaign}</p>
                       <p className="text-xs text-slate-500">
-                        {r.kind === 'homefeet' ? `HomeFeet ad${r.status ? ` · ${r.status.replace('_', ' ')}` : ''}` : 'From leads sheet'}
+                        {r.kind === 'homefeet' ? `HomeFeet ad${r.status ? ` · ${r.status.replace('_', ' ')}` : ''}` : r.kind === 'portal' ? `Builders for HomeFeet${r.status ? ` · ${r.status}` : ''}` : 'From leads sheet'}
                         {r.startDate && ` · ${day(r.startDate)}${r.endDate && day(r.endDate) !== day(r.startDate) ? ` – ${day(r.endDate)}` : ''}`}
                       </p>
                     </td>
@@ -185,8 +187,8 @@ const AdminCampaignReport: React.FC = () => {
                       )}
                     </td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-900">{r.leads}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-slate-800">{r.visits}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-slate-800">{r.won}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-800">{r.visits}{r.kind === 'portal' && <p className="text-[11px] font-normal text-slate-500">demos</p>}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-800">{r.won}{r.kind === 'portal' && <p className="text-[11px] font-normal text-slate-500">signed up</p>}</td>
                     <td className={`px-3 py-2 text-right font-bold tabular-nums ${ratioCls(r.successRatio, r.leads)}`}>{r.leads ? `${r.successRatio}%` : '—'}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-slate-800">{rs(r.costPerLead)}</td>
                   </tr>
@@ -207,7 +209,7 @@ const AdminCampaignReport: React.FC = () => {
           </div>
         )}
       <p className="text-xs text-slate-500">
-        <b>Success ratio</b> = leads that reached a site visit (stage Site Visit, Negotiation or Won, or a visit date set) ÷ leads generated. <b>Booked</b> = stage Won.
+        <b>Success ratio</b> = leads that reached a site visit (stage Site Visit, Negotiation or Won, or a visit date set) ÷ leads generated. <b>Booked</b> = stage Won. For HomeFeet's own builder campaigns (Facebook ad: …) the columns show demos booked and builders who signed up; success ratio = signed up ÷ leads.
         HomeFeet ads show the amount Meta / Google actually spent. For campaigns from a leads sheet HomeFeet does not know the spend: type it in and press Enter.
       </p>
     </div>

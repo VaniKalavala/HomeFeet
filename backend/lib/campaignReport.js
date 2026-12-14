@@ -8,6 +8,9 @@
 //    campaign name (e.g. "Vaarahi Heights | Christmas & New Year Offer"). HomeFeet
 //    does not know what was spent on them; the admin can type the amount in.
 //
+//  - HomeFeet's own Facebook campaigns for builders (PortalCampaign): leads are
+//    Builder contacts; demos booked and sign-ups instead of visits and bookings.
+//
 // Success = the lead reached a site visit (stage Site Visit / Negotiation /
 // Won, or a visit date was set). Won = booked.
 const AdCampaign = require('../models/AdCampaign');
@@ -111,6 +114,32 @@ const buildReport = async ({ from = null, to = null } = {}) => {
       spentSource: Number.isFinite(typed) && typed > 0 ? 'entered' : 'unknown',
       ...stats(g.leads)
     }));
+  }
+
+  // 3) HomeFeet's own campaigns for builders ("Promote HomeFeet to builders").
+  //    Visits column = demos booked, Won = builders who signed up;
+  //    success ratio = signed up / leads.
+  for (const x of await require('./portalCampaigns').reportRows({ from, to })) {
+    const c = x.campaign;
+    if (!ranIn(c)) continue;
+    const row = finish({
+      id: `portal:${c._id}`,
+      kind: 'portal',
+      builder: 'HomeFeet (own)',
+      project: 'HomeFeet.in for builders',
+      campaign: `Facebook ad: ${c.name}`,
+      status: c.status,
+      startDate: c.startDate || c.launchedAt || null,
+      endDate: c.endDate || null,
+      paid: null,
+      spent: Math.round(c.meta?.spend || 0),
+      spentSource: 'meta_google',
+      leads: x.leads,
+      visits: x.demos,
+      won: x.signedUp
+    });
+    row.successRatio = row.leads ? Math.round((row.won / row.leads) * 1000) / 10 : 0;
+    rows.push(row);
   }
 
   rows.sort((a, b) => (b.startDate ? new Date(b.startDate) : 0) - (a.startDate ? new Date(a.startDate) : 0));

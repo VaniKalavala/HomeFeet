@@ -672,7 +672,7 @@ const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection;
 
 // ---------------- Ad Campaigns tab ----------------
 // Upload a banner (JPG/PNG ≤10 MB) or video (MP4/MOV ≤50 MB) with progress.
-const uploadAdFile = (file: File, onProgress: (percent: number) => void) => new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
+export const uploadAdFile = (file: File, onProgress: (percent: number) => void) => new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
   const xhr = new XMLHttpRequest();
   xhr.open('POST', `${API_BASE}/ads/upload`);
   xhr.setRequestHeader('Authorization', `Bearer ${localStorage.getItem('token')}`);

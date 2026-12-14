@@ -1,0 +1,283 @@
+import React, { useEffect, useState } from 'react';
+import { Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
+import { API_BASE } from '../lib/api';
+import { uploadAdFile } from './AdCampaigns';
+
+// Admin > Ad Campaigns > "Promote HomeFeet to builders": HomeFeet's own
+// Facebook / Instagram lead campaign. No payment, no review: Launch puts it
+// live on HomeFeet's Page. Leads land in Builder contacts.
+
+type Funnel = { leads: number; demos: number; interested: number; signedUp: number };
+type PortalCampaign = {
+  _id: string; name: string; cities: string[]; dailyBudget: number; startDate: string; endDate: string;
+  headline: string; primaryText: string; description: string; mediaType: 'image' | 'video'; imageUrl: string; videoUrl: string;
+  autoAiCall: boolean; status: 'draft' | 'live' | 'paused' | 'ended' | 'failed'; statusNote?: string; launchedAt?: string;
+  meta?: { campaignId?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string };
+  leadCount: number; lastLeadAt?: string; funnel: Funnel;
+};
+
+const STATUS_CLS: Record<string, string> = {
+  draft: 'bg-slate-100 text-slate-700', live: 'bg-green-100 text-green-800', paused: 'bg-amber-100 text-amber-800',
+  ended: 'bg-slate-200 text-slate-600', failed: 'bg-red-100 text-red-700'
+};
+const rupees = (n?: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const dayText = (v?: string) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+const isoDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+
+const call = async (path: string, method = 'GET', body?: object) => {
+  const res = await fetch(`${API_BASE}/admin/portal-campaigns${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+};
+
+const CITY_CHOICES = ['Hyderabad', 'Bengaluru', 'Chennai', 'Pune', 'Mumbai', 'Delhi', 'Gurugram', 'Noida', 'Kolkata', 'Ahmedabad', 'Vijayawada', 'Visakhapatnam'];
+const DEFAULT_TEXT = 'Builders: get genuine buyer leads for your projects from Facebook & Instagram. '
+  + 'HomeFeet.in gives you a free CRM for your sales team, AI calls every new lead within minutes, '
+  + 'and a free project listing. Tap Sign up and our team will call you.';
+
+type Form = {
+  name: string; cities: string[]; otherCities: string; dailyBudget: string; startDate: string; endDate: string;
+  headline: string; primaryText: string; description: string; mediaType: 'image' | 'video'; imageUrl: string; videoUrl: string; autoAiCall: boolean;
+};
+const emptyForm = (): Form => {
+  const now = new Date();
+  return {
+    name: '', cities: ['Hyderabad'], otherCities: '', dailyBudget: '500',
+    startDate: isoDay(now), endDate: isoDay(new Date(now.getTime() + 14 * 86400000)),
+    headline: 'Get more buyer leads for your projects', primaryText: DEFAULT_TEXT,
+    description: 'HomeFeet.in - leads, CRM and AI calling for builders',
+    mediaType: 'image', imageUrl: '', videoUrl: '', autoAiCall: true
+  };
+};
+
+const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: () => void }> = ({ onSaved, onCancel }) => {
+  const [f, setF] = useState<Form>(emptyForm);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+  const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
+  const cities = [...f.cities, ...f.otherCities.split(',').map((c) => c.trim()).filter(Boolean)];
+  const days = Math.max(1, Math.round((new Date(f.endDate).getTime() - new Date(f.startDate).getTime()) / 86400000) + 1);
+  const total = (Number(f.dailyBudget) || 0) * days;
+
+  const upload = async (file: File | undefined, kind: 'image' | 'video') => {
+    if (!file) return;
+    setError('');
+    setUploading({ name: file.name, percent: 0 });
+    try {
+      const r = await uploadAdFile(file, (percent) => setUploading({ name: file.name, percent }));
+      if (kind === 'video' && r.type !== 'video') throw new Error('Choose an MP4 or MOV video.');
+      if (kind === 'image' && r.type !== 'image') throw new Error('Choose a JPG or PNG image.');
+      set(kind === 'video' ? { videoUrl: r.url } : { imageUrl: r.url });
+    } catch (err: any) { setError(err.message); } finally { setUploading(null); }
+  };
+
+  const save = async (launch: boolean) => {
+    setBusy(launch ? 'launch' : 'save'); setError('');
+    let saved = false;
+    try {
+      const { campaign } = await call('', 'POST', { ...f, cities });
+      saved = true;
+      if (launch) {
+        if (!window.confirm(`Launch "${f.name}" now on HomeFeet's Facebook Page?\n\n${rupees(Number(f.dailyBudget))} a day in ${cities.join(', ')} till ${dayText(f.endDate)} (about ${rupees(total)} + GST, charged to HomeFeet's ad account).`)) { onSaved(); return; }
+        await call(`/${campaign._id}/launch`, 'POST');
+      }
+      onSaved();
+    } catch (err: any) {
+      // Not saved (form error): stay on the form. Saved but launch failed: show it on the list.
+      if (saved) onSaved(err.message); else setError(err.message);
+    } finally { setBusy(''); }
+  };
+
+  const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm';
+  return (
+    <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+      <p className="font-semibold text-slate-800">New campaign for builders</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="text-sm"><span className="font-medium">Campaign name</span>
+          <input className={input} value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Hyderabad builders - December" />
+        </label>
+        <label className="text-sm"><span className="font-medium">Daily budget (₹)</span>
+          <input className={input} type="number" min={100} step={50} value={f.dailyBudget} onChange={(e) => set({ dailyBudget: e.target.value })} />
+        </label>
+        <div className="text-sm md:col-span-2"><span className="font-medium">Cities</span>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {CITY_CHOICES.map((c) => {
+              const on = f.cities.includes(c);
+              return (
+                <button key={c} type="button" onClick={() => set({ cities: on ? f.cities.filter((x) => x !== c) : [...f.cities, c] })}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold ${on ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>{c}</button>
+              );
+            })}
+          </div>
+          <input className={`${input} mt-2`} value={f.otherCities} onChange={(e) => set({ otherCities: e.target.value })} placeholder="Other cities, separated by commas (optional)" />
+        </div>
+        <label className="text-sm"><span className="font-medium">Start date</span>
+          <input className={input} type="date" value={f.startDate} onChange={(e) => set({ startDate: e.target.value })} />
+        </label>
+        <label className="text-sm"><span className="font-medium">End date</span>
+          <input className={input} type="date" value={f.endDate} onChange={(e) => set({ endDate: e.target.value })} />
+        </label>
+        <label className="text-sm md:col-span-2"><span className="font-medium">Ad text</span>
+          <textarea className={input} rows={4} value={f.primaryText} onChange={(e) => set({ primaryText: e.target.value })} />
+        </label>
+        <label className="text-sm"><span className="font-medium">Headline</span>
+          <input className={input} value={f.headline} onChange={(e) => set({ headline: e.target.value })} />
+        </label>
+        <label className="text-sm"><span className="font-medium">Description (below the headline)</span>
+          <input className={input} value={f.description} onChange={(e) => set({ description: e.target.value })} />
+        </label>
+        <div className="text-sm md:col-span-2">
+          <span className="font-medium">Banner or video</span>
+          <div className="mt-1 flex gap-4">
+            {(['image', 'video'] as const).map((t) => (
+              <label key={t} className="flex items-center gap-1.5"><input type="radio" checked={f.mediaType === t} onChange={() => set({ mediaType: t })} /> {t === 'image' ? 'Banner image' : 'Video'}</label>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-start gap-3">
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">
+              <Upload className="h-4 w-4" /> {f.mediaType === 'video' ? 'Cover image' : 'Banner'} (JPG/PNG, 1080×1080 best)
+              <input type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => upload(e.target.files?.[0], 'image')} />
+            </label>
+            {f.mediaType === 'video' && (
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">
+                <Upload className="h-4 w-4" /> Video (MP4/MOV, up to 50 MB)
+                <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={(e) => upload(e.target.files?.[0], 'video')} />
+              </label>
+            )}
+            {f.imageUrl && <img src={f.imageUrl} alt="Banner" className="h-20 w-20 rounded-lg border object-cover" />}
+            {f.videoUrl && <span className="self-center text-xs font-semibold text-green-700">✓ Video uploaded</span>}
+            {uploading && <span className="self-center text-xs text-slate-600">Uploading {uploading.name}… {uploading.percent}%</span>}
+          </div>
+        </div>
+        <label className="flex items-start gap-2 text-sm md:col-span-2">
+          <input type="checkbox" className="mt-1" checked={f.autoAiCall} onChange={(e) => set({ autoAiCall: e.target.checked })} />
+          <span>Queue every new lead for the AI intro call (the AI agent calls the builder and explains HomeFeet)</span>
+        </label>
+      </div>
+      <div className="rounded-lg bg-white p-3 text-xs text-slate-600">
+        <p className="font-semibold text-slate-700">Lead form questions (made automatically)</p>
+        <p>Full name · Mobile · Company / builder name · City · How many projects are ongoing? (1 / 2-3 / 4 or more / Planning a new project) · What do you need? (More buyer leads / Free CRM / AI calling / Free listing)</p>
+        <p className="mt-1">Runs {days} day{days === 1 ? '' : 's'}: about <b>{rupees(total)}</b> + GST, from HomeFeet's Meta ad account. No payment step and no review.</p>
+      </div>
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={!!busy || !!uploading} onClick={() => save(true)} className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50">
+          <Rocket className="h-4 w-4" /> {busy === 'launch' ? 'Launching…' : 'Launch now'}
+        </button>
+        <button type="button" disabled={!!busy || !!uploading} onClick={() => save(false)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50">
+          {busy === 'save' ? 'Saving…' : 'Save as draft'}
+        </button>
+        <button type="button" onClick={onCancel} className="px-2 text-sm text-slate-600 hover:underline">Cancel</button>
+      </div>
+    </div>
+  );
+};
+
+const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError: (m: string) => void }> = ({ c, onChanged, onError }) => {
+  const [busy, setBusy] = useState('');
+  const act = async (key: string, fn: () => Promise<unknown>, confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(key); onError('');
+    try { await fn(); } catch (err: any) { onError(err.message); } finally { setBusy(''); onChanged(); }
+  };
+  const fn = c.funnel || { leads: 0, demos: 0, interested: 0, signedUp: 0 };
+  const ratio = fn.leads ? Math.round((fn.signedUp / fn.leads) * 1000) / 10 : 0;
+  const spend = c.meta?.spend || 0;
+  const btn = 'flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50';
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        {c.imageUrl && <img src={c.imageUrl} alt="" className="h-16 w-16 rounded-lg border object-cover" />}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-semibold text-slate-900">{c.name}</p>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${STATUS_CLS[c.status] || ''}`}>{c.status}</span>
+            {c.autoAiCall && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">AI intro call on</span>}
+          </div>
+          <p className="text-xs text-slate-600">{c.cities.join(', ')} · {rupees(c.dailyBudget)}/day · {dayText(c.startDate)} – {dayText(c.endDate)}</p>
+          {c.statusNote && <p className="mt-1 text-xs text-red-700">{c.statusNote}</p>}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {['draft', 'failed', 'ended'].includes(c.status) && !c.meta?.campaignId && (
+            <button type="button" className={`${btn} border-teal-600 text-teal-700`} disabled={!!busy}
+              onClick={() => act('launch', () => call(`/${c._id}/launch`, 'POST'), `Launch "${c.name}" now on HomeFeet's Facebook Page?`)}>
+              <Rocket className="h-3.5 w-3.5" /> {busy === 'launch' ? 'Launching…' : c.status === 'failed' ? 'Try again' : 'Launch'}
+            </button>
+          )}
+          {c.status === 'live' && <button type="button" className={btn} disabled={!!busy} onClick={() => act('pause', () => call(`/${c._id}/pause`, 'POST'))}><Pause className="h-3.5 w-3.5" /> Pause</button>}
+          {c.status === 'paused' && <button type="button" className={btn} disabled={!!busy} onClick={() => act('resume', () => call(`/${c._id}/resume`, 'POST'))}><Play className="h-3.5 w-3.5" /> Resume</button>}
+          {['live', 'paused'].includes(c.status) && (
+            <button type="button" className={btn} disabled={!!busy} onClick={() => act('end', () => call(`/${c._id}/end`, 'POST'), `End "${c.name}"? The ad stops for good.`)}><Square className="h-3.5 w-3.5" /> End</button>
+          )}
+          {c.meta?.campaignId && <button type="button" className={btn} disabled={!!busy} onClick={() => act('sync', () => call(`/${c._id}/sync`, 'POST'))}><RefreshCw className="h-3.5 w-3.5" /> {busy === 'sync' ? 'Updating…' : 'Update spend'}</button>}
+          {['live', 'paused'].includes(c.status) && (
+            <button type="button" className={btn} disabled={!!busy} onClick={() => act('ai', () => call(`/${c._id}`, 'PATCH', { autoAiCall: !c.autoAiCall }))}>{c.autoAiCall ? 'Turn AI call off' : 'Turn AI call on'}</button>
+          )}
+          {!c.meta?.campaignId && (
+            <button type="button" className={`${btn} text-red-700`} disabled={!!busy} onClick={() => act('del', () => call(`/${c._id}`, 'DELETE'), `Delete "${c.name}"?`)}><Trash2 className="h-3.5 w-3.5" /></button>
+          )}
+        </div>
+      </div>
+      {c.meta?.campaignId && (
+        <div className="mt-3 grid grid-cols-3 gap-2 text-center sm:grid-cols-6">
+          {[
+            ['Spent', rupees(spend)],
+            ['Leads', String(fn.leads)],
+            ['Cost / lead', fn.leads && spend ? rupees(spend / fn.leads) : '–'],
+            ['Demos booked', String(fn.demos)],
+            ['Signed up', String(fn.signedUp)],
+            ['Success ratio', `${ratio}%`]
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-lg bg-slate-50 px-2 py-1.5">
+              <p className="text-[11px] text-slate-500">{k}</p>
+              <p className="text-sm font-bold text-slate-900">{v}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {c.meta?.campaignId && (
+        <p className="mt-2 text-[11px] text-slate-500">
+          Facebook: {(c.meta.impressions || 0).toLocaleString('en-IN')} views · {(c.meta.clicks || 0).toLocaleString('en-IN')} clicks
+          {c.meta.syncedAt ? ` · updated ${new Date(c.meta.syncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+          {c.lastLeadAt ? ` · last lead ${dayText(c.lastLeadAt)}` : ''} · leads are in Builder contacts, tagged "Facebook ad: {c.name}"
+        </p>
+      )}
+    </div>
+  );
+};
+
+const AdminPortalCampaigns: React.FC = () => {
+  const [list, setList] = useState<PortalCampaign[] | null>(null);
+  const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const load = async () => {
+    try { const d = await call(''); setList(d.campaigns || []); } catch (err: any) { setError(err.message); setList((x) => x || []); }
+  };
+  useEffect(() => { load(); }, []);
+  return (
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><Users className="h-5 w-5 text-teal-600" /> Promote HomeFeet to builders</h2>
+        <p className="text-xs text-slate-600">HomeFeet's own Facebook & Instagram lead ads. Leads go to Builder contacts.</p>
+        {!creating && (
+          <button type="button" onClick={() => setCreating(true)} className="ml-auto flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-700">
+            <Plus className="h-4 w-4" /> New campaign
+          </button>
+        )}
+      </div>
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {creating && <NewCampaignForm onCancel={() => setCreating(false)} onSaved={(err) => { setCreating(false); setError(err || ''); load(); }} />}
+      {!list ? <p className="text-sm text-slate-500">Loading…</p>
+        : list.length === 0 && !creating ? <p className="text-sm text-slate-500">No campaigns yet. Click "New campaign" to find builders on Facebook and Instagram.</p>
+        : list.map((c) => <CampaignCard key={c._id} c={c} onChanged={load} onError={setError} />)}
+    </div>
+  );
+};
+
+export default AdminPortalCampaigns;

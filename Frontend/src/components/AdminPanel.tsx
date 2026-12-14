@@ -950,6 +950,9 @@ interface BuilderContact {
   campaignLastReply?: string;
   campaignOptOut?: boolean;
   aiIntro?: AiIntro;
+  portalCampaignName?: string;
+  adLeadAt?: string | null;
+  adAnswers?: { label: string; value: string }[];
 }
 
 interface Testimonial {
@@ -2913,6 +2916,17 @@ const AdminPanel: React.FC = () => {
                           {contact.website && <p>Website: {contact.website}</p>}
                         </div>
                         <p className="mt-2 text-xs text-slate-500">{contact.sourceNote || 'Official or consented business contact'}</p>
+                        {contact.portalCampaignName && (
+                          <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                            <p className="font-bold">
+                              Facebook ad: {contact.portalCampaignName}
+                              {contact.adLeadAt && <span className="font-normal text-blue-700"> · {new Date(contact.adLeadAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                            </p>
+                            {(contact.adAnswers || []).map((a) => (
+                              <p key={a.label}><span className="text-blue-700">{a.label}:</span> {a.value}</p>
+                            ))}
+                          </div>
+                        )}
                         <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
                           <span className={`rounded-full px-2.5 py-1 ${contact.isGenuineContact !== false ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
                             {contact.isGenuineContact !== false ? 'Genuine contact' : 'Needs verification'}
