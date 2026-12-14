@@ -745,6 +745,7 @@ const sendWelcomeForLead = async (leadId) => {
 };
 
 module.exports = {
+  mapsLink,
   sendWelcomeForLead,
   retryHeldBackWelcomes,
   isEcosystemFailure,

@@ -1293,6 +1293,11 @@ router.get('/my-marketing-leads', async (req, res) => {
       source: { $in: ['meta_ads', 'google_ads'] }
     }));
     const linked = properties.filter((p) => p.marketingSheetUrl || withAdLeads.has(String(p._id)));
+    // Project details for the first "Chat on WhatsApp" message.
+    const { projectShareText, SELECT: SHARE_SELECT } = require('../lib/projectShare');
+    const { mapsLink } = require('../lib/marketingLeadWhatsApp');
+    const shareOf = Object.fromEntries((await Property.find({ _id: { $in: linked.map((p) => p._id) } }).select(SHARE_SELECT).lean())
+      .map((p) => [String(p._id), projectShareText(p, mapsLink)]));
     const leads = await MarketingLead.find({ propertyId: { $in: linked.map((p) => String(p._id)) }, ...team.visibilityFilter(ws) })
       .sort({ leadAt: -1, createdAt: -1 })
       .select('-rowKey -__v')
@@ -1308,7 +1313,8 @@ router.get('/my-marketing-leads', async (req, res) => {
         locality: p.locality,
         city: p.city,
         syncedAt: p.marketingSheetSyncedAt,
-        leadCount: p.marketingSheetLeadCount
+        leadCount: p.marketingSheetLeadCount,
+        shareText: shareOf[String(p._id)] || ''
       })),
       leads,
       workspace: team.publicWorkspace(ws),
@@ -1412,11 +1418,14 @@ router.post('/my-marketing-leads/lead/:id/whatsapp-opened', async (req, res) => 
     if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'Lead not found' });
     const text = 'Opened WhatsApp chat with the customer';
     const recent = (lead.activity || []).some((a) => a.text === text && a.by === ws.actorName && Date.now() - new Date(a.at).getTime() < 30 * 60 * 1000);
-    if (!recent) {
-      team.logActivity(lead, ws, text);
-      await lead.save();
+    const first = !lead.whatsappChatStartedAt;
+    if (first) {
+      lead.whatsappChatStartedAt = new Date();
+      lead.whatsappChatStartedBy = ws.actorName;
     }
-    res.json({ ok: true, logged: !recent });
+    if (!recent) team.logActivity(lead, ws, first ? 'Opened WhatsApp chat with the customer (project details shared)' : text);
+    if (first || !recent) await lead.save();
+    res.json({ ok: true, logged: !recent, startedAt: lead.whatsappChatStartedAt, startedBy: lead.whatsappChatStartedBy });
   } catch (error) {
     if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') return res.status(401).json({ error: 'Please log in again' });
     console.error('Error logging WhatsApp open:', error);

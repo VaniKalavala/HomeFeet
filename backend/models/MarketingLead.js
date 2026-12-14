@@ -94,6 +94,10 @@ const marketingLeadSchema = new mongoose.Schema({
   whatsappSentAt: { type: Date, default: null },
   whatsappError: { type: String, default: '' },
   whatsappMessageId: { type: String, default: '' },
+  // "Chat on WhatsApp" (builder's own WhatsApp): first opened - the project
+  // details go in that first message only.
+  whatsappChatStartedAt: { type: Date, default: null },
+  whatsappChatStartedBy: { type: String, default: '' },
   // Meta's delivery report for that message (webhook "statuses"):
   // sent | delivered | read | failed.
   whatsappDelivery: { type: String, default: '' },

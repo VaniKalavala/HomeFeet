@@ -56,6 +56,7 @@ export interface MarketingProject {
   error?: string;
   tabs?: { gid: string; name: string; leadCount: number; skipped?: string }[];
   autoWhatsApp?: boolean;
+  shareText?: string;   // project details for the first "Chat on WhatsApp" message
   autoWhatsAppSince?: string | null;
   autoWhatsAppLastRunAt?: string | null;
   autoWhatsAppLastResult?: string;
@@ -110,6 +111,8 @@ export interface MarketingLead {
   nextFollowUpAt?: string | null;
   visitAt?: string | null;
   whatsappMessageCount?: number;
+  whatsappChatStartedAt?: string | null;
+  whatsappChatStartedBy?: string;
   notes?: { _id?: string; text: string; createdAt: string; createdBy?: string; editedAt?: string | null }[];
   assignedTo?: string;
   assignedToName?: string;
@@ -140,18 +143,45 @@ const waNumber = (phone: string) => {
   if (d.length === 10) d = `91${d}`;
   return d.length >= 11 ? d : '';
 };
-const waMessage = (lead: MarketingLead, project: string, workspace?: Workspace | null) => {
-  const first = String(lead.name || '').trim().split(/\s+/)[0] || '';
+// Sir / Madam from the customer's name (title first: Mr / Sri / Mrs / Smt;
+// then common first names and endings). Not sure -> "Sir/Madam". The message
+// opens in WhatsApp, so the sender can still change it before sending.
+const FEMALE = new Set('lakshmi laxmi padma sravani sravanthi swathi swati swapna divya priya kavya anusha anitha anita sunitha suneetha sunita kavitha kavita lalitha sujatha radha rani sita seetha geetha gita geeta rekha latha madhavi sireesha sirisha haritha bhavani bhavana deepika deepthi deepti keerthi keerthana mounika monika pooja puja ramya rajani rajitha revathi roja sandhya sangeetha saritha shanthi shanti shilpa sowmya soumya spandana srilatha sudha supriya sushma usha vani vasavi vijayalakshmi vineetha aruna archana aishwarya asha durga gayathri gayatri hema hemalatha indira jyothi jyoti kalpana kamala komala lavanya mamatha mamta manjula meena meenakshi nandini neha nirmala padmaja parvathi preethi preeti priyanka rachana sneha sangeeta savitha savita shobha shoba sumathi sumati suma swarna tejaswini tulasi uma vandana varalakshmi veena yamini'.split(' '));
+const MALE = new Set('suresh ramesh mahesh mallesh rajesh naresh ganesh venkatesh srinivas srinivasa ravi praveen naveen sandeep pradeep kumar raju ashok anil sunil vijay ajay sanjay rahul rohit arjun krishna siva shiva hari murali mohan prasad gopal nagesh raghu ramu satish sathish sridhar srikanth sudheer sudhakar venu vamsi vinod narsimha narasimha anjaneyulu balaraju chandra chandu david john joseph rakesh mukesh umesh yogesh dinesh harish girish manish nitin sachin sai teja tarun varun karthik kartik prakash raghavendra rajendra ramana ravinder sekhar shekar sreenivas subbarao suman surya vikram vivek yadagiri'.split(' '));
+const salutation = (name: string) => {
+  const words = String(name || '').toLowerCase().replace(/[^a-z\s.]/g, ' ').split(/[\s.]+/).filter(Boolean);
+  if (!words.length) return 'Sir/Madam';
+  if (['mrs', 'ms', 'miss', 'smt', 'kumari', 'madam'].includes(words[0])) return 'Madam';
+  if (['mr', 'sri', 'shri', 'sir'].includes(words[0])) return 'Sir';
+  if (words.some((w) => ['devi', 'kumari', 'bai', 'begum', 'bee'].includes(w))) return 'Madam';
+  const first = words[0];
+  if (FEMALE.has(first) || /(latha|lakshmi|laxmi|priya|rani|vathi|devi)$/.test(first)) return 'Madam';
+  if (MALE.has(first) || /(esh|ish|raj|kumar|reddy|rao|naidu|babu|aiah|ayya|ulu|appa)$/.test(first)) return 'Sir';
+  return 'Sir/Madam';
+};
+const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+// First chat: greeting + project details. Chat already started: greeting only
+// (the sender carries on the conversation).
+const waMessage = (lead: MarketingLead, project: MarketingProject | undefined, workspace?: Workspace | null) => {
+  const first = String(lead.name || '').trim().split(/\s+/).find((w) => !/^(mr|mrs|ms|miss|smt|sri|shri|dr)\.?$/i.test(w)) || '';
+  const greet = `Hello ${first ? `${titleCase(first)} ` : ''}${salutation(lead.name || '')}`;
   const me = String(workspace?.name || '').trim();
   const company = String(workspace?.builderName || '').trim();
-  const who = [me && !/^[\d+\s-]+$/.test(me) ? me : '', company && company !== me ? company : ''].filter(Boolean);
+  const projectName = project?.projectName || '';
+  const meOk = me && !/^[\d+\s-]+$/.test(me) ? me : '';
+  const from = [meOk, company && company !== meOk ? company : ''].filter(Boolean).join(' from ');
+  const started = Boolean(lead.whatsappChatStartedAt)
+    || (lead.activity || []).some((a) => String(a.text || '').startsWith('Opened WhatsApp chat with the customer'));
+  if (started) {
+    return `${greet}, this is ${from || projectName || 'the sales team'}${projectName && projectName !== from ? `, ${projectName}` : ''}. `;
+  }
   const unit = (lead.answers || []).find((a) => /config|bhk|unit|flat|type/i.test(a.label) && /\d/.test(a.value))?.value || '';
   return [
-    `Hi${first ? ` ${first}` : ''},`,
-    who.length ? ` this is ${who.join(' from ')}${project && !who.includes(project) ? ` (${project})` : ''}.` : project ? ` greetings from ${project}.` : '',
-    ` Thank you for your enquiry${project ? ` about ${project}` : ''}${unit ? ` (${unit})` : ''}.`,
-    ' When would be a good time to talk, or would you like to visit the site?'
-  ].join('');
+    `${greet},${from ? ` this is ${from}.` : ''}`,
+    `Thank you for your enquiry${projectName ? ` about ${projectName}` : ''}${unit ? ` (${unit})` : ''}.${project?.shareText ? ' Here are the project details:' : ''}`,
+    project?.shareText ? `\n${project.shareText}\n` : '',
+    'When would be a good time to talk, or would you like to visit the site?'
+  ].filter(Boolean).join('\n');
 };
 
 interface Props {
@@ -217,7 +247,12 @@ const MarketingLeadsPanel: React.FC<Props> = ({
     fetch(`${API_BASE}/my-marketing-leads/lead/${lead._id}/whatsapp-opened`, { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.json().catch(() => ({})))
       .then((d) => {
-        if (d?.logged) onLeadUpdated({ ...lead, activity: [...(lead.activity || []), { at: new Date().toISOString(), by: workspace?.name || '', text: 'Opened WhatsApp chat with the customer' }] });
+        // Next tap: chat already started, so no project details again.
+        const first = !lead.whatsappChatStartedAt;
+        const activity = d?.logged
+          ? [...(lead.activity || []), { at: new Date().toISOString(), by: workspace?.name || '', text: first ? 'Opened WhatsApp chat with the customer (project details shared)' : 'Opened WhatsApp chat with the customer' }]
+          : lead.activity;
+        onLeadUpdated({ ...lead, activity, whatsappChatStartedAt: d?.startedAt || lead.whatsappChatStartedAt || new Date().toISOString(), whatsappChatStartedBy: d?.startedBy || lead.whatsappChatStartedBy });
       })
       .catch(() => { /* logging only */ });
   };
@@ -619,10 +654,10 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         )}
                         {lead.phone && waNumber(lead.phone) && (
                           <a
-                            href={`https://wa.me/${waNumber(lead.phone)}?text=${encodeURIComponent(waMessage(lead, projectName[lead.propertyId] || '', workspace))}`}
+                            href={`https://wa.me/${waNumber(lead.phone)}?text=${encodeURIComponent(waMessage(lead, projects.find((p) => p.propertyId === lead.propertyId), workspace))}`}
                             target="_blank" rel="noopener noreferrer"
                             onClick={() => logWhatsAppOpened(lead)}
-                            title="Opens WhatsApp on your phone or computer with a first message ready to send"
+                            title={lead.whatsappChatStartedAt ? `Chat started${lead.whatsappChatStartedBy ? ` by ${lead.whatsappChatStartedBy}` : ''}: opens WhatsApp with a short greeting` : 'First chat: opens WhatsApp with a greeting and the project details'}
                             className="flex shrink-0 items-center gap-1 rounded-full bg-green-600 px-2.5 py-0.5 text-xs font-bold text-white hover:bg-green-700"
                           >
                             <MessageCircle className="h-3.5 w-3.5" /> Chat on WhatsApp
