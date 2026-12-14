@@ -137,6 +137,19 @@ const shortDate = (value: string) =>
 
 // "Chat on WhatsApp": wa.me link that opens the builder's / team member's own
 // WhatsApp on this customer, with a first message ready to send.
+// Phone / tablet: wa.me opens the WhatsApp app. Computer: the user picks
+//  - 'web': WhatsApp Web in a new tab (WhatsApp Web's security policy -
+//    Cross-Origin-Opener-Policy - stops any site from reusing its tab), or
+//  - 'app': the installed WhatsApp Desktop app (whatsapp:// link), which
+//    switches to the customer in the same window every time.
+const IS_MOBILE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+type WaMode = 'web' | 'app';
+const WA_MODE_KEY = 'whatsappOpenIn';
+const waLink = (number: string, text: string, mode: WaMode) => {
+  const t = encodeURIComponent(text);
+  if (IS_MOBILE) return `https://wa.me/${number}?text=${t}`;
+  return mode === 'app' ? `whatsapp://send?phone=${number}&text=${t}` : `https://web.whatsapp.com/send?phone=${number}&text=${t}`;
+};
 const waNumber = (phone: string) => {
   let d = String(phone || '').replace(/\D/g, '');
   if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
@@ -234,6 +247,8 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   const myId = workspace?.isTeamMember ? workspace.memberId : 'owner';
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [myTasks, setMyTasks] = useState(false);
+  const [waMode, setWaMode] = useState<WaMode>(() => (localStorage.getItem(WA_MODE_KEY) === 'app' ? 'app' : 'web'));
+  const changeWaMode = (m: WaMode) => { setWaMode(m); localStorage.setItem(WA_MODE_KEY, m); };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkTo, setBulkTo] = useState('');
   const [assigning, setAssigning] = useState(false);
@@ -472,6 +487,15 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           >
             My Tasks
           </button>
+          {!IS_MOBILE && (
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-500" title="WhatsApp Web opens a new tab each time (WhatsApp does not let websites reuse its tab). The WhatsApp app for Windows / Mac switches to the customer in the same window.">
+              WhatsApp opens in
+              <select value={waMode} onChange={(e) => changeWaMode(e.target.value as WaMode)} className="rounded border border-slate-300 px-1.5 py-1 text-xs text-slate-800">
+                <option value="web">WhatsApp Web (new tab)</option>
+                <option value="app">WhatsApp app (same window)</option>
+              </select>
+            </label>
+          )}
           {canAssign && assignees.length > 1 && (
             <select
               value={assigneeFilter}
@@ -654,8 +678,8 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         )}
                         {lead.phone && waNumber(lead.phone) && (
                           <a
-                            href={`https://wa.me/${waNumber(lead.phone)}?text=${encodeURIComponent(waMessage(lead, projects.find((p) => p.propertyId === lead.propertyId), workspace))}`}
-                            target="_blank" rel="noopener noreferrer"
+                            href={waLink(waNumber(lead.phone), waMessage(lead, projects.find((p) => p.propertyId === lead.propertyId), workspace), waMode)}
+                            {...(!IS_MOBILE && waMode === 'app' ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
                             onClick={() => logWhatsAppOpened(lead)}
                             title={lead.whatsappChatStartedAt ? `Chat started${lead.whatsappChatStartedBy ? ` by ${lead.whatsappChatStartedBy}` : ''}: opens WhatsApp with a short greeting` : 'First chat: opens WhatsApp with a greeting and the project details'}
                             className="flex shrink-0 items-center gap-1 rounded-full bg-green-600 px-2.5 py-0.5 text-xs font-bold text-white hover:bg-green-700"
