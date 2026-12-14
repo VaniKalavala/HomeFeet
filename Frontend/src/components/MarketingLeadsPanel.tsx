@@ -132,6 +132,28 @@ export const ROLE_SHORT: Record<string, string> = {
 const shortDate = (value: string) =>
   new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
 
+// "Chat on WhatsApp": wa.me link that opens the builder's / team member's own
+// WhatsApp on this customer, with a first message ready to send.
+const waNumber = (phone: string) => {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10) d = `91${d}`;
+  return d.length >= 11 ? d : '';
+};
+const waMessage = (lead: MarketingLead, project: string, workspace?: Workspace | null) => {
+  const first = String(lead.name || '').trim().split(/\s+/)[0] || '';
+  const me = String(workspace?.name || '').trim();
+  const company = String(workspace?.builderName || '').trim();
+  const who = [me && !/^[\d+\s-]+$/.test(me) ? me : '', company && company !== me ? company : ''].filter(Boolean);
+  const unit = (lead.answers || []).find((a) => /config|bhk|unit|flat|type/i.test(a.label) && /\d/.test(a.value))?.value || '';
+  return [
+    `Hi${first ? ` ${first}` : ''},`,
+    who.length ? ` this is ${who.join(' from ')}${project && !who.includes(project) ? ` (${project})` : ''}.` : project ? ` greetings from ${project}.` : '',
+    ` Thank you for your enquiry${project ? ` about ${project}` : ''}${unit ? ` (${unit})` : ''}.`,
+    ' When would be a good time to talk, or would you like to visit the site?'
+  ].join('');
+};
+
 interface Props {
   projects: MarketingProject[];
   leads: MarketingLead[];
@@ -189,6 +211,16 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   const isReadOnly = (lead: MarketingLead) => Boolean(workspace && !workspace.seesAll && lead.assignedTo !== myId);
   // Notes: my own, or any for builder / admin / sales manager.
   const mayChangeNote = (lead: MarketingLead, createdBy?: string) => !isReadOnly(lead) && (!workspace || workspace.seesAll || createdBy === workspace.name);
+  // Note in the lead's history that WhatsApp was opened (the chat itself is on the phone).
+  const logWhatsAppOpened = (lead: MarketingLead) => {
+    const token = localStorage.getItem('token');
+    fetch(`${API_BASE}/my-marketing-leads/lead/${lead._id}/whatsapp-opened`, { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json().catch(() => ({})))
+      .then((d) => {
+        if (d?.logged) onLeadUpdated({ ...lead, activity: [...(lead.activity || []), { at: new Date().toISOString(), by: workspace?.name || '', text: 'Opened WhatsApp chat with the customer' }] });
+      })
+      .catch(() => { /* logging only */ });
+  };
   const assigneesFor = (lead: MarketingLead) => assignees.filter((a) => !a.projectIds.length || a.projectIds.includes(lead.propertyId));
   const assign = async (leadIds: string[], assignTo: string) => {
     if (!leadIds.length) return;
@@ -583,6 +615,17 @@ const MarketingLeadsPanel: React.FC<Props> = ({
                         {lead.phone && (
                           <a href={`tel:${lead.phone}`} className="flex shrink-0 items-center gap-1 font-semibold text-teal-700 hover:underline">
                             <Phone className="h-3.5 w-3.5" /> {lead.phone}
+                          </a>
+                        )}
+                        {lead.phone && waNumber(lead.phone) && (
+                          <a
+                            href={`https://wa.me/${waNumber(lead.phone)}?text=${encodeURIComponent(waMessage(lead, projectName[lead.propertyId] || '', workspace))}`}
+                            target="_blank" rel="noopener noreferrer"
+                            onClick={() => logWhatsAppOpened(lead)}
+                            title="Opens WhatsApp on your phone or computer with a first message ready to send"
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-green-600 px-2.5 py-0.5 text-xs font-bold text-white hover:bg-green-700"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" /> Chat on WhatsApp
                           </a>
                         )}
                         {lead.email && (

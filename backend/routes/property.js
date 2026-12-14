@@ -1403,6 +1403,27 @@ router.get('/my-marketing-leads/lead/:id/whatsapp', async (req, res) => {
   }
 });
 
+// POST /api/my-marketing-leads/lead/:id/whatsapp-opened - the builder / team
+// member tapped "Chat on WhatsApp" (opens their own WhatsApp): note it in the
+// lead's history, at most once per person per 30 minutes.
+router.post('/my-marketing-leads/lead/:id/whatsapp-opened', async (req, res) => {
+  try {
+    const { status, lead, ws } = await findOwnedMarketingLead(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'Lead not found' });
+    const text = 'Opened WhatsApp chat with the customer';
+    const recent = (lead.activity || []).some((a) => a.text === text && a.by === ws.actorName && Date.now() - new Date(a.at).getTime() < 30 * 60 * 1000);
+    if (!recent) {
+      team.logActivity(lead, ws, text);
+      await lead.save();
+    }
+    res.json({ ok: true, logged: !recent });
+  } catch (error) {
+    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') return res.status(401).json({ error: 'Please log in again' });
+    console.error('Error logging WhatsApp open:', error);
+    res.status(500).json({ error: 'Failed to log' });
+  }
+});
+
 // Mirror the lead's stage + notes into its Google Sheet rows (through the
 // project's Apps Script, or the service account). Never fails the request; the outcome
 // is recorded on the lead (sheetSyncStatus) and shown in the UI.
