@@ -40,6 +40,9 @@ const unitLines = (units) => {
 const projectShareText = (p, mapsLink) => {
   if (!p) return '';
   const lines = [`*${p.projectName || 'Our project'}*${placeName(p.locality, p.city) ? `, ${placeName(p.locality, p.city)}` : ''}`];
+  // The project link comes FIRST: WhatsApp shows a preview card (with the
+  // project photo) only for the first link in a message.
+  lines.push(`🏠 Photos & full details: ${SITE()}/share/property/${p._id}`);
   const units = unitLines(p.floorPlanUnits);
   if (units.length) lines.push(...units);
   else {
@@ -59,7 +62,6 @@ const projectShareText = (p, mapsLink) => {
   if (p.reraId) lines.push(`• RERA: ${p.reraId}`);
   const maps = mapsLink ? mapsLink(p) : '';
   if (maps) lines.push(`📍 Location: ${maps}`);
-  lines.push(`🏠 Full details & photos: ${SITE()}/share/property/${p._id}`);
   return lines.join('\n').slice(0, 1500);
 };
 

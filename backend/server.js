@@ -246,11 +246,21 @@ app.get('/share/property/:id', async (req, res) => {
     const propertyUrl = `${frontendOrigin}/property/${property._id}`;
     const imageUrl = absoluteUrl(apiOrigin, property.imageUrl || property.plotDiagramUrl, frontendOrigin);
     const type = cleanType(property.developmentType);
-    const location = [property.locality, property.city, property.state].filter(Boolean).join(', ');
+    const location = require('./lib/placeName').placeName(property.locality, property.city, property.state);
     const plotSize = property.totalArea ? `${property.totalArea} ${property.areaUnit || ''}`.trim() : 'Plot size available';
-    const price = formatMoney(property.squareYardPrice || property.goodwill || property.advance);
+    // Flats / villas: price from the unit types or the project budget; plots: per square yard.
+    const { rupees } = require('./lib/projectShare');
+    const unitPrices = (property.floorPlanUnits || []).map((u) => Number(String(u.price || '').replace(/,/g, ''))).filter((n) => n > 0).sort((a, b) => a - b);
+    const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
+    const price = unitPrices.length
+      ? `${rupees(unitPrices[0])}${unitPrices.length > 1 && unitPrices[unitPrices.length - 1] !== unitPrices[0] ? ` – ${rupees(unitPrices[unitPrices.length - 1])}` : ''}`
+      : Number(property.totalBudget) > 0 ? `${rupees(property.totalBudget)}${property.totalBudgetOnwards ? ' onwards' : ''}`
+        : formatMoney(property.squareYardPrice || property.goodwill || property.advance);
     const title = property.projectName || `${type} Property in ${property.locality || property.city || 'India'}`;
-    const description = `${price} | ${plotSize} | ${location || 'Location available'}`;
+    const description = bhks.length
+      ? `${bhks.join(', ')} | ${price} | ${location || 'Location available'}`
+      : `${price} | ${plotSize} | ${location || 'Location available'}`;
+    const shareUrl = `${frontendOrigin}/share/property/${property._id}`;
     const landmark = property.landmark ? `Near ${property.landmark}` : '';
     const intent = property.listingIntent === 'sell'
       ? 'Sell Plot'
@@ -272,10 +282,9 @@ app.get('/share/property/:id', async (req, res) => {
     <meta property="og:description" content="${escapeHtml(description)}" />
     <meta property="og:image" content="${escapeHtml(imageUrl)}" />
     <meta property="og:image:secure_url" content="${escapeHtml(imageUrl)}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:alt" content="${escapeHtml(title)}" />
-    <meta property="og:url" content="${escapeHtml(propertyUrl)}" />
+    <meta property="og:url" content="${escapeHtml(shareUrl)}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtml(title)}" />
     <meta name="twitter:description" content="${escapeHtml(description)}" />
