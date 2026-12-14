@@ -277,6 +277,53 @@ const BuyAiMinutes: React.FC<{ pricing: AiPricing; onBought: (settings: MyAiCall
   );
 };
 
+// Subscription Plans > AI Calling Plan: what it costs, the balance, and buying minutes.
+export const AiCallingPlan: React.FC<{ onOpenCalls?: () => void }> = ({ onOpenCalls }) => {
+  const [data, setData] = useState<MyAiCalling | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    fetch(`${API_BASE}/my-ai-calling`, { headers: authHeaders() })
+      .then(async (res) => { const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || 'Could not load AI calling'); setData(d); })
+      .catch((err) => setError(err.message));
+  }, []);
+  const s = data?.settings;
+  const pricing = data?.pricing;
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-2xl font-black text-slate-950">AI Calling Plan</h1>
+        <p className="mt-1 text-sm text-slate-600">Our AI agent calls every new lead within minutes, in the lead's language, answers questions about your project and asks for a site visit. Pay only for the minutes used. No monthly fee.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          ['Price', pricing ? `₹${pricing.rate.toFixed(2)} / minute` : '—', pricing ? `+ ${pricing.gstPercent}% GST` : ''],
+          ['Minutes left', s ? (s.minutesBalance || 0).toLocaleString('en-IN') : '—', s?.enabled ? (s.paused ? 'AI calling is paused' : 'AI calling is on') : 'AI calling is off'],
+          ['Used so far', s ? (s.minutesUsed || 0).toLocaleString('en-IN') : '—', 'minutes']
+        ].map(([k, v, sub]) => (
+          <div key={k} className="rounded-xl border border-violet-100 bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{k}</p>
+            <p className="mt-1 text-2xl font-black text-violet-900">{v}</p>
+            {sub && <p className="text-xs text-slate-500">{sub}</p>}
+          </div>
+        ))}
+      </div>
+      <ul className="grid gap-1.5 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 sm:grid-cols-2">
+        {['Calls each new marketing lead automatically', data?.languages?.length ? `Languages: ${data.languages.join(', ')}` : 'Talks in the lead\'s language',
+          'Recording, summary and outcome of every call', 'Calls again if the lead does not pick up', 'Calls only within the hours you choose', 'Pause or switch off any time'].map((t) => <li key={t}>✓ {t}</li>)}
+      </ul>
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {!data && !error && <div className="h-40 animate-pulse rounded-xl bg-slate-100" />}
+      {data && (data.canBuy !== false) && pricing && (
+        <BuyAiMinutes first={!s?.enabled} pricing={pricing} onBought={(settings) => setData((d) => (d ? { ...d, settings } : d))} />
+      )}
+      {data && data.canBuy === false && <p className="text-sm text-slate-600">Minutes are bought by the account owner.</p>}
+      {onOpenCalls && s?.enabled && (
+        <button type="button" onClick={onOpenCalls} className="text-sm font-bold text-violet-700 hover:underline">See your AI calls and settings →</button>
+      )}
+    </div>
+  );
+};
+
 export const AiCallingPanel: React.FC = () => {
   const [data, setData] = useState<MyAiCalling | null>(null);
   const [error, setError] = useState('');

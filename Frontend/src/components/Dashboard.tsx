@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { AlertCircle, Check, ChevronDown, KeyRound, Lock, Mail, Megaphone, MapPin, Pencil, Phone, Users } from 'lucide-react';
 import ListingsSidebar from './ListingsSidebar';
 import LoginModal from './LoginModal';
 import MarketingLeadsPanel, { MarketingLead, MarketingProject, Workspace, Assignee, ROLE_SHORT } from './MarketingLeadsPanel';
 import TeamPanel from './TeamPanel';
-import { AiCallingPanel, type AiCallingInfo } from './AiCalling';
+import { AiCallingPanel, AiCallingPlan, type AiCallingInfo } from './AiCalling';
 import AdCampaignsPanel, { PromoteProjectModal } from './AdCampaigns';
 import AdminCampaignReport from './AdminCampaignReport';
 import { API_BASE, API_ORIGIN } from '../lib/api';
@@ -141,13 +141,13 @@ const Dashboard: React.FC = () => {
   const pauseTabs = () => { tabsNextMoveAt.current = Math.max(tabsNextMoveAt.current, Date.now() + 4000); };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling' | 'campaignReport'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'team' | 'aiCalling' | 'aiPlan' | 'campaignReport'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => {
       if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
       // Links from the Billing page: /dashboard?tab=socialMedia etc.
       const askedTab = new URLSearchParams(window.location.search).get('tab');
-      if (askedTab && ['subscription', 'socialMedia', 'adCampaigns', 'aiCalling'].includes(askedTab)) return askedTab as 'subscription';
+      if (askedTab && ['subscription', 'socialMedia', 'aiPlan', 'adCampaigns', 'aiCalling'].includes(askedTab)) return askedTab as 'subscription';
       // A builder's team member (remembered on this device) starts on Marketing Leads.
       try {
         const cached = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
@@ -157,6 +157,14 @@ const Dashboard: React.FC = () => {
       return isAdmin ? 'campaignReport' : 'posted';
     }
   );
+  // Account Desk > Subscription Plans (and Billing links) change ?tab= while this page is open.
+  const location = useLocation();
+  useEffect(() => {
+    const askedTab = new URLSearchParams(location.search).get('tab');
+    if (askedTab && ['subscription', 'socialMedia', 'aiPlan', 'adCampaigns', 'aiCalling'].includes(askedTab)) setActiveTab(askedTab as 'subscription');
+    // Account Desk > Dashboard (plain /dashboard) from a plan tab: back to the usual first tab.
+    else if (!askedTab) setActiveTab((t) => (['subscription', 'socialMedia', 'aiPlan'].includes(t) ? (isAdmin ? 'campaignReport' : localStorage.getItem('accountType') === 'buyer' ? 'shortlisted' : 'posted') : t));
+  }, [location.search, location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Promote" form for a project, and a counter to reload the campaigns list.
   const [promotePropertyId, setPromotePropertyId] = useState('');
   const [adCampaignsKey, setAdCampaignsKey] = useState(0);
@@ -992,10 +1000,17 @@ const Dashboard: React.FC = () => {
     );
   };
 
+  // Account Desk > Subscription Plans: three kinds of plan on one tab.
+  const showMarketingPlans = isAdmin || ['owner', 'mediator', 'builder'].includes(accountType);
+  const showAiPlan = !isAdmin && (['builder', 'owner'].includes(accountType) || (accountType !== 'buyer' && Boolean(aiCalling?.enabled || aiCalling?.hasCalls)));
+  const planTabs = ([['subscription', 'Subscription Plans'], ...(showMarketingPlans ? [['socialMedia', 'Social Media Marketing Plans']] : []),
+    ...(showAiPlan ? [['aiPlan', '🤖 AI Calling Plan']] : [])] as [typeof activeTab, string][]);
+  const inPlans = !isTeamMember && ['subscription', 'socialMedia', 'aiPlan'].includes(activeTab);
+
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8">
-        <ListingsSidebar activePage="dashboard" flush />
+        <ListingsSidebar activePage={inPlans ? 'plans' : 'dashboard'} flush />
         <main className="min-w-0 flex-1">
           {!workspaceReady ? (
             <div className="space-y-4" aria-busy="true">
@@ -1011,6 +1026,18 @@ const Dashboard: React.FC = () => {
               {!workspace.seesAll && ' · you see the leads assigned to you'}
             </div>
           )}
+          {inPlans ? (
+            <div className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
+              {planTabs.map(([key, label]) => (
+                <button key={key} type="button" onClick={() => navigate(`/dashboard?tab=${key}`)}
+                  className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
+                  {label}
+                </button>
+              ))}
+              <button type="button" onClick={() => { setActiveTab(isAdmin ? 'campaignReport' : accountType === 'buyer' ? 'shortlisted' : 'posted'); navigate('/dashboard'); }}
+                className="mb-1.5 ml-auto text-sm font-semibold text-teal-700 hover:underline">← Back to dashboard</button>
+            </div>
+          ) : (
           <div ref={tabsRowRef} onClickCapture={pickTab} onTouchStart={pauseTabs} onPointerDown={pauseTabs} onWheel={pauseTabs} className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
             {isTeamMember ? (
               <>
@@ -1110,26 +1137,6 @@ const Dashboard: React.FC = () => {
                 Ad Campaigns
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab('subscription')}
-              className={`px-4 py-2 text-sm font-bold transition ${
-                activeTab === 'subscription' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Subscription Plans
-            </button>
-            {(isAdmin || ['owner', 'mediator', 'builder'].includes(accountType)) && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('socialMedia')}
-                className={`px-4 py-2 text-sm font-bold transition ${
-                  activeTab === 'socialMedia' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Social Media Marketing Plans
-              </button>
-            )}
             {accountType === 'builder' && (
               <button
                 type="button"
@@ -1164,6 +1171,7 @@ const Dashboard: React.FC = () => {
               </button>
             )}
           </div>
+          )}
 
           {activeTab === 'posted' && (
             <div>
@@ -1725,6 +1733,8 @@ const Dashboard: React.FC = () => {
           )}
 
           {activeTab === 'aiCalling' && (['builder', 'owner'].includes(accountType) || workspace?.seesAll || aiCalling?.enabled || aiCalling?.hasCalls) && <AiCallingPanel />}
+
+          {activeTab === 'aiPlan' && showAiPlan && <AiCallingPlan onOpenCalls={() => { setActiveTab('aiCalling'); navigate('/dashboard'); }} />}
 
           {activeTab === 'myLeads' && (accountType === 'builder' || isTeamMember) && (
             <div>

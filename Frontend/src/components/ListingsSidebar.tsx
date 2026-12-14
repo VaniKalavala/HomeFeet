@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutDashboard, Receipt, User } from 'lucide-react';
+import { BadgeIndianRupee, LayoutDashboard, Receipt, User } from 'lucide-react';
 
 // Account Desk bar shown just below the site header on account pages
 // (formerly a left sidebar). `flush` drops the outer padding for pages whose
@@ -8,6 +8,8 @@ import { LayoutDashboard, Receipt, User } from 'lucide-react';
 const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ activePage, flush = false }) => {
   const links = [
     { page: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    // Subscription Plans, Social Media Marketing Plans and AI Calling Plan (tabs inside).
+    { page: 'plans', to: '/dashboard?tab=subscription', label: 'Subscription Plans', icon: BadgeIndianRupee },
     { page: 'billing', to: '/billing', label: 'Billing', icon: Receipt },
     { page: 'profile', to: '/profile', label: 'Profile', icon: User },
   ];
@@ -22,7 +24,7 @@ const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ ac
             <p className="text-sm text-slate-600">Manage listings, requests, and conversations.</p>
           </div>
         </div>
-        <nav className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
+        <nav className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           {links.map((item) => {
             const Icon = item.icon;
             const active = activePage === item.page;
