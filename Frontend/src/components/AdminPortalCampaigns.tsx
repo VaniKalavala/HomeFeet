@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
+import { ExternalLink, Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { uploadAdFile } from './AdCampaigns';
 
@@ -12,7 +12,10 @@ type PortalCampaign = {
   _id: string; name: string; cities: string[]; dailyBudget: number; startDate: string; endDate: string;
   headline: string; primaryText: string; description: string; mediaType: 'image' | 'video'; imageUrl: string; videoUrl: string;
   autoAiCall: boolean; status: 'draft' | 'live' | 'paused' | 'ended' | 'failed'; statusNote?: string; launchedAt?: string;
-  meta?: { campaignId?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string };
+  meta?: { campaignId?: string; formId?: string; adId?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string };
+  history?: { at?: string; reason?: string; meta?: { campaignId?: string } }[];
+  links?: { meta?: string; metaAd?: string; metaBilling?: string };
+  totalSpend?: number;
   leadCount: number; lastLeadAt?: string; funnel: Funnel;
 };
 
@@ -188,7 +191,24 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
   };
   const fn = c.funnel || { leads: 0, demos: 0, interested: 0, signedUp: 0 };
   const ratio = fn.leads ? Math.round((fn.signedUp / fn.leads) * 1000) / 10 : 0;
-  const spend = c.meta?.spend || 0;
+  const spend = c.totalSpend ?? c.meta?.spend ?? 0;
+  const launched = Boolean(c.meta?.campaignId) || Boolean(c.history?.length);
+  const continueSame = () => {
+    const answer = window.prompt(`Continue the SAME campaign "${c.name}"?\n\nSame Facebook campaign, ad, lead form and results - nothing new is created. `
+      + 'Use this after the Facebook balance ran out (add funds first) or when it ended.\n\nHow many days to add (from today, or from the end date if it is still ahead)?', '7');
+    if (answer === null) return;
+    const days = Math.round(Number(answer) || 0);
+    if (days < 1) { onError('Enter a number of days (1 or more).'); return; }
+    act('continue', () => call(`/${c._id}/continue`, 'POST', { days }));
+  };
+  const launchAgain = () => {
+    const reason = window.prompt(`Launch "${c.name}" again as a NEW Facebook campaign?\n\nOnly for an ad that was deleted, rejected or never ran. `
+      + '(Stopped because Facebook funds ran out? Cancel and use "Continue same campaign".)\n\nThe old campaign is switched off; its leads and spend stay here. Reason:', 'Ad did not run');
+    if (reason === null) return;
+    const days = window.prompt('Run the new campaign for how many days from today?', String(Math.max(1, Math.ceil((new Date(c.endDate).getTime() - Date.now()) / 86400000)) || 7));
+    if (days === null) return;
+    act('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason, days: Number(days) || 0 }));
+  };
   const btn = 'flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50';
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -215,16 +235,15 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
           {['live', 'paused'].includes(c.status) && (
             <button type="button" className={btn} disabled={!!busy} onClick={() => act('end', () => call(`/${c._id}/end`, 'POST'), `End "${c.name}"? The ad stops for good.`)}><Square className="h-3.5 w-3.5" /> End</button>
           )}
-          {c.meta?.campaignId && <button type="button" className={btn} disabled={!!busy} onClick={() => act('sync', () => call(`/${c._id}/sync`, 'POST'))}><RefreshCw className="h-3.5 w-3.5" /> {busy === 'sync' ? 'Updating…' : 'Update spend'}</button>}
           {['live', 'paused'].includes(c.status) && (
             <button type="button" className={btn} disabled={!!busy} onClick={() => act('ai', () => call(`/${c._id}`, 'PATCH', { autoAiCall: !c.autoAiCall }))}>{c.autoAiCall ? 'Turn AI call off' : 'Turn AI call on'}</button>
           )}
-          {!c.meta?.campaignId && (
+          {!launched && (
             <button type="button" className={`${btn} text-red-700`} disabled={!!busy} onClick={() => act('del', () => call(`/${c._id}`, 'DELETE'), `Delete "${c.name}"?`)}><Trash2 className="h-3.5 w-3.5" /></button>
           )}
         </div>
       </div>
-      {c.meta?.campaignId && (
+      {launched && (
         <div className="mt-3 grid grid-cols-3 gap-2 text-center sm:grid-cols-6">
           {[
             ['Spent', rupees(spend)],
@@ -242,11 +261,51 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
         </div>
       )}
       {c.meta?.campaignId && (
-        <p className="mt-2 text-[11px] text-slate-500">
-          Facebook: {(c.meta.impressions || 0).toLocaleString('en-IN')} views · {(c.meta.clicks || 0).toLocaleString('en-IN')} clicks
-          {c.meta.syncedAt ? ` · updated ${new Date(c.meta.syncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
-          {c.lastLeadAt ? ` · last lead ${dayText(c.lastLeadAt)}` : ''} · leads are in Builder contacts, tagged "Facebook ad: {c.name}"
+        <p className="mt-2 text-sm text-slate-700">
+          <b>Facebook/Instagram:</b>{' '}
+          {c.links?.meta ? <a href={c.links.meta} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">campaign {c.meta.campaignId}</a> : `campaign ${c.meta.campaignId}`}
+          {c.meta.formId ? ` · form ${c.meta.formId}` : ''} · spend {rupees(c.meta.spend)} · shown {(c.meta.impressions || 0).toLocaleString('en-IN')} · clicks {(c.meta.clicks || 0).toLocaleString('en-IN')} · leads {c.meta.leads || 0}
         </p>
+      )}
+      {launched && (
+        <p className="mt-1 text-[11px] text-slate-500">
+          {c.meta?.syncedAt ? `Updated ${new Date(c.meta.syncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : 'Not updated yet'}
+          {c.lastLeadAt ? ` · last lead ${dayText(c.lastLeadAt)}` : ''}
+          {c.history?.length ? ` · launched ${c.history.length + (c.meta?.campaignId ? 1 : 0)} times (spend includes earlier campaigns)` : ''}
+          {' '}· leads are in Builder contacts, tagged "Facebook ad: {c.name}"
+        </p>
+      )}
+      {launched && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          {c.meta?.campaignId && ['live', 'paused', 'ended'].includes(c.status) && (
+            <button type="button" disabled={!!busy} onClick={continueSame} className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50">
+              {busy === 'continue' ? 'Continuing…' : 'Continue same campaign'}
+            </button>
+          )}
+          {c.links?.metaBilling && (
+            <a href={c.links.metaBilling} target="_blank" rel="noreferrer" title="Billing & payments of HomeFeet's ad account" className="flex items-center gap-1 rounded-lg border border-blue-300 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+              <ExternalLink className="h-3.5 w-3.5" /> Add funds on Facebook
+            </a>
+          )}
+          <button type="button" disabled={!!busy} onClick={launchAgain} className="rounded-lg border border-green-300 px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50 disabled:opacity-50">
+            {busy === 'relaunch' ? 'Launching…' : 'Launch again (new campaign)'}
+          </button>
+          {c.links?.meta && (
+            <a href={c.links.meta} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-lg border border-blue-300 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+              <ExternalLink className="h-3.5 w-3.5" /> Open in Facebook Ads Manager
+            </a>
+          )}
+          {c.links?.metaAd && (
+            <a href={c.links.metaAd} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
+              <ExternalLink className="h-3.5 w-3.5" /> See the ad
+            </a>
+          )}
+          {c.meta?.campaignId && (
+            <button type="button" disabled={!!busy} onClick={() => act('sync', () => call(`/${c._id}/sync`, 'POST'))} className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+              <RefreshCw className={`h-3.5 w-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} /> Sync results
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

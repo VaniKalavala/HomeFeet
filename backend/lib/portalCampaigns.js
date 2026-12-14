@@ -165,7 +165,7 @@ const creds = () => {
 const launchPortalCampaign = async (id) => {
   const campaign = await PortalCampaign.findById(id);
   if (!campaign) throw httpError('Campaign not found.', 404);
-  if (['live', 'paused'].includes(campaign.status)) throw httpError('This campaign is already launched.');
+  if (['live', 'paused'].includes(campaign.status) || campaign.meta?.campaignId) throw httpError('This campaign is already launched. Use "Launch again (new campaign)".');
   readInput(campaign.toObject()); // the end date may have passed since it was saved
   const c = creds();
   const made = {};
@@ -180,6 +180,46 @@ const launchPortalCampaign = async (id) => {
     await campaign.save();
     throw httpError(`Facebook did not start the campaign: ${err.message}`, 422);
   }
+};
+
+// Same Facebook campaign, ad and form, running again (after the Facebook
+// balance ran out, or it ended / was ended): new end date, switched back on.
+const continuePortalCampaign = async (id, days) => {
+  const campaign = await PortalCampaign.findById(id);
+  if (!campaign) throw httpError('Campaign not found.', 404);
+  if (!campaign.meta?.campaignId) throw httpError('This campaign is not launched.');
+  const n = Math.round(Number(days) || 0);
+  if (n < 1 || n > 365) throw httpError('Enter 1 to 365 days.');
+  const from = Math.max(Date.now(), new Date(campaign.endDate).getTime());
+  const endDate = new Date(from + n * DAY);
+  await metaAds.extendMetaCampaign(creds(), campaign.meta, endDate)
+    .catch((err) => { throw httpError(`Facebook did not continue the campaign: ${err.message}`, 422); });
+  campaign.set({ endDate, status: 'live', statusNote: '' });
+  await campaign.save();
+  return campaign;
+};
+
+// A new Facebook campaign (new ad and form) for the same HomeFeet campaign:
+// for an ad that was deleted, rejected or never ran. The old one is switched
+// off and kept in history (its spend stays in the report).
+const relaunchPortalCampaign = async (id, { reason = '', days } = {}) => {
+  const campaign = await PortalCampaign.findById(id);
+  if (!campaign) throw httpError('Campaign not found.', 404);
+  const c = creds();
+  if (campaign.meta?.campaignId) {
+    await metaAds.setMetaStatus(c, campaign.meta.campaignId, false).catch(() => {});
+    // Final numbers of the old Facebook campaign before it moves to history.
+    const r = await metaAds.metaResults(c, campaign.meta.campaignId).catch(() => null);
+    if (r) campaign.set({ 'meta.spend': r.spend, 'meta.impressions': r.impressions, 'meta.clicks': r.clicks, 'meta.leads': r.leads });
+    const old = campaign.meta.toObject ? campaign.meta.toObject() : campaign.meta;
+    campaign.history = [{ at: new Date(), reason: String(reason || 'Launched again').slice(0, 300), meta: old }, ...(campaign.history || [])].slice(0, 20);
+  }
+  const n = Math.round(Number(days) || 0);
+  const start = new Date();
+  const runDays = n >= 1 ? n : Math.max(1, Math.ceil((new Date(campaign.endDate).getTime() - Date.now()) / DAY));
+  campaign.set({ meta: {}, status: 'draft', statusNote: '', startDate: start, endDate: new Date(start.getTime() + runDays * DAY) });
+  await campaign.save();
+  return launchPortalCampaign(campaign._id);
 };
 
 const setPortalStatus = async (id, action) => {
@@ -251,23 +291,36 @@ const listPortalCampaigns = async () => {
     syncPortalResults(c).catch((err) => console.error('[portal campaign sync]', err.message))));
   list = await PortalCampaign.find().sort({ createdAt: -1 }).limit(100).lean();
   const f = await funnel(list.map((c) => c._id));
-  return list.map((c) => ({ ...c, funnel: f[String(c._id)] || { leads: 0, demos: 0, interested: 0, signedUp: 0 } }));
+  const act = String(metaManaged().adAccountId || '').replace(/^act_/, '');
+  return list.map((c) => {
+    // Facebook pages for the admin (same as the project ad cards).
+    const links = {};
+    if (c.meta?.campaignId) {
+      links.meta = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?${new URLSearchParams({ ...(act ? { act } : {}), selected_campaign_ids: c.meta.campaignId })}`;
+      if (c.meta.adId) links.metaAd = `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ ...(act ? { act } : {}), selected_ad_ids: c.meta.adId })}`;
+    }
+    if (act) links.metaBilling = `https://business.facebook.com/billing_hub/payment_settings/?asset_id=${act}`;
+    return { ...c, links, totalSpend: totalSpend(c), funnel: f[String(c._id)] || { leads: 0, demos: 0, interested: 0, signedUp: 0 } };
+  });
 };
+
+// Current Facebook campaign + earlier ones (Launch again).
+const totalSpend = (c) => (c.meta?.spend || 0) + (c.history || []).reduce((t, h) => t + (h.meta?.spend || 0), 0);
 
 const deletePortalCampaign = async (id) => {
   const c = await PortalCampaign.findById(id);
   if (!c) throw httpError('Campaign not found.', 404);
   if (['live', 'paused'].includes(c.status)) throw httpError('End the campaign first.');
-  if (c.meta?.campaignId) throw httpError('A launched campaign stays in the report. It cannot be deleted.');
+  if (c.meta?.campaignId || (c.history || []).length) throw httpError('A launched campaign stays in the report. It cannot be deleted.');
   await c.deleteOne();
 };
 
 // ---------- Leads ----------
 const findPortalCampaign = async ({ formId, adId, campaignId } = {}) => {
   const or = [];
-  if (formId) or.push({ 'meta.formId': String(formId) });
-  if (adId) or.push({ 'meta.adId': String(adId) });
-  if (campaignId) or.push({ 'meta.campaignId': String(campaignId) });
+  if (formId) or.push({ 'meta.formId': String(formId) }, { 'history.meta.formId': String(formId) });
+  if (adId) or.push({ 'meta.adId': String(adId) }, { 'history.meta.adId': String(adId) });
+  if (campaignId) or.push({ 'meta.campaignId': String(campaignId) }, { 'history.meta.campaignId': String(campaignId) });
   return or.length ? PortalCampaign.findOne({ $or: or }) : null;
 };
 
@@ -333,7 +386,7 @@ const savePortalLead = async (campaign, lead, leadgenId) => {
 
 // Report rows (lib/campaignReport.js).
 const reportRows = async ({ from, to } = {}) => {
-  const list = await PortalCampaign.find({ status: { $ne: 'draft' }, 'meta.campaignId': { $ne: '' } }).lean();
+  const list = await PortalCampaign.find({ $or: [{ 'meta.campaignId': { $nin: ['', null] } }, { 'history.0': { $exists: true } }] }).lean();
   if (!list.length) return [];
   const f = await funnel(list.map((c) => c._id), { from, to });
   return list.map((c) => {
@@ -343,7 +396,7 @@ const reportRows = async ({ from, to } = {}) => {
 };
 
 module.exports = {
-  createPortalCampaign, updatePortalCampaign, launchPortalCampaign, setPortalStatus, syncPortalResults,
+  createPortalCampaign, updatePortalCampaign, launchPortalCampaign, continuePortalCampaign, relaunchPortalCampaign, setPortalStatus, syncPortalResults, totalSpend,
   listPortalCampaigns, deletePortalCampaign, findPortalCampaign, savePortalLead, reportRows, leadFormQuestions,
   PROJECT_OPTIONS, NEED_OPTIONS
 };

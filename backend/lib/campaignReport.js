@@ -132,7 +132,7 @@ const buildReport = async ({ from = null, to = null } = {}) => {
       startDate: c.startDate || c.launchedAt || null,
       endDate: c.endDate || null,
       paid: null,
-      spent: Math.round(c.meta?.spend || 0),
+      spent: Math.round(require('./portalCampaigns').totalSpend(c)),
       spentSource: 'meta_google',
       leads: x.leads,
       visits: x.demos,

@@ -34,6 +34,9 @@ const portalCampaignSchema = new mongoose.Schema({
     leads: { type: Number, default: 0 },
     syncedAt: { type: Date, default: null }
   },
+  // Earlier Facebook campaigns of this one ("Launch again (new campaign)"): leads of
+  // their forms still arrive here, and their spend stays in the totals.
+  history: { type: [{ _id: false, at: Date, reason: String, meta: { campaignId: String, adSetId: String, adId: String, formId: String, spend: Number, impressions: Number, clicks: Number, leads: Number } }], default: [] },
   leadCount: { type: Number, default: 0 },
   lastLeadAt: { type: Date, default: null }
 }, { timestamps: true });

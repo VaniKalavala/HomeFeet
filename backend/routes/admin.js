@@ -1032,6 +1032,12 @@ router.post('/portal-campaigns/:id/sync', isAdmin, async (req, res) => {
     res.json({ campaign: await portal.syncPortalResults(c, { force: true }) });
   } catch (err) { portalSend(res, err); }
 });
+router.post('/portal-campaigns/:id/continue', isAdmin, async (req, res) => {
+  try { res.json({ campaign: await require('../lib/portalCampaigns').continuePortalCampaign(req.params.id, req.body?.days) }); } catch (err) { portalSend(res, err); }
+});
+router.post('/portal-campaigns/:id/relaunch', isAdmin, async (req, res) => {
+  try { res.json({ campaign: await require('../lib/portalCampaigns').relaunchPortalCampaign(req.params.id, req.body || {}) }); } catch (err) { portalSend(res, err); }
+});
 router.post('/portal-campaigns/:id/:action', isAdmin, async (req, res) => {
   if (!['pause', 'resume', 'end'].includes(req.params.action)) return res.status(404).json({ error: 'Not found' });
   try { res.json({ campaign: await require('../lib/portalCampaigns').setPortalStatus(req.params.id, req.params.action) }); } catch (err) { portalSend(res, err); }
