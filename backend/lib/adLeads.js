@@ -5,7 +5,7 @@ const AdCampaign = require('../models/AdCampaign');
 const AdConnection = require('../models/AdConnection');
 const MarketingLead = require('../models/MarketingLead');
 const { fetchMetaLead } = require('./metaAds');
-const { metaManaged, env } = require('./adsConfig');
+const { metaManaged, portalManaged, env } = require('./adsConfig');
 const { decrypt } = require('./adCrypto');
 
 const normalizePhone = (value) => {
@@ -70,7 +70,7 @@ const ingestMetaLead = async ({ leadgen_id: leadgenId, form_id: formId, ad_id: a
   const portal = require('./portalCampaigns');
   let portalCampaign = await portal.findPortalCampaign({ formId, adId });
   if (portalCampaign) {
-    const lead = await fetchMetaLead(String(leadgenId), metaManaged().token);
+    const lead = await fetchMetaLead(String(leadgenId), portalManaged().token);
     const r = await portal.savePortalLead(portalCampaign, lead, leadgenId);
     return { saved: Boolean(r.contact), portalCampaignId: String(portalCampaign._id) };
   }
@@ -80,7 +80,16 @@ const ingestMetaLead = async ({ leadgen_id: leadgenId, form_id: formId, ad_id: a
   // Without a campaign we cannot pick a token for an own-account page; try HomeFeet's.
   const token = campaign ? await metaTokenFor(campaign) : metaManaged().token;
   if (!token) return { saved: false, reason: 'no Meta token on the server' };
-  const lead = await fetchMetaLead(String(leadgenId), token);
+  let lead;
+  try {
+    lead = await fetchMetaLead(String(leadgenId), token);
+  } catch (err) {
+    // A lead from HomeFeet's own builder ads on a separate Page (META_PORTAL_*)
+    // needs that Page's token.
+    const pt = portalManaged().token;
+    if (campaign || !pt || pt === token) throw err;
+    lead = await fetchMetaLead(String(leadgenId), pt);
+  }
   if (!campaign && lead.campaign_id) campaign = await AdCampaign.findOne({ $or: [{ 'meta.campaignId': String(lead.campaign_id) }, { 'history.meta.campaignId': String(lead.campaign_id) }] });
   if (!campaign && lead.campaign_id && (portalCampaign = await portal.findPortalCampaign({ campaignId: lead.campaign_id }))) {
     const r = await portal.savePortalLead(portalCampaign, lead, leadgenId);

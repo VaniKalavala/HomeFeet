@@ -458,6 +458,39 @@ type MetaCheck = {
   token?: { valid?: boolean; app?: string; appId?: string; type?: string; expires?: string; scopes?: string[]; error?: string };
   adAccounts: { id: string; name: string; status: number; currency: string }[]; adAccountsError?: string;
   pages: { id: string; name: string; instagramId: string }[]; pagesError?: string;
+  portal?: MetaCheck;
+};
+
+const CheckResult: React.FC<{ r: MetaCheck; names: { account: string; page: string; instagram: string; ok: string } }> = ({ r, names }) => {
+  const mark = (match: boolean) => (match ? 'bg-green-100 font-bold text-green-800' : '');
+  return (
+        <div className="mt-3 space-y-2 text-xs">
+          {r.ok
+            ? <p className="rounded bg-green-50 px-3 py-2 font-semibold text-green-800">✓ All good. {names.ok}</p>
+            : <ul className="space-y-1 rounded bg-red-50 px-3 py-2 text-red-800">{r.problems.map((p) => <li key={p}>✕ {p}</li>)}</ul>}
+          <p><b>On Render now:</b> {names.account} = <code>{r.configured.adAccountId || '(empty)'}</code> · {names.page} = <code>{r.configured.pageId || '(empty)'}</code>{r.configured.instagramId ? <> · {names.instagram} = <code>{r.configured.instagramId}</code></> : null}</p>
+          <p><b>Token used:</b> {r.tokenSource}{r.token && !r.token.error ? ` · app ${r.token.app || r.token.appId} · ${r.token.type} · expires ${r.token.expires}` : ''}</p>
+          {r.token?.scopes && <p className="text-slate-500">Permissions: {r.token.scopes.join(', ') || 'none'}</p>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <p className="font-bold">Ad accounts this token can use → put the id in {names.account}</p>
+              {r.adAccountsError && <p className="text-red-700">{r.adAccountsError}</p>}
+              {r.adAccounts.length === 0 && !r.adAccountsError && <p className="text-slate-500">None. Assign the ad account to the system user (Full control) and generate a new token.</p>}
+              {r.adAccounts.map((a) => (
+                <p key={a.id} className={`rounded px-1 ${mark(a.id === r.configured.adAccountId)}`}><code>{a.id}</code> · {a.name} · {a.currency}{a.status !== 1 ? ' · not active' : ''}</p>
+              ))}
+            </div>
+            <div>
+              <p className="font-bold">Pages this token can use → put the id in {names.page}</p>
+              {r.pagesError && <p className="text-red-700">{r.pagesError}</p>}
+              {r.pages.length === 0 && !r.pagesError && <p className="text-slate-500">None. Assign the Page to the system user (Full control) and generate a new token.</p>}
+              {r.pages.map((p) => (
+                <p key={p.id} className={`rounded px-1 ${mark(p.id === r.configured.pageId)}`}><code>{p.id}</code> · {p.name}{p.instagramId ? ` · Instagram ${p.instagramId}` : ''}</p>
+              ))}
+            </div>
+          </div>
+        </div>
+  );
 };
 
 // "Check Facebook settings": what Render holds vs what the token can use.
@@ -469,7 +502,6 @@ const MetaCheckPanel: React.FC = () => {
     setBusy(true); setError('');
     try { setResult(await call('/meta-check')); } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   };
-  const mark = (match: boolean) => (match ? 'bg-green-100 font-bold text-green-800' : '');
   return (
     <div className="mt-3 border-t border-slate-200 pt-3">
       <button type="button" disabled={busy} onClick={run} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
@@ -477,32 +509,18 @@ const MetaCheckPanel: React.FC = () => {
       </button>
       {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
       {result && (
-        <div className="mt-3 space-y-2 text-xs">
-          {result.ok
-            ? <p className="rounded bg-green-50 px-3 py-2 font-semibold text-green-800">✓ All good. HomeFeet can launch Facebook/Instagram ads.</p>
-            : <ul className="space-y-1 rounded bg-red-50 px-3 py-2 text-red-800">{result.problems.map((p) => <li key={p}>✕ {p}</li>)}</ul>}
-          <p><b>On Render now:</b> META_ADS_ACCOUNT_ID = <code>{result.configured.adAccountId || '(empty)'}</code> · META_ADS_PAGE_ID = <code>{result.configured.pageId || '(empty)'}</code>{result.configured.instagramId ? <> · META_ADS_INSTAGRAM_ID = <code>{result.configured.instagramId}</code></> : null}</p>
-          <p><b>Token used:</b> {result.tokenSource}{result.token && !result.token.error ? ` · app ${result.token.app || result.token.appId} · ${result.token.type} · expires ${result.token.expires}` : ''}</p>
-          {result.token?.scopes && <p className="text-slate-500">Permissions: {result.token.scopes.join(', ') || 'none'}</p>}
-          <div className="grid gap-3 md:grid-cols-2">
-            <div>
-              <p className="font-bold">Ad accounts this token can use → put the id in META_ADS_ACCOUNT_ID</p>
-              {result.adAccountsError && <p className="text-red-700">{result.adAccountsError}</p>}
-              {result.adAccounts.length === 0 && !result.adAccountsError && <p className="text-slate-500">None. Assign the ad account to the system user (Full control) and generate a new token.</p>}
-              {result.adAccounts.map((a) => (
-                <p key={a.id} className={`rounded px-1 ${mark(a.id === result.configured.adAccountId)}`}><code>{a.id}</code> · {a.name} · {a.currency}{a.status !== 1 ? ' · not active' : ''}</p>
-              ))}
-            </div>
-            <div>
-              <p className="font-bold">Pages this token can use → put the id in META_ADS_PAGE_ID</p>
-              {result.pagesError && <p className="text-red-700">{result.pagesError}</p>}
-              {result.pages.length === 0 && !result.pagesError && <p className="text-slate-500">None. Assign the Page to the system user (Full control) and generate a new token.</p>}
-              {result.pages.map((p) => (
-                <p key={p.id} className={`rounded px-1 ${mark(p.id === result.configured.pageId)}`}><code>{p.id}</code> · {p.name}{p.instagramId ? ` · Instagram ${p.instagramId}` : ''}</p>
-              ))}
-            </div>
+        <div className="mt-3 space-y-4">
+          <div>
+            {result.portal && <p className="mb-1 text-sm font-bold text-slate-900">Builders' project ads (META_ADS_*)</p>}
+            <CheckResult r={result} names={{ account: 'META_ADS_ACCOUNT_ID', page: 'META_ADS_PAGE_ID', instagram: 'META_ADS_INSTAGRAM_ID', ok: 'HomeFeet can launch Facebook/Instagram ads.' }} />
           </div>
-          <p className="text-slate-500">Green = the id Render has now. Change values in Render → homefeet → Environment, save, wait 3 minutes and check again.</p>
+          {result.portal && (
+            <div className="border-t border-slate-200 pt-3">
+              <p className="mb-1 text-sm font-bold text-slate-900">Promote HomeFeet to builders (META_PORTAL_*)</p>
+              <CheckResult r={result.portal} names={{ account: 'META_PORTAL_ADS_ACCOUNT_ID', page: 'META_PORTAL_PAGE_ID', instagram: 'META_PORTAL_INSTAGRAM_ID', ok: "HomeFeet's own builder ads can launch." }} />
+            </div>
+          )}
+          <p className="text-xs text-slate-500">Green = the id Render has now. Change values in Render → homefeet → Environment, save, wait 3 minutes and check again. Not set META_PORTAL_*? HomeFeet's own builder ads use META_ADS_*.</p>
         </div>
       )}
     </div>

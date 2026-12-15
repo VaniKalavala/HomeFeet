@@ -39,6 +39,21 @@ const metaManaged = () => ({
   instagramId: env('META_ADS_INSTAGRAM_ID'),
   token: env('META_ADS_ACCESS_TOKEN') || env('WHATSAPP_ACCESS_TOKEN')
 });
+// HomeFeet's own "Promote HomeFeet to builders" ads can run on a separate ad
+// account / Page (META_PORTAL_*). Anything not set falls back to META_ADS_*.
+const PORTAL_ENV = ['META_PORTAL_ADS_ACCOUNT_ID', 'META_PORTAL_PAGE_ID', 'META_PORTAL_INSTAGRAM_ID', 'META_PORTAL_ACCESS_TOKEN'];
+const portalSeparate = () => PORTAL_ENV.some((k) => env(k));
+const portalManaged = () => {
+  const m = metaManaged();
+  const pageId = env('META_PORTAL_PAGE_ID') || m.pageId;
+  return {
+    adAccountId: env('META_PORTAL_ADS_ACCOUNT_ID').replace(/^act_/, '') || m.adAccountId,
+    pageId,
+    // The Instagram account belongs to a Page: only reuse it with the same Page.
+    instagramId: env('META_PORTAL_INSTAGRAM_ID') || (pageId === m.pageId ? m.instagramId : ''),
+    token: env('META_PORTAL_ACCESS_TOKEN') || m.token
+  };
+};
 const googleManaged = () => ({
   developerToken: env('GOOGLE_ADS_DEVELOPER_TOKEN'),
   clientId: env('GOOGLE_ADS_CLIENT_ID'),
@@ -71,6 +86,6 @@ const META_API = () => `https://graph.facebook.com/${env('META_GRAPH_VERSION', '
 const GOOGLE_ADS_API = () => `https://googleads.googleapis.com/${env('GOOGLE_ADS_API_VERSION', 'v20')}`;
 
 module.exports = {
-  env, SITE, API_ORIGIN, pricing, quote, metaManaged, googleManaged, readiness, META_API, GOOGLE_ADS_API,
+  env, SITE, API_ORIGIN, pricing, quote, metaManaged, portalManaged, portalSeparate, googleManaged, readiness, META_API, GOOGLE_ADS_API,
   privacyUrl: () => env('PRIVACY_POLICY_URL', `${SITE()}/privacy-policy`)
 };

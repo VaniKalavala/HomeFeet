@@ -1062,7 +1062,19 @@ router.get('/ad-campaigns/meta-check', isAdmin, async (_req, res) => {
     const { metaDiagnostics } = require('../lib/metaAds');
     const m = metaManaged();
     const tokenSource = env('META_ADS_ACCESS_TOKEN') ? 'META_ADS_ACCESS_TOKEN' : (env('WHATSAPP_ACCESS_TOKEN') ? 'WHATSAPP_ACCESS_TOKEN (no ads token set)' : 'none');
-    res.json(await metaDiagnostics(m, { appId: env('META_APP_ID'), appSecret: env('META_APP_SECRET'), tokenSource }));
+    const out = await metaDiagnostics(m, { appId: env('META_APP_ID'), appSecret: env('META_APP_SECRET'), tokenSource });
+    // "Promote HomeFeet to builders" on its own account / Page (META_PORTAL_*).
+    const { portalManaged, portalSeparate } = require('../lib/adsConfig');
+    if (portalSeparate()) {
+      const rename = (t) => String(t).replace(/META_ADS_ACCOUNT_ID/g, 'META_PORTAL_ADS_ACCOUNT_ID').replace(/META_ADS_PAGE_ID/g, 'META_PORTAL_PAGE_ID').replace(/META_ADS_ACCESS_TOKEN/g, 'META_PORTAL_ACCESS_TOKEN');
+      const p = await metaDiagnostics(portalManaged(), {
+        appId: env('META_APP_ID'), appSecret: env('META_APP_SECRET'),
+        tokenSource: env('META_PORTAL_ACCESS_TOKEN') ? 'META_PORTAL_ACCESS_TOKEN' : `${tokenSource} (same token as project ads)`
+      });
+      p.problems = (p.problems || []).map(rename);
+      out.portal = p;
+    }
+    res.json(out);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

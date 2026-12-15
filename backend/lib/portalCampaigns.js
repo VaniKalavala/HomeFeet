@@ -6,7 +6,7 @@
 const PortalCampaign = require('../models/PortalCampaign');
 const BuilderContact = require('../models/BuilderContact');
 const metaAds = require('./metaAds');
-const { metaManaged, privacyUrl, SITE } = require('./adsConfig');
+const { portalManaged, privacyUrl, SITE } = require('./adsConfig');
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
 const DAY = 86400000;
@@ -156,8 +156,9 @@ const launchOnMeta = async (creds, campaign, made) => {
 };
 
 const creds = () => {
-  const c = metaManaged();
-  if (!c.token || !c.adAccountId || !c.pageId) throw httpError('HomeFeet\'s Facebook ad account is not set up on the server (META_ADS_ACCOUNT_ID, META_ADS_PAGE_ID, META_ADS_ACCESS_TOKEN).', 422);
+  // META_PORTAL_* on Render if set, else the same account as project ads (META_ADS_*).
+  const c = portalManaged();
+  if (!c.token || !c.adAccountId || !c.pageId) throw httpError('HomeFeet\'s Facebook ad account is not set up on the server (META_PORTAL_ADS_ACCOUNT_ID / META_PORTAL_PAGE_ID, or META_ADS_ACCOUNT_ID, META_ADS_PAGE_ID, META_ADS_ACCESS_TOKEN).', 422);
   return c;
 };
 
@@ -305,7 +306,7 @@ const listPortalCampaigns = async () => {
     syncPortalResults(c).catch((err) => console.error('[portal campaign sync]', err.message))));
   list = await PortalCampaign.find().sort({ createdAt: -1 }).limit(100).lean();
   const f = await funnel(list.map((c) => c._id));
-  const act = String(metaManaged().adAccountId || '').replace(/^act_/, '');
+  const act = String(portalManaged().adAccountId || '').replace(/^act_/, '');
   return list.map((c) => {
     // Facebook pages for the admin (same as the project ad cards).
     const links = {};

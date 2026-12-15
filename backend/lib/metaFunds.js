@@ -2,7 +2,7 @@
 // account to keep the live HomeFeet-account campaigns running? Meta has no
 // API to add funds, so this only reads and warns; the admin tops up on Meta.
 const AdCampaign = require('../models/AdCampaign');
-const { metaManaged, env } = require('./adsConfig');
+const { metaManaged, portalManaged, env } = require('./adsConfig');
 const metaAds = require('./metaAds');
 const User = require('../models/User');
 
@@ -57,8 +57,9 @@ const fundsSummary = async (now = new Date()) => {
       const daysLeft = c.endDate ? Math.max(0, Math.ceil((new Date(c.endDate) - now) / DAY)) : 0;
       return { id: String(c._id), projectName: c.projectName, perDay, daysLeft, needed: perDay * daysLeft, endDate: c.endDate };
     });
-  // HomeFeet's own campaigns for builders run on the same account.
-  const portal = await require('../models/PortalCampaign').find({ status: 'live', 'meta.campaignId': { $ne: '' } }).select('name dailyBudget endDate').lean().catch(() => []);
+  // HomeFeet's own campaigns for builders, when they run on this same account.
+  const sameAccount = portalManaged().adAccountId === metaManaged().adAccountId;
+  const portal = !sameAccount ? [] : await require('../models/PortalCampaign').find({ status: 'live', 'meta.campaignId': { $ne: '' } }).select('name dailyBudget endDate').lean().catch(() => []);
   for (const c of portal) {
     const daysLeft = c.endDate ? Math.max(0, Math.ceil((new Date(c.endDate) - now) / DAY)) : 0;
     live.push({ id: `portal:${c._id}`, projectName: `HomeFeet for builders: ${c.name}`, perDay: c.dailyBudget, daysLeft, needed: c.dailyBudget * daysLeft, endDate: c.endDate });
