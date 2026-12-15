@@ -12,7 +12,9 @@ type PortalCampaign = {
   _id: string; name: string; cities: string[]; dailyBudget: number; startDate: string; endDate: string;
   headline: string; primaryText: string; description: string; mediaType: 'image' | 'video'; imageUrl: string; videoUrl: string;
   autoAiCall: boolean; status: 'draft' | 'live' | 'paused' | 'ended' | 'failed'; statusNote?: string; launchedAt?: string;
-  meta?: { campaignId?: string; formId?: string; adId?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string };
+  metaPage?: { id?: string; name?: string; instagramId?: string };
+  defaultPageId?: string;
+  meta?: { pageId?: string; campaignId?: string; formId?: string; adId?: string; spend?: number; impressions?: number; clicks?: number; leads?: number; syncedAt?: string };
   history?: { at?: string; reason?: string; meta?: { campaignId?: string } }[];
   links?: { meta?: string; metaAd?: string; metaBilling?: string };
   totalSpend?: number;
@@ -209,6 +211,14 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
     if (days === null) return;
     act('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason, days: Number(days) || 0 }));
   };
+  const setPage = () => {
+    const input = window.prompt('Facebook Page for this campaign - Page link or Page ID\n(e.g. https://www.facebook.com/HomeFeet.in or 1235544666302575).\n\nHomeFeet\'s Facebook token must be able to use the Page (assigned to the system user).', c.metaPage?.id || '');
+    if (input && input.trim()) act('page', () => call(`/${c._id}/page`, 'POST', { input: input.trim() }));
+  };
+  const clearPage = () => act('page', () => call(`/${c._id}/page`, 'POST', { input: '' }), 'Use HomeFeet\'s default Page (from Render) for this campaign?');
+  // Page the next launch uses vs the Page the running Facebook campaign was made on.
+  const nextPageId = c.metaPage?.id || c.defaultPageId || '';
+  const pageChanged = Boolean(c.meta?.campaignId && c.meta?.pageId && nextPageId && c.meta.pageId !== nextPageId);
   const btn = 'flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50';
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -223,10 +233,29 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
           <p className="text-xs text-slate-600">{c.cities.join(', ')} · {rupees(c.dailyBudget)}/day · {dayText(c.startDate)} – {dayText(c.endDate)}</p>
           {c.statusNote && <p className="mt-1 text-xs text-red-700">{c.statusNote}</p>}
         </div>
+        <div className="order-last w-full rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <b>Facebook Page:</b>
+            {c.metaPage?.id
+              ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700">{c.metaPage.name || c.metaPage.id}{c.metaPage.instagramId ? ' + Instagram' : ''}</span>
+              : <span className="text-slate-500">HomeFeet's default Page{c.defaultPageId ? ` (${c.defaultPageId})` : ''}</span>}
+            <button type="button" disabled={!!busy} onClick={setPage} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">
+              {busy === 'page' ? 'Checking…' : c.metaPage?.id ? 'Change Page' : '+ Choose Page'}
+            </button>
+            {c.metaPage?.id && <button type="button" disabled={!!busy} onClick={clearPage} className="font-semibold text-slate-500 hover:underline disabled:opacity-50">Use default</button>}
+          </div>
+          <p className="mt-0.5 text-slate-500">
+            {pageChanged
+              ? 'The running ad was made on another Page. Facebook cannot move it: use "Launch again (new campaign)" to run under this Page.'
+              : c.meta?.campaignId
+                ? `The ad runs under this Page${c.meta?.pageId ? '' : ' (Page used at launch not recorded)'}. A new Page applies on "Launch again".`
+                : 'The ad and its lead form will be made on this Page when you launch.'}
+          </p>
+        </div>
         <div className="flex flex-wrap gap-1.5">
           {['draft', 'failed', 'ended'].includes(c.status) && !c.meta?.campaignId && (
             <button type="button" className={`${btn} border-teal-600 text-teal-700`} disabled={!!busy}
-              onClick={() => act('launch', () => call(`/${c._id}/launch`, 'POST'), `Launch "${c.name}" now on HomeFeet's Facebook Page?`)}>
+              onClick={() => act('launch', () => call(`/${c._id}/launch`, 'POST'), `Launch "${c.name}" now on ${c.metaPage?.name || "HomeFeet's default Facebook Page"}?`)}>
               <Rocket className="h-3.5 w-3.5" /> {busy === 'launch' ? 'Launching…' : c.status === 'failed' ? 'Try again' : 'Launch'}
             </button>
           )}

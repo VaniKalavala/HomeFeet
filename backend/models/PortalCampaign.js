@@ -21,7 +21,14 @@ const portalCampaignSchema = new mongoose.Schema({
   statusNote: { type: String, default: '' },
   launchedAt: { type: Date, default: null },
   createdBy: { type: String, default: '' },
+  // Facebook Page the ad runs under (empty = HomeFeet's default Page from Render).
+  metaPage: {
+    id: { type: String, default: '' },
+    name: { type: String, default: '' },
+    instagramId: { type: String, default: '' }
+  },
   meta: {
+    pageId: { type: String, default: '' }, // Page this Facebook campaign was made on
     campaignId: { type: String, default: '', index: true },
     adSetId: { type: String, default: '' },
     adId: { type: String, default: '', index: true },
@@ -36,7 +43,7 @@ const portalCampaignSchema = new mongoose.Schema({
   },
   // Earlier Facebook campaigns of this one ("Launch again (new campaign)"): leads of
   // their forms still arrive here, and their spend stays in the totals.
-  history: { type: [{ _id: false, at: Date, reason: String, meta: { campaignId: String, adSetId: String, adId: String, formId: String, spend: Number, impressions: Number, clicks: Number, leads: Number } }], default: [] },
+  history: { type: [{ _id: false, at: Date, reason: String, meta: { pageId: String, campaignId: String, adSetId: String, adId: String, formId: String, spend: Number, impressions: Number, clicks: Number, leads: Number } }], default: [] },
   leadCount: { type: Number, default: 0 },
   lastLeadAt: { type: Date, default: null }
 }, { timestamps: true });

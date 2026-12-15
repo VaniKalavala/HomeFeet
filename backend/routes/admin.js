@@ -1022,7 +1022,7 @@ router.delete('/portal-campaigns/:id', isAdmin, async (req, res) => {
   try { await require('../lib/portalCampaigns').deletePortalCampaign(req.params.id); res.json({ success: true }); } catch (err) { portalSend(res, err); }
 });
 router.post('/portal-campaigns/:id/launch', isAdmin, async (req, res) => {
-  try { res.json({ campaign: await require('../lib/portalCampaigns').launchPortalCampaign(req.params.id), message: 'The campaign is live on HomeFeet\'s Facebook Page. Leads appear in Builder contacts.' }); } catch (err) { portalSend(res, err); }
+  try { res.json({ campaign: await require('../lib/portalCampaigns').launchPortalCampaign(req.params.id), message: 'The campaign is live on Facebook. Leads appear in Builder contacts.' }); } catch (err) { portalSend(res, err); }
 });
 router.post('/portal-campaigns/:id/sync', isAdmin, async (req, res) => {
   try {
@@ -1034,6 +1034,10 @@ router.post('/portal-campaigns/:id/sync', isAdmin, async (req, res) => {
 });
 router.post('/portal-campaigns/:id/continue', isAdmin, async (req, res) => {
   try { res.json({ campaign: await require('../lib/portalCampaigns').continuePortalCampaign(req.params.id, req.body?.days) }); } catch (err) { portalSend(res, err); }
+});
+// Facebook Page for the campaign: { input: Page link or ID }; empty = HomeFeet's default Page.
+router.post('/portal-campaigns/:id/page', isAdmin, async (req, res) => {
+  try { res.json({ campaign: await require('../lib/portalCampaigns').setPortalPage(req.params.id, req.body?.input) }); } catch (err) { portalSend(res, err); }
 });
 router.post('/portal-campaigns/:id/relaunch', isAdmin, async (req, res) => {
   try { res.json({ campaign: await require('../lib/portalCampaigns').relaunchPortalCampaign(req.params.id, req.body || {}) }); } catch (err) { portalSend(res, err); }

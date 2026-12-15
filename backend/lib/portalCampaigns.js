@@ -155,9 +155,12 @@ const launchOnMeta = async (creds, campaign, made) => {
   return ids;
 };
 
-const creds = () => {
+const creds = (campaign) => {
   // META_PORTAL_* on Render if set, else the same account as project ads (META_ADS_*).
-  const c = portalManaged();
+  // A Page picked on the campaign card wins over the default Page.
+  const base = portalManaged();
+  const page = campaign?.metaPage;
+  const c = page?.id ? { ...base, pageId: page.id, instagramId: page.instagramId || '' } : base;
   if (!c.token || !c.adAccountId || !c.pageId) throw httpError('HomeFeet\'s Facebook ad account is not set up on the server (META_PORTAL_ADS_ACCOUNT_ID / META_PORTAL_PAGE_ID, or META_ADS_ACCOUNT_ID, META_ADS_PAGE_ID, META_ADS_ACCESS_TOKEN).', 422);
   return c;
 };
@@ -168,11 +171,11 @@ const launchPortalCampaign = async (id) => {
   if (!campaign) throw httpError('Campaign not found.', 404);
   if (['live', 'paused'].includes(campaign.status) || campaign.meta?.campaignId) throw httpError('This campaign is already launched. Use "Launch again (new campaign)".');
   readInput(campaign.toObject()); // the end date may have passed since it was saved
-  const c = creds();
+  const c = creds(campaign);
   const made = {};
   try {
     const ids = await launchOnMeta(c, campaign, made);
-    campaign.set({ status: 'live', statusNote: '', launchedAt: new Date(), meta: { ...campaign.meta?.toObject?.() || {}, ...ids } });
+    campaign.set({ status: 'live', statusNote: '', launchedAt: new Date(), meta: { ...campaign.meta?.toObject?.() || {}, ...ids, pageId: c.pageId } });
     await campaign.save();
     return campaign;
   } catch (err) {
@@ -193,6 +196,47 @@ const goneOnFacebook = async (campaign, err) => {
   campaign.set({ status: 'ended', statusNote: 'Archived or deleted on Facebook' });
   await campaign.save();
   return httpError('This Facebook campaign was archived or deleted in Ads Manager, so it cannot run again. It is now marked Ended here. Use "Launch again (new campaign)" to run it again, or Delete if it never spent.', 422);
+};
+
+// Facebook Page for this campaign, from a Page link or ID (like project ads'
+// "Add builder's Page"). HomeFeet's token must be able to use the Page.
+// Takes effect on the next launch: a running Facebook campaign keeps its Page.
+const setPortalPage = async (id, input) => {
+  const campaign = await PortalCampaign.findById(id);
+  if (!campaign) throw httpError('Campaign not found.', 404);
+  if (!String(input || '').trim()) {
+    campaign.metaPage = { id: '', name: '', instagramId: '' };
+    await campaign.save();
+    return campaign;
+  }
+  const { parsePageInput } = require('./builderPage');
+  const want = parsePageInput(input);
+  if (!want.id && !want.username) throw httpError('Paste the Facebook Page link or Page ID, for example https://www.facebook.com/HomeFeet.in or 1235544666302575.');
+  const { token } = portalManaged();
+  if (!token) throw httpError('No Facebook token on the server (META_PORTAL_ACCESS_TOKEN or META_ADS_ACCESS_TOKEN).', 422);
+  // Pages the token can run ads for (assigned to the system user).
+  const usable = [];
+  let after = '';
+  for (let i = 0; i < 5; i += 1) {
+    const d = await metaAds.call('GET', 'me/accounts', { fields: 'id,name,username,instagram_business_account', limit: 100, ...(after ? { after } : {}) }, token)
+      .catch((err) => { throw httpError(`Facebook did not list the Pages: ${err.message}`, 422); });
+    usable.push(...(d.data || []));
+    after = d.paging?.cursors?.after;
+    if (!d.paging?.next || !after) break;
+  }
+  let found = usable.find((p) => (want.id && String(p.id) === want.id) || (want.username && String(p.username || '').toLowerCase() === want.username));
+  if (!found && !want.id && want.username) {
+    // Link with a name: ask Facebook for its id, then match.
+    const p = await metaAds.call('GET', want.username, { fields: 'id,name' }, token).catch(() => null);
+    if (p?.id) found = usable.find((x) => String(x.id) === String(p.id));
+  }
+  if (!found) {
+    const names = usable.map((p) => `${p.name} (${p.id})`).slice(0, 8).join(', ');
+    throw httpError(`HomeFeet's Facebook token cannot run ads for this Page. Assign the Page to the system user (Full control) in Business settings${names ? `. Pages it can use now: ${names}` : ''}.`);
+  }
+  campaign.metaPage = { id: String(found.id), name: found.name || '', instagramId: found.instagram_business_account?.id || '' };
+  await campaign.save();
+  return campaign;
 };
 
 const continuePortalCampaign = async (id, days) => {
@@ -315,7 +359,7 @@ const listPortalCampaigns = async () => {
       if (c.meta.adId) links.metaAd = `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ ...(act ? { act } : {}), selected_ad_ids: c.meta.adId })}`;
     }
     if (act) links.metaBilling = `https://business.facebook.com/billing_hub/payment_settings/?asset_id=${act}`;
-    return { ...c, links, totalSpend: totalSpend(c), funnel: f[String(c._id)] || { leads: 0, demos: 0, interested: 0, signedUp: 0 } };
+    return { ...c, links, defaultPageId: portalManaged().pageId || '', totalSpend: totalSpend(c), funnel: f[String(c._id)] || { leads: 0, demos: 0, interested: 0, signedUp: 0 } };
   });
 };
 
@@ -427,7 +471,7 @@ const reportRows = async ({ from, to } = {}) => {
 };
 
 module.exports = {
-  createPortalCampaign, updatePortalCampaign, launchPortalCampaign, continuePortalCampaign, relaunchPortalCampaign, setPortalStatus, syncPortalResults, totalSpend,
+  createPortalCampaign, updatePortalCampaign, launchPortalCampaign, setPortalPage, continuePortalCampaign, relaunchPortalCampaign, setPortalStatus, syncPortalResults, totalSpend,
   listPortalCampaigns, deletePortalCampaign, findPortalCampaign, savePortalLead, reportRows, leadFormQuestions,
   PROJECT_OPTIONS, NEED_OPTIONS
 };
