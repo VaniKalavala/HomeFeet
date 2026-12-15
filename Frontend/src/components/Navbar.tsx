@@ -1,12 +1,95 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Building2, ChevronDown, Home, LayoutDashboard, LogOut, Map as MapIcon, Menu, Plus, Receipt, Shield, Tag, User, UserCircle, Users, X } from 'lucide-react';
+import { Building2, ChevronDown, Globe, Home, LayoutDashboard, LogOut, Map as MapIcon, Menu, Plus, Receipt, Shield, Tag, User, UserCircle, Users, X } from 'lucide-react';
 import LoginModal from './LoginModal';
 import { isAdminUser } from '../lib/admin';
 import BrandName from './BrandName';
 
 const NAV_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Buyer: Home, 'Sale Property': Tag, 'Commercial Space': Building2, 'Find an Agent': Users, 'Properties Map-View': MapIcon
+};
+
+// Country -> its cities for the header picker. India first (all listings are in India today).
+const COUNTRIES: { name: string; short?: string; cities: string[] }[] = [
+  { name: 'India', cities: ['Hyderabad', 'Bengaluru', 'Chennai', 'Mumbai', 'Delhi', 'Kolkata', 'Pune', 'Ahmedabad', 'Jaipur', 'Kochi', 'Lucknow', 'Chandigarh'] },
+  { name: 'United Arab Emirates', short: 'UAE', cities: ['Dubai', 'Abu Dhabi', 'Sharjah'] },
+  { name: 'United States', short: 'USA', cities: ['New York', 'Dallas', 'San Francisco', 'Chicago'] },
+  { name: 'United Kingdom', short: 'UK', cities: ['London', 'Manchester', 'Birmingham'] },
+  { name: 'Singapore', cities: ['Singapore'] },
+  { name: 'Australia', cities: ['Sydney', 'Melbourne'] },
+  { name: 'Canada', cities: ['Toronto', 'Vancouver'] }
+];
+const countryOfCity = (city: string) => COUNTRIES.find((c) => c.cities.includes(city));
+
+// Country + City dropdowns beside the logo. The city choice is shared with the
+// rest of the site through localStorage 'selectedCity' + the 'selectedCityChange' event.
+const LocationPicker: React.FC<{ selectedCity: string; onCity: (c: string) => void; wide?: boolean }> = ({ selectedCity, onCity, wide }) => {
+  const [open, setOpen] = useState<'' | 'country' | 'city'>('');
+  const [country, setCountry] = useState(() => {
+    const saved = localStorage.getItem('selectedCountry') || '';
+    return COUNTRIES.find((c) => c.name === saved)?.name || countryOfCity(selectedCity)?.name || 'India';
+  });
+  const current = COUNTRIES.find((c) => c.name === country) || COUNTRIES[0];
+  const pickCity = (city: string) => {
+    onCity(city);
+    localStorage.setItem('selectedCity', city);
+    window.dispatchEvent(new CustomEvent('selectedCityChange', { detail: city }));
+    setOpen('');
+  };
+  const pickCountry = (name: string) => {
+    setCountry(name);
+    localStorage.setItem('selectedCountry', name);
+    window.dispatchEvent(new CustomEvent('selectedCountryChange', { detail: name }));
+    const next = COUNTRIES.find((c) => c.name === name);
+    if (next && !next.cities.includes(selectedCity)) pickCity(next.cities[0]);
+    else setOpen('');
+  };
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen('');
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [open]);
+  const btn = wide
+    ? 'inline-flex items-center gap-1 whitespace-nowrap border-l border-slate-200 pl-4 text-sm font-semibold text-slate-800 transition hover:text-teal-700'
+    : 'inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-2 text-sm font-semibold text-slate-800 transition hover:text-teal-700';
+  const item = (active: boolean) => `block w-full px-4 py-2 text-left text-sm font-semibold hover:bg-slate-50 ${active ? 'text-teal-700' : 'text-slate-700'}`;
+  const menu = `absolute z-50 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-white py-2 shadow-2xl ${wide ? 'left-3 top-8' : 'right-0 top-11'}`;
+  return (
+    <div className="flex items-center gap-1.5 sm:gap-3" onClick={(e) => e.stopPropagation()}>
+      <div className="relative">
+        <button type="button" title="Country" aria-label={`Country: ${current.name}`} onClick={() => setOpen(open === 'country' ? '' : 'country')} className={btn}>
+          <Globe className="h-4 w-4 shrink-0 text-teal-700" aria-hidden />
+          <span className={wide ? '' : 'hidden sm:inline'}>{current.short || current.name}</span>
+          <ChevronDown className="h-4 w-4 shrink-0" />
+        </button>
+        {open === 'country' && (
+          <div className={`${menu} w-56`}>
+            <p className="px-4 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Country</p>
+            {COUNTRIES.map((c) => (
+              <button key={c.name} type="button" onClick={() => pickCountry(c.name)} className={item(c.name === current.name)}>
+                {c.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="relative">
+        <button type="button" title="City" onClick={() => setOpen(open === 'city' ? '' : 'city')} className={`${btn} ${wide ? '' : 'max-w-24 sm:max-w-28'}`}>
+          <span className="truncate">{selectedCity}</span>
+          <ChevronDown className="h-4 w-4 shrink-0" />
+        </button>
+        {open === 'city' && (
+          <div className={`${menu} w-44`}>
+            <p className="px-4 pb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">{current.name}</p>
+            {current.cities.map((city) => (
+              <button key={city} type="button" onClick={() => pickCity(city)} className={item(selectedCity === city)}>{city}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 };
 
 const Navbar: React.FC = () => {
@@ -16,7 +99,6 @@ const Navbar: React.FC = () => {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [userName, setUserName] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
-  const [showCityDropdown, setShowCityDropdown] = useState(false);
   const [selectedCity, setSelectedCity] = useState(() => localStorage.getItem('selectedCity') || 'Hyderabad');
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -90,21 +172,6 @@ const Navbar: React.FC = () => {
     return location.pathname === link.to;
   };
 
-  const metroCities = [
-    'Hyderabad',
-    'Bengaluru',
-    'Chennai',
-    'Mumbai',
-    'Delhi',
-    'Kolkata',
-    'Pune',
-    'Ahmedabad',
-    'Jaipur',
-    'Kochi',
-    'Lucknow',
-    'Chandigarh',
-  ];
-
   const goToPost = () => {
     const token = localStorage.getItem('token');
     setMobileOpen(false);
@@ -155,69 +222,13 @@ const Navbar: React.FC = () => {
               <p className="whitespace-nowrap text-base font-black tracking-tight sm:text-lg xl:text-xl"><BrandName /></p>
             </Link>
 
-            <div className="relative hidden 2xl:block">
-              <button
-                type="button"
-                onClick={() => setShowCityDropdown((prev) => !prev)}
-                className="inline-flex items-center gap-1 whitespace-nowrap border-l border-slate-200 pl-4 text-sm font-semibold text-slate-800 transition hover:text-teal-700"
-              >
-                {selectedCity}
-                <ChevronDown className="h-4 w-4" />
-              </button>
-              {showCityDropdown && (
-                <div className="absolute left-3 top-8 z-50 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-2 shadow-2xl">
-                  {metroCities.map((city) => (
-                    <button
-                      key={city}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCity(city);
-                        localStorage.setItem('selectedCity', city);
-                        window.dispatchEvent(new CustomEvent('selectedCityChange', { detail: city }));
-                        setShowCityDropdown(false);
-                      }}
-                      className={`block w-full px-4 py-2 text-left text-sm font-semibold hover:bg-slate-50 ${
-                        selectedCity === city ? 'text-teal-700' : 'text-slate-700'
-                      }`}
-                    >
-                      {city}
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div className="hidden 2xl:block">
+              <LocationPicker selectedCity={selectedCity} onCity={setSelectedCity} wide />
             </div>
           </div>
 
-          <div className="relative 2xl:hidden">
-            <button
-              type="button"
-              onClick={() => setShowCityDropdown((prev) => !prev)}
-              className="inline-flex max-w-24 items-center gap-1 truncate rounded-lg border border-slate-200 px-2.5 py-2 text-sm font-semibold text-slate-800 transition hover:text-teal-700 sm:max-w-28"
-            >
-              <span className="truncate">{selectedCity}</span>
-              <ChevronDown className="h-4 w-4 shrink-0" />
-            </button>
-            {showCityDropdown && (
-              <div className="absolute right-0 top-11 z-50 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-2 shadow-2xl">
-                {metroCities.map((city) => (
-                  <button
-                    key={city}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCity(city);
-                      localStorage.setItem('selectedCity', city);
-                      window.dispatchEvent(new CustomEvent('selectedCityChange', { detail: city }));
-                      setShowCityDropdown(false);
-                    }}
-                    className={`block w-full px-4 py-2 text-left text-sm font-semibold hover:bg-slate-50 ${
-                      selectedCity === city ? 'text-teal-700' : 'text-slate-700'
-                    }`}
-                  >
-                    {city}
-                  </button>
-                ))}
-              </div>
-            )}
+          <div className="2xl:hidden">
+            <LocationPicker selectedCity={selectedCity} onCity={setSelectedCity} />
           </div>
 
           <div className="hidden min-w-0 flex-1 items-center justify-end gap-[1rem] 2xl:flex">
