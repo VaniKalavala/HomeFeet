@@ -238,8 +238,11 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
           {['live', 'paused'].includes(c.status) && (
             <button type="button" className={btn} disabled={!!busy} onClick={() => act('ai', () => call(`/${c._id}`, 'PATCH', { autoAiCall: !c.autoAiCall }))}>{c.autoAiCall ? 'Turn AI call off' : 'Turn AI call on'}</button>
           )}
-          {!launched && (
-            <button type="button" className={`${btn} text-red-700`} disabled={!!busy} onClick={() => act('del', () => call(`/${c._id}`, 'DELETE'), `Delete "${c.name}"?`)}><Trash2 className="h-3.5 w-3.5" /></button>
+          {!['live', 'paused'].includes(c.status) && (!launched || (!(c.totalSpend || 0) && !(c.leadCount || 0))) && (
+            <button type="button" title="Delete" className={`${btn} text-red-700`} disabled={!!busy}
+              onClick={() => act('del', () => call(`/${c._id}`, 'DELETE'), launched
+                ? `Delete "${c.name}"? It spent nothing and got no leads. It is removed from HomeFeet and its Facebook campaign is deleted too.`
+                : `Delete "${c.name}"?`)}><Trash2 className="h-3.5 w-3.5" />{launched ? ' Delete' : ''}</button>
           )}
         </div>
       </div>

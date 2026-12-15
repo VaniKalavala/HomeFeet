@@ -184,6 +184,16 @@ const launchPortalCampaign = async (id) => {
 
 // Same Facebook campaign, ad and form, running again (after the Facebook
 // balance ran out, or it ended / was ended): new end date, switched back on.
+// Facebook refuses changes to a campaign archived / deleted in Ads Manager:
+// it can never run again, so mark it ended and say what to do.
+const GONE_ON_FB = /archiv|deleted|does not exist|nonexisting/i;
+const goneOnFacebook = async (campaign, err) => {
+  if (!GONE_ON_FB.test(String(err?.message || ''))) return null;
+  campaign.set({ status: 'ended', statusNote: 'Archived or deleted on Facebook' });
+  await campaign.save();
+  return httpError('This Facebook campaign was archived or deleted in Ads Manager, so it cannot run again. It is now marked Ended here. Use "Launch again (new campaign)" to run it again, or Delete if it never spent.', 422);
+};
+
 const continuePortalCampaign = async (id, days) => {
   const campaign = await PortalCampaign.findById(id);
   if (!campaign) throw httpError('Campaign not found.', 404);
@@ -192,8 +202,11 @@ const continuePortalCampaign = async (id, days) => {
   if (n < 1 || n > 365) throw httpError('Enter 1 to 365 days.');
   const from = Math.max(Date.now(), new Date(campaign.endDate).getTime());
   const endDate = new Date(from + n * DAY);
-  await metaAds.extendMetaCampaign(creds(), campaign.meta, endDate)
-    .catch((err) => { throw httpError(`Facebook did not continue the campaign: ${err.message}`, 422); });
+  try {
+    await metaAds.extendMetaCampaign(creds(), campaign.meta, endDate);
+  } catch (err) {
+    throw (await goneOnFacebook(campaign, err)) || httpError(`Facebook did not continue the campaign: ${err.message}`, 422);
+  }
   campaign.set({ endDate, status: 'live', statusNote: '' });
   await campaign.save();
   return campaign;
@@ -227,13 +240,14 @@ const setPortalStatus = async (id, action) => {
   if (!campaign) throw httpError('Campaign not found.', 404);
   if (!campaign.meta?.campaignId) throw httpError('This campaign is not launched.');
   const c = creds();
-  if (action === 'pause') {
-    await metaAds.setMetaStatus(c, campaign.meta.campaignId, false);
-    campaign.status = 'paused';
-  } else if (action === 'resume') {
-    if (new Date(campaign.endDate) < new Date()) throw httpError('The end date has passed. Make a new campaign.');
-    await metaAds.setMetaStatus(c, campaign.meta.campaignId, true);
-    campaign.status = 'live';
+  if (action === 'pause' || action === 'resume') {
+    try {
+      if (action === 'resume' && new Date(campaign.endDate) < new Date()) throw httpError('The end date has passed. Make a new campaign.');
+      await metaAds.setMetaStatus(c, campaign.meta.campaignId, action === 'resume');
+    } catch (err) {
+      throw (await goneOnFacebook(campaign, err)) || err;
+    }
+    campaign.status = action === 'resume' ? 'live' : 'paused';
   } else if (action === 'end') {
     await metaAds.setMetaStatus(c, campaign.meta.campaignId, false).catch(() => {});
     campaign.status = 'ended';
@@ -311,7 +325,23 @@ const deletePortalCampaign = async (id) => {
   const c = await PortalCampaign.findById(id);
   if (!c) throw httpError('Campaign not found.', 404);
   if (['live', 'paused'].includes(c.status)) throw httpError('End the campaign first.');
-  if (c.meta?.campaignId || (c.history || []).length) throw httpError('A launched campaign stays in the report. It cannot be deleted.');
+  const fbIds = [c.meta?.campaignId, ...(c.history || []).map((h) => h.meta?.campaignId)].filter(Boolean);
+  if (fbIds.length) {
+    // A launched campaign can go only if it never spent and never got a lead
+    // (fresh numbers from Facebook first), so the report loses nothing.
+    const cr = creds();
+    if (c.meta?.campaignId) {
+      const r = await metaAds.metaResults(cr, c.meta.campaignId).catch(() => null);
+      if (r) c.set({ 'meta.spend': r.spend, 'meta.leads': r.leads });
+    }
+    const leads = (c.leadCount || 0) + (c.meta?.leads || 0) + (c.history || []).reduce((t, h) => t + (h.meta?.leads || 0), 0);
+    if (totalSpend(c) > 0 || leads > 0) {
+      if (c.isModified()) await c.save();
+      throw httpError(`This campaign spent Rs ${Math.round(totalSpend(c))} and got ${leads} lead(s), so it stays in the Campaign Report. It cannot be deleted.`);
+    }
+    // Remove it on Facebook too (archived / deleted there already is fine).
+    for (const fbId of fbIds) await metaAds.call('DELETE', fbId, {}, cr.token).catch(() => {});
+  }
   await c.deleteOne();
 };
 
