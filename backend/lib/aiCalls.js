@@ -111,6 +111,10 @@ const projectFacts = (p) => {
   const parts = [];
   const kind = HOME_KIND[p.developmentType] || '';
   if (p.bedrooms || kind) parts.push(`${[p.bedrooms, kind || 'homes'].filter(Boolean).join(' ')}`);
+  // "Is it standalone, high-rise or gated community?" -> one clear answer.
+  if (p.developmentType === 'standalone') {
+    parts.push('project type: standalone apartment building. If the customer asks whether it is a standalone, high-rise or gated community project, answer: "It is a standalone apartment with good amenities" and then name a few of the amenities below');
+  }
   // Home size (flat / villa built-up) is always in square feet. areaUnit is
   // the unit of the LAND area (totalArea), never of the home size.
   const size = p.flatSizeMin && p.flatSizeMax ? `${p.flatSizeMin} to ${p.flatSizeMax}` : p.flatSize;
