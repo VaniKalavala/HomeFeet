@@ -106,11 +106,32 @@ const spokenUnit = (u) => {
   if (/ft|feet|sft/.test(s)) return 'square feet';
   return s;
 };
+// Nearby areas callers know, for "where is it exactly?" (matched on locality / city).
+const NEARBY_AREAS = [
+  [/tur?ka?y?am?jal/i, 'Turkayamjal is close to BN Reddy Nagar, in the Hastinapuram direction. If the customer asks where it is, say it is near BN Reddy Nagar, towards Hastinapuram']
+];
+// Exact spot for projects whose listing has no specific Landmark / Street yet
+// (the listing's own landmark wins once it is filled in).
+const PROJECT_SPOTS = [
+  [/vaarahi\s*heights/i, /tur?ka?y?am?jal/i, 'Near Tulip Garden, West Suraj Nagar, Raghavendra Colony - 200 metres from Sagar Main Road, straight road from the main road']
+];
 const projectFacts = (p) => {
   if (!p) return '';
   const parts = [];
   const kind = HOME_KIND[p.developmentType] || '';
   if (p.bedrooms || kind) parts.push(`${[p.bedrooms, kind || 'homes'].filter(Boolean).join(' ')}`);
+  // "Where is it exactly?" -> well-known nearby areas for the locality.
+  const near = NEARBY_AREAS.find(([re]) => re.test(`${p.locality || ''} ${p.city || ''}`));
+  if (near) parts.push(`where it is: ${near[1]}`);
+  // Exact spot from the listing's "Landmark / Street" and address (skip if it only repeats the area).
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const spot = [p.landmark, p.address].map((x) => String(x || '').trim())
+    .filter((x, i, arr) => x && !same(x, p.locality) && !same(x, p.city) && arr.findIndex((y) => same(y, x)) === i);
+  if (!spot.length) {
+    const known = PROJECT_SPOTS.find(([name, area]) => name.test(p.projectName || '') && area.test(p.locality || ''));
+    if (known) spot.push(known[2]);
+  }
+  if (spot.length) parts.push(`exact location (tell the customer when they ask for directions or the exact place): ${spot.join(', ').slice(0, 300)}`);
   // "Is it standalone, high-rise or gated community?" -> one clear answer.
   if (p.developmentType === 'standalone') {
     parts.push('project type: standalone apartment building. If the customer asks whether it is a standalone, high-rise or gated community project, answer: "It is a standalone apartment with good amenities" and then name a few of the amenities below');
