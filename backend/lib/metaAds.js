@@ -40,6 +40,21 @@ const call = async (method, path, params = {}, token) => {
 
 const pageToken = async (pageId, token) => (await call('GET', pageId, { fields: 'access_token' }, token)).access_token || token;
 
+// Facebook's Lead Ads terms: a Page admin must accept them once per Page
+// (Facebook offers no way for an app to accept them).
+const leadTermsUrl = (pageId) => `https://www.facebook.com/ads/leadgen/tos?page_id=${pageId}`;
+const leadTermsError = (pageId) => Object.assign(new Error(`The Facebook Page ${pageId} has not accepted Facebook's Lead Ads terms yet. A Page admin must open ${leadTermsUrl(pageId)} and click Accept, then launch again.`), { leadTerms: true });
+const LEAD_TERMS = /lead\s*gen(eration)?\s*terms|leadgen[^.]*\b(tos|terms)\b/i;
+// true / false, or null when Facebook does not say.
+const leadTermsAccepted = async (pageId, token) => {
+  try {
+    const d = await call('GET', pageId, { fields: 'leadgen_tos_accepted' }, await pageToken(pageId, token));
+    return typeof d.leadgen_tos_accepted === 'boolean' ? d.leadgen_tos_accepted : null;
+  } catch { return null; }
+};
+const ensureLeadTerms = async (pageId, token) => { if (pageId && await leadTermsAccepted(pageId, token) === false) throw leadTermsError(pageId); };
+const explainLeadTerms = (err, pageId) => (!err?.leadTerms && pageId && LEAD_TERMS.test(String(err?.message || '')) ? leadTermsError(pageId) : err);
+
 const uploadImage = async (adAccountId, imageUrl, token) => {
   const res = await fetch(imageUrl);
   if (!res.ok) throw new Error('Could not load the ad image');
@@ -129,6 +144,7 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
   const housing = env('META_ADS_HOUSING_CATEGORY') === 'true';
   const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)}`;
   const ids = {};
+  await ensureLeadTerms(pageId, token);
   const geo = await geoTargets(campaign, property, housing, token);
   ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
   // Launched again with an existing form: use it; otherwise make a new one.
@@ -188,7 +204,7 @@ const launchOnMetaClean = async (creds, campaign, property, budgetShare) => {
     return await launchOnMeta(creds, campaign, property, budgetShare, made);
   } catch (err) {
     if (made.campaignId) await call('DELETE', made.campaignId, {}, creds.token).catch(() => {});
-    throw err;
+    throw explainLeadTerms(err, creds.pageId);
   }
 };
 
@@ -312,4 +328,4 @@ const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { ap
   return out;
 };
 
-module.exports = { geoTargets, metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions, pageToken, uploadImage, createCreative };
+module.exports = { leadTermsUrl, leadTermsAccepted, ensureLeadTerms, explainLeadTerms, geoTargets, metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions, pageToken, uploadImage, createCreative };

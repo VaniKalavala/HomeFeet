@@ -22,6 +22,7 @@ const builderFbPageSchema = new mongoose.Schema({
   message: { type: String, default: '' },        // why, in plain words
   leadsOk: { type: Boolean, default: false },    // HomeFeet receives this Page's form entries
   leadsError: { type: String, default: '' },
+  leadTerms: { type: String, enum: ['accepted', 'not_accepted', 'unknown'], default: 'unknown' }, // Facebook's Lead Ads terms
   useForAds: { type: Boolean, default: true },   // builder can switch back to the HomeFeet Page
   checkedAt: { type: Date, default: null }
 }, { timestamps: true });

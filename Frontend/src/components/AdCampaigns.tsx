@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarPlus, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, Wallet, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import LinkText from './LinkText';
 import { compressAdVideo } from '../lib/compressVideo';
 import { addEndCard, END_CARD_SECONDS } from '../lib/videoEndCard';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
@@ -61,6 +62,7 @@ type MyPage = {
   input: string; pageId?: string; name?: string; link?: string; pictureUrl?: string;
   status: 'pending' | 'not_shared' | 'needs_assign' | 'missing_permission' | 'shared';
   message?: string; leadsOk?: boolean; leadsError?: string; useForAds: boolean; checkedAt?: string | null;
+  leadTerms?: 'accepted' | 'not_accepted' | 'unknown'; leadTermsUrl?: string;
 };
 
 const PLATFORM_LABEL: Record<string, string> = { meta: 'Facebook & Instagram', google: 'Google Search' };
@@ -311,6 +313,12 @@ const OwnPageCard: React.FC<{ page?: MyPage | null; businessId?: string; onChang
             Use this Page for my new ad campaigns
           </label>
           {page!.leadsError && <p className="text-amber-700">{page!.leadsError}</p>}
+          {page!.leadTerms === 'not_accepted' && page!.leadTermsUrl && (
+            <p className="font-semibold text-red-700">
+              One more step: as an admin of this Page, accept Facebook's Lead Ads terms (once) –{' '}
+              <a href={page!.leadTermsUrl} target="_blank" rel="noreferrer" className="underline">open Facebook and click Accept</a>. Without it Facebook will not run lead ads on your Page.
+            </p>
+          )}
           <p className="text-slate-500">Applies to campaigns launched from now on. Running campaigns keep their Page.</p>
         </div>
       )}
@@ -1139,7 +1147,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
                 <span className="text-xs text-slate-500">{c.mode === 'own_account' ? 'Your ad account' : 'Run by HomeFeet'}{c.mode !== 'own_account' && c.platforms.includes('meta') && c.meta?.campaignId ? ` · Page: ${c.metaPage?.name || 'HomeFeet.in'}` : ''}</span>
                 <span className="ml-auto text-xs text-slate-500">{day(c.startDate)} – {day(c.endDate)}</span>
               </div>
-              {c.statusNote && <p className="mt-1 text-xs font-semibold text-red-700">{c.statusNote}</p>}
+              {c.statusNote && <p className="mt-1 text-xs font-semibold text-red-700"><LinkText text={c.statusNote} /></p>}
               <p className="mt-1 text-xs text-slate-600">{rupees(c.dailyBudget)}/day × {c.days} days · within {c.radiusKm} km · paid {rupees(c.pricing.total)}{c.payment.status === 'created' ? ' (not yet)' : ''}</p>
 
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -1153,7 +1161,7 @@ const AdCampaignsPanel: React.FC<{ onOpenLeads?: (propertyId: string) => void; r
               </div>
               {c.budget && c.budget.paid > 0 && <BudgetBar b={c.budget} live={c.status === 'live'} endDate={c.endDate} />}
               {c.platforms.some((p) => c[p].error) && (
-                <p className="mt-1 text-xs text-amber-700">{c.platforms.filter((p) => c[p].error).map((p) => `${PLATFORM_LABEL[p]}: ${c[p].error}`).join(' · ')}</p>
+                <p className="mt-1 text-xs text-amber-700"><LinkText text={c.platforms.filter((p) => c[p].error).map((p) => `${PLATFORM_LABEL[p]}: ${c[p].error}`).join(' · ')} /></p>
               )}
               {c.mediaChange?.status && c.mediaChange.note && (
                 <p className={`mt-1 text-xs font-semibold ${MEDIA_NOTE_CLS[c.mediaChange.status] || 'text-slate-600'}`}>

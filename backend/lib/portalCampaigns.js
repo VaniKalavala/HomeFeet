@@ -122,6 +122,7 @@ const launchOnMeta = async (creds, campaign, made) => {
   const act = `act_${adAccountId}`;
   const name = `HomeFeet for builders | ${campaign.name} | ${String(campaign._id).slice(-6)}`;
   const ids = {};
+  await metaAds.ensureLeadTerms(pageId, token);
   const cities = await cityTargets(campaign.cities, token);
   ids.imageHash = await metaAds.uploadImage(adAccountId, campaign.imageUrl, token);
   ids.formId = await createLeadForm(pageId, token, campaign);
@@ -180,7 +181,8 @@ const launchPortalCampaign = async (id) => {
     campaign.set({ status: 'live', statusNote: '', launchedAt: new Date(), meta: { ...campaign.meta?.toObject?.() || {}, ...ids, pageId: c.pageId } });
     await campaign.save();
     return campaign;
-  } catch (err) {
+  } catch (e) {
+    const err = metaAds.explainLeadTerms(e, c.pageId);
     if (made.campaignId) await metaAds.call('DELETE', made.campaignId, {}, c.token).catch(() => {});
     campaign.set({ status: 'failed', statusNote: String(err.message || err).slice(0, 400) });
     await campaign.save();

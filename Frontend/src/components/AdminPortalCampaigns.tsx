@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { uploadAdFile, uploadStageText, videoWithCover, type UploadProgress } from './AdCampaigns';
+import LinkText from './LinkText';
 
 // Admin > Ad Campaigns > "Promote HomeFeet to builders": HomeFeet's own
 // Facebook / Instagram lead campaign. No payment, no review: Launch puts it
@@ -177,7 +178,7 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
         <p>Full name · Mobile · Company / builder name · City · How many projects are ongoing? (1 / 2-3 / 4 or more / Planning a new project) · What do you need? (More buyer leads / Free CRM / AI calling / Free listing)</p>
         <p className="mt-1">Runs {days} day{days === 1 ? '' : 's'}: about <b>{rupees(total)}</b> + GST, from HomeFeet's Meta ad account. No payment step and no review.</p>
       </div>
-      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700"><LinkText text={error} /></p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={!!busy || !!uploading} onClick={() => save(true)} className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50">
           <Rocket className="h-4 w-4" /> {busy === 'launch' ? 'Launching…' : 'Launch now'}
@@ -238,7 +239,7 @@ const CampaignCard: React.FC<{ c: PortalCampaign; onChanged: () => void; onError
             {c.autoAiCall && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">AI intro call on</span>}
           </div>
           <p className="text-xs text-slate-600">{c.cities.join(', ')} · {rupees(c.dailyBudget)}/day · {dayText(c.startDate)} – {dayText(c.endDate)}</p>
-          {c.statusNote && <p className="mt-1 text-xs text-red-700">{c.statusNote}</p>}
+          {c.statusNote && <p className="mt-1 text-xs text-red-700"><LinkText text={c.statusNote} /></p>}
         </div>
         <div className="order-last w-full rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -369,7 +370,7 @@ const AdminPortalCampaigns: React.FC = () => {
           </button>
         )}
       </div>
-      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700"><LinkText text={error} /></p>}
       {creating && <NewCampaignForm onCancel={() => setCreating(false)} onSaved={(err) => { setCreating(false); setError(err || ''); load(); }} />}
       {!list ? <p className="text-sm text-slate-500">Loading…</p>
         : list.length === 0 && !creating ? <p className="text-sm text-slate-500">No campaigns yet. Click "New campaign" to find builders on Facebook and Instagram.</p>

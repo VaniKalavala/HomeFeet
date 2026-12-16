@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Megaphone, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { EditCampaignModal } from './AdCampaigns';
+import LinkText from './LinkText';
 import AdminPortalCampaigns from './AdminPortalCampaigns';
 
 // Admin Panel > Ad Campaigns: review builders' campaign requests, launch them
@@ -105,7 +106,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
         {c.extensions?.length ? ` · continued ${c.extensions.length}× (+${c.extensions.reduce((t, e) => t + (e.days || 0), 0)} days${c.extensions.some((e) => e.by === 'builder') ? ', builder paid' : ''})` : ''}
       </p>
       {c.mode !== 'own_account' && c.platforms.includes('meta') && <BuilderPageLine c={c} page={page} pages={pages} />}
-      {c.statusNote && <p className="text-xs font-semibold text-red-700">{c.statusNote}</p>}
+      {c.statusNote && <p className="text-xs font-semibold text-red-700"><LinkText text={c.statusNote} /></p>}
       {['needs_admin', 'failed'].includes(c.mediaChange?.status || '') && (
         <div className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
           {c.mediaChange?.kind === 'text'
@@ -141,7 +142,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
                   : `campaign ${c[p].campaignId}`)
                 : 'not created'}{c[p].formId ? ` · form ${c[p].formId}` : ''}
               {' · '}spend {rupees(c[p].spend || 0)} · shown {(c[p].impressions || 0).toLocaleString('en-IN')} · clicks {c[p].clicks || 0} · leads {c[p].leads || 0}
-              {c[p].error && <span className="text-red-600"> · {c[p].error}</span>}
+              {c[p].error && <span className="text-red-600"> · <LinkText text={c[p].error} /></span>}
             </p>
           ))}
         </div>
@@ -276,7 +277,7 @@ Reason (for the record):`,
           ))}
         </div>
       )}
-      {msg && <p className="mt-2 text-xs font-semibold text-slate-800">{msg}</p>}
+      {msg && <p className="mt-2 text-xs font-semibold text-slate-800"><LinkText text={msg} /></p>}
     </div>
   );
 };
@@ -367,6 +368,7 @@ export const MetaFundsPanel: React.FC = () => {
 type BuilderPageRow = {
   userId: string; input: string; pageId?: string; name?: string; link?: string; status: string; message?: string;
   leadsOk?: boolean; leadsError?: string; useForAds?: boolean; checkedAt?: string | null;
+  leadTerms?: 'accepted' | 'not_accepted' | 'unknown'; leadTermsUrl?: string;
   owner?: { firstName?: string; lastName?: string; phone?: string; builderCompanyName?: string } | null;
 };
 const PAGE_CLS: Record<string, string> = {
@@ -404,6 +406,9 @@ const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: Pag
             </label>
           )}
           {page.leadsError && <span className="text-amber-700">{page.leadsError}</span>}
+          {ready && page.leadTerms === 'not_accepted' && (
+            <span className="rounded-full bg-red-100 px-2 py-0.5 font-bold text-red-700">Lead Ads terms not accepted</span>
+          )}
           <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.check(page.userId)} className="font-semibold text-teal-700 hover:underline disabled:opacity-50">{pages.busy === page.userId ? 'Checking…' : 'Check again'}</button>
           <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.save(page.userId, page.link || page.input)} className="font-semibold text-slate-700 hover:underline disabled:opacity-50">Change Page</button>
           <button type="button" disabled={Boolean(pages.busy)} onClick={() => pages.remove(page.userId)} className="font-semibold text-red-600 hover:underline disabled:opacity-50">Remove</button>
@@ -415,6 +420,13 @@ const BuilderPageLine: React.FC<{ c: Campaign; page?: BuilderPageRow; pages: Pag
         </>
       )}
       {note && <span className={`w-full ${willUse || (created && c.metaPage?.id) ? 'text-green-700' : 'text-slate-600'}`}>{note}</span>}
+      {page && page.leadTerms !== 'accepted' && page.leadTermsUrl && (
+        <p className={`w-full ${page.leadTerms === 'not_accepted' ? 'font-semibold text-red-700' : 'text-slate-500'}`}>
+          {page.leadTerms === 'not_accepted' ? 'Facebook will refuse lead ads on this Page until a Page admin accepts the Lead Ads terms: ' : 'Before the first lead ad, a Page admin must accept Facebook\'s Lead Ads terms (once): '}
+          <a href={page.leadTermsUrl} target="_blank" rel="noreferrer" className="break-all underline">{page.leadTermsUrl}</a>
+          {' '}(send this link to the builder). Then "Check again".
+        </p>
+      )}
       {page?.status === 'needs_assign' && (
         <p className="w-full text-red-700">
           Business settings → Accounts → <b>Pages</b> → {page.name || 'this Page'} (shared by a partner) → <b>Assign people / System users</b> → the system user behind META_ADS_ACCESS_TOKEN → <b>Full control</b> → then "Check again".

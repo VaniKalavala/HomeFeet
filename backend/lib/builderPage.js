@@ -77,6 +77,7 @@ const matches = (page, want) => (want.id && String(page.id) === want.id)
 const publicPage = (doc) => (doc ? {
   input: doc.input, pageId: doc.pageId, name: doc.name, link: doc.link, pictureUrl: doc.pictureUrl,
   status: doc.status, message: doc.message, leadsOk: doc.leadsOk, leadsError: doc.leadsError,
+  leadTerms: doc.leadTerms || 'unknown', leadTermsUrl: doc.pageId ? metaAds.leadTermsUrl(doc.pageId) : '',
   useForAds: doc.useForAds, checkedAt: doc.checkedAt
 } : null);
 
@@ -122,6 +123,8 @@ const checkPage = async (doc) => {
       doc.leadsOk = false;
       doc.leadsError = `Leads may not reach HomeFeet: ${err.message}. Give HomeFeet "Leads" access on the Page too.`;
     }
+    const terms = await metaAds.leadTermsAccepted(doc.pageId, token);
+    doc.leadTerms = terms === true ? 'accepted' : terms === false ? 'not_accepted' : 'unknown';
   } else if (page) {
     doc.status = 'missing_permission';
     doc.message = 'HomeFeet can see your Page but may not create ads on it. Share it again with "Ads" (create ads) access turned on.';
