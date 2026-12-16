@@ -28,6 +28,7 @@ import { API_BASE, API_ORIGIN } from '../lib/api';
 import { getPropertyNumber } from '../lib/propertyNumber';
 import { fetchHappeningProjects, getBuilderInitial, getBuilderLabel, getBuilderLogo, getProjectConfiguration, getProjectImage, getProjectPriceRange } from '../lib/happeningProjects';
 import LoginModal from './LoginModal';
+import { withPlanGst } from '../lib/plans';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
 const BUYER_CONTACT_PACKS = [
@@ -2210,7 +2211,8 @@ const PropertiesListingPage: React.FC = () => {
                     {BUYER_CONTACT_PACKS.map((pack) => (
                       <div key={pack.packSize} className="flex flex-col rounded-lg border border-slate-200 p-3 text-center">
                         <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{pack.label}</p>
-                        <p className="mt-1 text-base font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')}</p>
+                        <p className="mt-1 text-base font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')} <span className="text-[10px] font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[10px] font-semibold text-slate-500">Rs. {withPlanGst(pack.price).toLocaleString('en-IN')} with GST</p>
                         <button
                           type="button"
                           disabled={loadingPack === pack.packSize}
@@ -2790,7 +2792,8 @@ const PropertiesListingPage: React.FC = () => {
                   {BUYER_CONTACT_PACKS.map((pack) => (
                     <div key={pack.packSize} className="flex flex-col rounded-lg border border-slate-200 p-3 text-center">
                       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{pack.label}</p>
-                      <p className="mt-1 text-base font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')}</p>
+                      <p className="mt-1 text-base font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')} <span className="text-[10px] font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[10px] font-semibold text-slate-500">Rs. {withPlanGst(pack.price).toLocaleString('en-IN')} with GST</p>
                       <button
                         type="button"
                         disabled={loadingPack === pack.packSize}

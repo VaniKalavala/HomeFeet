@@ -128,7 +128,7 @@ export interface CampaignPlan {
   manager: boolean;
 }
 
-// Plan prices are before GST; 18% GST is added at checkout (since 17 Dec 2026).
+// All plan and pack prices here are before GST; 18% GST is added at checkout (since 17 Dec 2026).
 export const PLAN_GST_PERCENT = 18;
 export const withPlanGst = (price: number) => Math.round(price * (1 + PLAN_GST_PERCENT / 100));
 export const CAMPAIGN_PLANS: CampaignPlan[] = [

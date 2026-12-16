@@ -17,6 +17,8 @@ const BuyerContactPayment = require('../models/BuyerContactPayment');
 const LoginHistory = require('../models/LoginHistory');
 const { OWNER_PLAN_TIERS } = require('../config/ownerPlans');
 const { BUYER_CONTACT_PACKS } = require('../config/buyerContactPacks');
+// Listing plans, membership and contact packs: 18% GST on top of the price (from 17 Dec 2026).
+const withGst = (price) => Math.round(price * 1.18);
 const speechUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 }
@@ -633,7 +635,7 @@ router.post('/membership-order', async (req, res) => {
       return res.status(500).json({ message: 'Razorpay credentials are not configured' });
     }
 
-    const amount = subscriptionPrices[plan] * 100;
+    const amount = withGst(subscriptionPrices[plan]) * 100;
     const receipt = `membership_${plan}_${user._id}_${Date.now()}`.slice(0, 40);
     const response = await razorpayApi.post('/orders', {
       amount,
@@ -753,7 +755,7 @@ router.post('/owner-plan-order', async (req, res) => {
       return res.status(500).json({ message: 'Razorpay credentials are not configured' });
     }
 
-    const amount = planConfig.price * 100;
+    const amount = withGst(planConfig.price) * 100;
     const receipt = `ownerplan_${tier}_${user._id}_${Date.now()}`.slice(0, 40);
     const response = await razorpayApi.post('/orders', {
       amount,
@@ -872,7 +874,7 @@ router.post('/buyer-contact-order', async (req, res) => {
       return res.status(500).json({ message: 'Razorpay credentials are not configured' });
     }
 
-    const amount = packConfig.price * 100;
+    const amount = withGst(packConfig.price) * 100;
     const receipt = `buyerpack_${packConfig.count}_${user._id}_${Date.now()}`.slice(0, 40);
     const response = await razorpayApi.post('/orders', {
       amount,

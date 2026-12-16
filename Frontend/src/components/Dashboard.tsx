@@ -1905,9 +1905,10 @@ const Dashboard: React.FC = () => {
                   <div key={pack.packSize} className="flex flex-col rounded-lg border border-slate-200 bg-white p-5 text-center shadow-sm">
                     <KeyRound className="mx-auto h-6 w-6 text-teal-700" />
                     <p className="mt-3 text-sm font-bold uppercase tracking-wide text-slate-500">{pack.label}</p>
-                    <p className="mt-2 text-2xl font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')}</p>
+                    <p className="mt-2 text-2xl font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                    <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(pack.price).toLocaleString('en-IN')} with 18% GST</p>
                     <p className="mt-1 text-xs text-slate-500">
-                      Rs. {Math.round(pack.price / pack.packSize).toLocaleString('en-IN')} per property
+                      Rs. {Math.round(pack.price / pack.packSize).toLocaleString('en-IN')} per property + GST
                     </p>
                     <button
                       type="button"
@@ -1953,7 +1954,8 @@ const Dashboard: React.FC = () => {
                         <p className="text-xs font-semibold text-teal-700">{tier.visibility} Listing Visibility</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')}</p>
+                        <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(tier.price).toLocaleString('en-IN')} with 18% GST</p>
                         {tier.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
                       </div>
                     </div>
@@ -2012,7 +2014,8 @@ const Dashboard: React.FC = () => {
                   <div className="bg-white p-4" />
                   {PLAN_TIERS.map((tier) => (
                     <div key={`${tier.value}-price`} className="bg-white p-4 text-center">
-                      <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')}</p>
+                      <p className="text-xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(tier.price).toLocaleString('en-IN')} with 18% GST</p>
                       {renderTierButton(tier)}
                     </div>
                   ))}

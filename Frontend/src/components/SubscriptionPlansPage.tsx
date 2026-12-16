@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, FileText, KeyRound } from 'lucide-react';
 import { API_BASE } from '../lib/api';
-import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, PlanTier } from '../lib/plans';
+import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, PlanTier, withPlanGst } from '../lib/plans';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import LoginModal from './LoginModal';
 
@@ -325,7 +325,8 @@ export default function SubscriptionPlansPage() {
                       <span className={`h-2.5 w-2.5 rounded-full transition ${isSelected ? 'bg-[#0AA6A6]' : 'bg-transparent'}`} />
                     </span>
                     <p className="mt-2 text-lg font-black text-slate-950">{tier.label}</p>
-                    <p className="mt-1 text-2xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')}</p>
+                    <p className="mt-1 text-2xl font-black text-slate-950">Rs. {tier.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                    <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(tier.price).toLocaleString('en-IN')} with 18% GST</p>
                     <p className="mt-1 text-xs font-semibold text-teal-700">{tier.visibility} Listing Visibility</p>
                   </button>
                 );
@@ -351,7 +352,7 @@ export default function SubscriptionPlansPage() {
             </div>
             <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-3 text-sm">
               <span className="font-semibold text-slate-600">Total Amount:</span>
-              <span className="text-lg font-black text-slate-950">Rs. {selectedOwnerTier.price.toLocaleString('en-IN')}</span>
+              <span className="text-right"><span className="block text-lg font-black text-slate-950">Rs. {withPlanGst(selectedOwnerTier.price).toLocaleString('en-IN')}</span><span className="block text-[11px] font-semibold text-slate-500">Rs. {selectedOwnerTier.price.toLocaleString('en-IN')} + 18% GST</span></span>
             </div>
             <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-slate-600">
               <FileText className="h-4 w-4 text-slate-500" />
@@ -402,9 +403,10 @@ export default function SubscriptionPlansPage() {
               <div key={pack.packSize} className="flex flex-col rounded-xl border border-teal-200 bg-white p-6 text-center shadow-xl shadow-slate-200/70">
                 <KeyRound className="mx-auto h-7 w-7 text-[#0AA6A6]" />
                 <p className="mt-3 text-sm font-bold uppercase tracking-wide text-slate-500">{pack.label}</p>
-                <p className="mt-2 text-2xl font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')}</p>
+                <p className="mt-2 text-2xl font-black text-slate-950">Rs. {pack.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(pack.price).toLocaleString('en-IN')} with 18% GST</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Rs. {Math.round(pack.price / pack.packSize).toLocaleString('en-IN')} per property
+                  Rs. {Math.round(pack.price / pack.packSize).toLocaleString('en-IN')} per property + GST
                 </p>
                 <p className="mt-4 flex items-center justify-center gap-1.5 text-xs font-semibold text-teal-700">
                   <Check className="h-4 w-4" /> Unlocks {pack.packSize} contact{pack.packSize === 1 ? '' : 's'}

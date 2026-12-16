@@ -9,7 +9,7 @@ import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import AdminBalances from './AdminBalances';
 import { AdminAiCallingPanel } from './AiCalling';
 import { AdminAiOutreachPanel, AiIntroBadge, AiIntroCallButton, AiIntroCallCityButton, AiIntroSummary, type AiIntro } from './AdminAiOutreach';
-import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
+import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
 
 interface Property {
   _id: string;
@@ -3362,7 +3362,7 @@ const AdminPanel: React.FC = () => {
                         {tier.mostPopular && (
                           <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-700">Most Popular</span>
                         )}
-                        <span className="text-base font-bold text-teal-700">₹{tier.price.toLocaleString('en-IN')}</span>
+                        <span className="text-base font-bold text-teal-700">₹{tier.price.toLocaleString('en-IN')} + GST</span>
                         <span className="text-xs font-normal text-slate-400">Search Visibility {tier.visibility}</span>
                       </div>
                     </th>
@@ -3430,7 +3430,8 @@ const AdminPanel: React.FC = () => {
             {BUYER_CONTACT_PACKS.map((pack) => (
               <div key={pack.packSize} className="rounded-lg border border-slate-200 p-4 text-center">
                 <p className="text-sm font-semibold text-slate-500">{pack.label}</p>
-                <p className="mt-1 text-2xl font-bold text-teal-700">₹{pack.price.toLocaleString('en-IN')}</p>
+                <p className="mt-1 text-2xl font-bold text-teal-700">₹{pack.price.toLocaleString('en-IN')} <span className="text-xs font-semibold text-slate-500">+ GST</span></p>
+                <p className="text-[11px] text-slate-500">₹{withPlanGst(pack.price).toLocaleString('en-IN')} with 18% GST</p>
                 <p className="mt-1 text-xs text-slate-400">Unlocks {pack.packSize} owner contact{pack.packSize === 1 ? '' : 's'}</p>
               </div>
             ))}
