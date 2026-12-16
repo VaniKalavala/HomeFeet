@@ -31,7 +31,8 @@ const STATES = {
 };
 const DEFAULT_SELLER = {
   legalName: 'Inventor Heads Animation Studios Private Limited', tradeName: 'HomeFeet', gstin: '36AADCI4313G1ZW',
-  address: '', stateCode: '36', email: '', phone: '', invoicePrefix: 'HF', creditNotePrefix: 'HF/CN'
+  address: '11-13-1181/3, Flat-406, Vaishnovi TNR, Vasavi Colony, RK Puram, Saroor Nagar, Hyderabad, Telangana - 500035',
+  stateCode: '36', email: '', phone: '', invoicePrefix: 'HF', creditNotePrefix: 'HF/CN'
 };
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
