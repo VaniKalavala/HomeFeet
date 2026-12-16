@@ -5,13 +5,18 @@
 // Buyer: the builder's GST details if they gave a GSTIN, else their name.
 // Telangana buyer (or no GSTIN) -> CGST 9% + SGST 9%; other states -> IGST 18%.
 // SAC 998361 advertising / digital marketing (plans, ad campaigns),
-// SAC 998399 other business / technical services (AI calling, balance top-ups).
+// SAC 998399 other business / technical services (AI calling, balance top-ups,
+// listing plans, membership, contact packs).
 const User = require('../models/User');
 const AdCampaign = require('../models/AdCampaign');
 const AiMinutePurchase = require('../models/AiMinutePurchase');
 const BalanceEntry = require('../models/BalanceEntry');
 const AppSetting = require('../models/AppSetting');
 const TaxDocument = require('../models/TaxDocument');
+const OwnerPlanPayment = require('../models/OwnerPlanPayment');
+const MembershipPayment = require('../models/MembershipPayment');
+const BuyerContactPayment = require('../models/BuyerContactPayment');
+const { OWNER_PLAN_TIERS } = require('../config/ownerPlans');
 
 const INVOICE_FROM = new Date(process.env.GST_INVOICE_FROM || '2026-12-17T00:00:00+05:30');
 const RATE = 18;
@@ -141,6 +146,7 @@ const createDoc = async ({ type, user, date, source, sourceKey, items, gross, re
 // ---------- What needs an invoice ----------
 const PLAN_LABELS = { monthly: 'Monthly', quarterly: 'Quarterly', halfYearly: 'Half-Yearly' };
 const PLAN_DAYS = { monthly: 30, quarterly: 90, halfYearly: 180 };
+const MEMBERSHIP_MONTHS = { '3_months': 3, '6_months': 6, '12_months': 12 };
 const adItems = (c, label) => (c.mode === 'own_account'
   ? [{ description: `Ad campaign management fee – ${c.projectName}${label}`, sac: SAC.marketing, weight: 1 }]
   : [
@@ -152,11 +158,15 @@ const adItems = (c, label) => (c.mode === 'own_account'
 const pendingSources = async (userId) => {
   const since = INVOICE_FROM;
   const byUser = userId ? { _id: String(userId) } : { 'campaignPlan.payments.paidAt': { $gte: since } };
-  const [users, campaigns, ai, topups] = await Promise.all([
+  const paidSince = (userField) => ({ ...(userId ? { [userField]: String(userId) } : {}), status: 'paid', paidAt: { $gte: since } });
+  const [users, campaigns, ai, topups, listing, membership, contacts] = await Promise.all([
     User.find(byUser).select('campaignPlan.payments').lean(),
     AdCampaign.find({ ...(userId ? { ownerUserId: String(userId) } : {}), $or: [{ 'payment.paidAt': { $gte: since } }, { 'extensions.at': { $gte: since } }] }).lean(),
     AiMinutePurchase.find({ ...(userId ? { builderUserId: String(userId) } : {}), status: 'paid', paidAt: { $gte: since } }).lean(),
-    BalanceEntry.find({ ...(userId ? { userId: String(userId) } : {}), kind: 'topup', status: 'paid', createdAt: { $gte: since } }).lean()
+    BalanceEntry.find({ ...(userId ? { userId: String(userId) } : {}), kind: 'topup', status: 'paid', createdAt: { $gte: since } }).lean(),
+    OwnerPlanPayment.find(paidSince('user')).lean(),
+    MembershipPayment.find(paidSince('user')).lean(),
+    BuyerContactPayment.find(paidSince('user')).lean()
   ]);
   const list = [];
   for (const u of users) {
@@ -184,6 +194,20 @@ const pendingSources = async (userId) => {
   for (const t of topups) {
     list.push({ userId: t.userId, date: t.createdAt, kind: 'topup', paymentId: t.paymentId, refId: String(t._id), gross: t.amount,
       items: [{ description: 'HomeFeet balance top-up (WhatsApp messages, design / voice-over services)', sac: SAC.services, weight: 1 }] });
+  }
+  // Listing plans, membership and contact packs (amounts saved in paise).
+  for (const p of listing) {
+    const t = OWNER_PLAN_TIERS[p.tier] || {};
+    list.push({ userId: String(p.user), date: p.paidAt, kind: 'listing', paymentId: p.razorpayPaymentId, refId: String(p._id), gross: r2(p.amount / 100),
+      items: [{ description: `HomeFeet listing plan – ${t.label || p.tier}${t.validityDays ? ` (${t.validityDays} days)` : ''}`, sac: SAC.services, weight: 1 }] });
+  }
+  for (const p of membership) {
+    list.push({ userId: String(p.user), date: p.paidAt, kind: 'membership', paymentId: p.razorpayPaymentId, refId: String(p._id), gross: r2(p.amount / 100),
+      items: [{ description: `HomeFeet membership – ${MEMBERSHIP_MONTHS[p.plan] || ''} months`, sac: SAC.services, weight: 1 }] });
+  }
+  for (const p of contacts) {
+    list.push({ userId: String(p.user), date: p.paidAt, kind: 'contacts', paymentId: p.razorpayPaymentId, refId: String(p._id), gross: r2(p.amount / 100),
+      items: [{ description: `Property contact pack – ${p.packSize} ${p.packSize === 1 ? 'property' : 'properties'}`, sac: SAC.services, weight: 1 }] });
   }
   return list.filter((x) => x.paymentId && x.gross > 0).sort((a, b) => new Date(a.date) - new Date(b.date));
 };
