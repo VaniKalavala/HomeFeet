@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
-import { uploadAdFile } from './AdCampaigns';
+import { uploadAdFile, type UploadProgress } from './AdCampaigns';
 
 // Admin > Ad Campaigns > "Promote HomeFeet to builders": HomeFeet's own
 // Facebook / Instagram lead campaign. No payment, no review: Launch puts it
@@ -64,7 +64,7 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
   const [f, setF] = useState<Form>(emptyForm);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+  const [uploading, setUploading] = useState<UploadProgress | null>(null);
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
   const cities = [...f.cities, ...f.otherCities.split(',').map((c) => c.trim()).filter(Boolean)];
   const days = Math.max(1, Math.round((new Date(f.endDate).getTime() - new Date(f.startDate).getTime()) / 86400000) + 1);
@@ -75,7 +75,7 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
     setError('');
     setUploading({ name: file.name, percent: 0 });
     try {
-      const r = await uploadAdFile(file, (percent) => setUploading({ name: file.name, percent }));
+      const r = await uploadAdFile(file, (percent, stage) => setUploading({ name: file.name, percent, stage }));
       if (kind === 'video' && r.type !== 'video') throw new Error('Choose an MP4 or MOV video.');
       if (kind === 'image' && r.type !== 'image') throw new Error('Choose a JPG or PNG image.');
       set(kind === 'video' ? { videoUrl: r.url } : { imageUrl: r.url });
@@ -151,13 +151,13 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
             </label>
             {f.mediaType === 'video' && (
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">
-                <Upload className="h-4 w-4" /> Video (MP4/MOV, up to 50 MB)
+                <Upload className="h-4 w-4" /> Video (MP4/MOV, up to 500 MB)
                 <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={(e) => upload(e.target.files?.[0], 'video')} />
               </label>
             )}
             {f.imageUrl && <img src={f.imageUrl} alt="Banner" className="h-20 w-20 rounded-lg border object-cover" />}
             {f.videoUrl && <span className="self-center text-xs font-semibold text-green-700">✓ Video uploaded</span>}
-            {uploading && <span className="self-center text-xs text-slate-600">Uploading {uploading.name}… {uploading.percent}%</span>}
+            {uploading && <span className="self-center text-xs text-slate-600">{uploading.stage === 'Compressing' ? 'Compressing video' : 'Uploading'} {uploading.name}… {uploading.percent}%</span>}
           </div>
         </div>
         <label className="flex items-start gap-2 text-sm md:col-span-2">

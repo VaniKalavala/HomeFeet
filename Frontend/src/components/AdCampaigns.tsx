@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarPlus, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, Wallet, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
+import { compressAdVideo } from '../lib/compressVideo';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
 // Builder/owner side of project ad campaigns: the "Promote project" form and
@@ -369,33 +370,24 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
     offer: ''
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+  const [uploading, setUploading] = useState<UploadProgress | null>(null);
 
-  // Upload a new banner or video (with progress), then use it in the ad.
-  const uploadMedia = (file: File, kind: 'image' | 'video') => {
-    const limit = kind === 'video' ? 50 : 10;
-    if (file.size > limit * 1024 * 1024) { setError(`That ${kind === 'video' ? 'video' : 'banner'} is larger than ${limit} MB.`); return; }
+  // Upload a new banner or video (compressing big videos first), then use it in the ad.
+  const uploadMedia = async (file: File, _kind: 'image' | 'video') => {
     setError('');
     setUploading({ name: file.name, percent: 0 });
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_BASE}/ads/upload`);
-    xhr.setRequestHeader('Authorization', `Bearer ${localStorage.getItem('token')}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploading({ name: file.name, percent: Math.round((e.loaded / e.total) * 100) }); };
-    xhr.onload = () => {
-      setUploading(null);
-      let data: any = {};
-      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status >= 300) { setError(data.error || `Upload failed (HTTP ${xhr.status})`); return; }
+    try {
+      const data = await uploadAdFile(file, (percent, stage) => setUploading({ name: file.name, percent, stage }));
       if (data.type === 'video') set({ videoUrl: data.url, mediaType: 'video' });
       else {
         setImages((list) => [data.url, ...list]);
         set({ imageUrl: data.url });
       }
-    };
-    xhr.onerror = () => { setUploading(null); setError('Upload failed. Check your internet connection and try again.'); };
-    const body = new FormData();
-    body.append('file', file);
-    xhr.send(body);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setUploading(null);
+    }
   };
 
   useEffect(() => {
@@ -536,7 +528,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                       <input id="ad-video-file" type="file" accept="video/mp4,video/quicktime" className="hidden"
                         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadMedia(f, 'video'); }} />
                     </label>
-                    <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 50 MB. Best: 15–60 seconds, square (1:1) or vertical (4:5 / 9:16). Shown on Facebook & Instagram; Google Search ads are text only.</p>
+                    <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 500 MB (big videos are made smaller automatically). Best: 15–60 seconds, square (1:1) or vertical (4:5 / 9:16). Shown on Facebook & Instagram; Google Search ads are text only.</p>
                     {form.videoUrl && <p className="mt-1 text-xs font-semibold text-green-700">✓ Video uploaded</p>}
                     <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video:</p>
                   </div>
@@ -558,7 +550,8 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                 <p className="text-xs text-slate-500">Banner: JPG or PNG, up to 10 MB. Best 1080 × 1080 (square) or 1200 × 628; keep text small, Facebook shows ads with little text more.</p>
                 {uploading && (
                   <div className="text-xs">
-                    <p className="font-semibold text-slate-700">Uploading {uploading.name}… {uploading.percent}%</p>
+                    <p className="font-semibold text-slate-700">{uploading.stage === 'Compressing' ? 'Compressing video' : 'Uploading'} {uploading.name}… {uploading.percent}%</p>
+                    {uploading.stage === 'Compressing' && <p className="text-xs text-slate-500">Making the video smaller for the ad. Keep this page open.</p>}
                     <div className="mt-1 h-1.5 w-full rounded bg-slate-200"><div className="h-1.5 rounded bg-teal-600" style={{ width: `${uploading.percent}%` }} /></div>
                   </div>
                 )}
@@ -671,8 +664,16 @@ const ConnectionCard: React.FC<{ platform: 'meta' | 'google'; conn?: Connection;
 };
 
 // ---------------- Ad Campaigns tab ----------------
-// Upload a banner (JPG/PNG ≤10 MB) or video (MP4/MOV ≤50 MB) with progress.
-export const uploadAdFile = (file: File, onProgress: (percent: number) => void) => new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
+// Upload a banner (JPG/PNG ≤10 MB) or video (MP4/MOV) with progress. A video
+// over 20 MB (up to 500 MB) is first compressed in the browser to fit 50 MB.
+export type UploadProgress = { name: string; percent: number; stage?: 'Compressing' | 'Uploading' };
+export const uploadAdFile = async (file: File, onProgress: (percent: number, stage: 'Compressing' | 'Uploading') => void) => {
+  const isVideo = file.type.startsWith('video/') || /\.(mp4|mov)$/i.test(file.name);
+  if (!isVideo && file.size > 10 * 1024 * 1024) throw new Error('That banner is larger than 10 MB.');
+  const ready = isVideo ? await compressAdVideo(file, (p) => onProgress(p, 'Compressing')) : file;
+  return sendAdFile(ready, (p) => onProgress(p, 'Uploading'));
+};
+const sendAdFile = (file: File, onProgress: (percent: number) => void) => new Promise<{ url: string; type: 'image' | 'video' }>((resolve, reject) => {
   const xhr = new XMLHttpRequest();
   xhr.open('POST', `${API_BASE}/ads/upload`);
   xhr.setRequestHeader('Authorization', `Bearer ${localStorage.getItem('token')}`);
@@ -696,19 +697,17 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
   const [imageUrl, setImageUrl] = useState(campaign.imageUrl);
   const [videoUrl, setVideoUrl] = useState(campaign.videoUrl || '');
   const [images, setImages] = useState<string[]>([campaign.imageUrl].filter(Boolean));
-  const [uploading, setUploading] = useState<{ name: string; percent: number } | null>(null);
+  const [uploading, setUploading] = useState<UploadProgress | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isLive = Boolean(campaign.meta?.campaignId) && campaign.platforms.includes('meta');
   const unchanged = mediaType === (campaign.mediaType || 'image') && imageUrl === campaign.imageUrl && (mediaType === 'image' || videoUrl === (campaign.videoUrl || ''));
 
-  const upload = async (file: File, kind: 'image' | 'video') => {
-    const limit = kind === 'video' ? 50 : 10;
-    if (file.size > limit * 1024 * 1024) { setError(`That ${kind === 'video' ? 'video' : 'banner'} is larger than ${limit} MB.`); return; }
+  const upload = async (file: File, _kind: 'image' | 'video') => {
     setError('');
     setUploading({ name: file.name, percent: 0 });
     try {
-      const data = await uploadAdFile(file, (percent) => setUploading({ name: file.name, percent }));
+      const data = await uploadAdFile(file, (percent, stage) => setUploading({ name: file.name, percent, stage }));
       if (data.type === 'video') { setVideoUrl(data.url); setMediaType('video'); } else { setImages((l) => [data.url, ...l]); setImageUrl(data.url); }
     } catch (err: any) {
       setError(err.message);
@@ -756,7 +755,7 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
               <input type="file" accept="video/mp4,video/quicktime" className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f, 'video'); }} />
             </label>
-            <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 50 MB. Best: 15–60 seconds, square or vertical.</p>
+            <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 500 MB (big videos are made smaller automatically). Best: 15–60 seconds, square or vertical.</p>
             <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video:</p>
           </div>
         )}
@@ -777,7 +776,8 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
 
         {uploading && (
           <div className="mt-2 text-xs">
-            <p className="font-semibold text-slate-700">Uploading {uploading.name}… {uploading.percent}%</p>
+            <p className="font-semibold text-slate-700">{uploading.stage === 'Compressing' ? 'Compressing video' : 'Uploading'} {uploading.name}… {uploading.percent}%</p>
+                    {uploading.stage === 'Compressing' && <p className="text-xs text-slate-500">Making the video smaller for the ad. Keep this page open.</p>}
             <div className="mt-1 h-1.5 w-full rounded bg-slate-200"><div className="h-1.5 rounded bg-teal-600" style={{ width: `${uploading.percent}%` }} /></div>
           </div>
         )}
