@@ -67,7 +67,7 @@ ${credit ? '<p class="muted">This credit note reduces the taxable value and GST 
   w.document.close();
 };
 
-export const TaxDocList: React.FC<{ docs: TaxDoc[]; empty?: string }> = ({ docs, empty }) => {
+export const TaxDocList: React.FC<{ docs: TaxDoc[]; empty?: string; showBuyer?: boolean }> = ({ docs, empty, showBuyer }) => {
   if (!docs.length) return <p className="text-sm text-slate-500">{empty || 'No tax invoices yet.'}</p>;
   return (
     <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white text-sm">
@@ -76,6 +76,7 @@ export const TaxDocList: React.FC<{ docs: TaxDoc[]; empty?: string }> = ({ docs,
           <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${d.type === 'invoice' ? 'bg-teal-50 text-teal-700' : 'bg-amber-50 text-amber-800'}`}>{d.type === 'invoice' ? 'Tax invoice' : 'Credit note'}</span>
           <span className="font-mono font-semibold">{d.number}</span>
           <span className="text-slate-500">{day(d.date)}</span>
+          {showBuyer && <span className="max-w-[16rem] truncate font-semibold text-slate-900" title={[d.buyer?.company, d.buyer?.name, d.buyer?.phone, d.buyer?.gstin].filter(Boolean).join(' · ')}>{d.buyer?.company || d.buyer?.name || d.buyer?.phone || '—'}{d.buyer?.gstin ? <span className="ml-1 font-mono text-[11px] font-normal text-slate-500">{d.buyer.gstin}</span> : null}</span>}
           <span className="min-w-0 flex-1 truncate text-slate-700">{d.lines[0]?.description}{d.lines.length > 1 ? ` + ${d.lines.length - 1} more` : ''}</span>
           <span className="font-semibold tabular-nums">₹{money(d.totals.total)}</span>
           <button type="button" onClick={() => printTaxDocument(d)} className="flex items-center gap-1 font-semibold text-teal-700 hover:underline"><Printer className="h-4 w-4" /> Download</button>

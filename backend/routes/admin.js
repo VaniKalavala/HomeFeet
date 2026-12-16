@@ -1025,6 +1025,9 @@ router.put('/gst/settings', isAdmin, async (req, res) => {
 router.get('/gst/export', isAdmin, async (req, res) => {
   try { res.json(await require('../lib/gstInvoices').exportMonth(req.query.month)); } catch (err) { balanceSend(res, err); }
 });
+router.get('/gst/invoices', isAdmin, async (req, res) => {
+  try { res.json(await require('../lib/gstInvoices').listMonth(req.query.month)); } catch (err) { balanceSend(res, err); }
+});
 router.get('/gst/documents', isAdmin, async (req, res) => {
   try {
     const user = await require('../lib/balance').findAccount(req.query.phone);

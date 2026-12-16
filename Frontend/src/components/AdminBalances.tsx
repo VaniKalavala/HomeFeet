@@ -1,7 +1,7 @@
 // Admin: refund requests (approve / reject), design / voice-over charges,
 // and any account's HomeFeet balance.
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Search, Undo2 } from 'lucide-react';
+import { Download, FileText, RefreshCw, Search, Undo2 } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { BalanceStatementView, inr, type BalanceStatement } from './BalancePanel';
 import LinkText from './LinkText';
@@ -34,6 +34,20 @@ const AdminBalances: React.FC = () => {
   const [seller, setSeller] = useState<Record<string, string> | null>(null);
   const [month, setMonth] = useState(() => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 7));
   const [exportInfo, setExportInfo] = useState('');
+  const [monthDocs, setMonthDocs] = useState<{ documents: TaxDoc[]; summary: { invoices: number; creditNotes: number; invoiced: number; credited: number; taxable: number; gst: number } } | null>(null);
+  const [docType, setDocType] = useState<'all' | 'invoice' | 'credit_note'>('all');
+  const [docSearch, setDocSearch] = useState('');
+  const [docsBusy, setDocsBusy] = useState(false);
+  useEffect(() => {
+    setDocsBusy(true);
+    call(`/gst/invoices?month=${month}`).then(setMonthDocs).catch((err) => { setMonthDocs(null); setExportInfo(err.message); }).finally(() => setDocsBusy(false));
+  }, [month]);
+  const shownDocs = (monthDocs?.documents || []).filter((d) => {
+    if (docType !== 'all' && d.type !== docType) return false;
+    const q = docSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [d.number, d.buyer?.company, d.buyer?.name, d.buyer?.phone, d.buyer?.gstin, ...d.lines.map((l) => l.description)].some((x) => String(x || '').toLowerCase().includes(q));
+  });
   useEffect(() => { call('/gst/settings').then((d) => setSeller(d.settings)).catch(() => {}); }, []);
   const saveSeller = async () => {
     if (!seller) return;
@@ -127,6 +141,39 @@ const AdminBalances: React.FC = () => {
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900"><FileText className="h-4 w-4 text-teal-600" /> Tax invoices &amp; credit notes</h3>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs font-semibold text-slate-700">Month
+            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-semibold text-slate-700">Show
+            <select value={docType} onChange={(e) => setDocType(e.target.value as typeof docType)} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm">
+              <option value="all">Invoices + credit notes</option>
+              <option value="invoice">Tax invoices</option>
+              <option value="credit_note">Credit notes</option>
+            </select>
+          </label>
+          <label className="min-w-[12rem] flex-1 text-xs font-semibold text-slate-700">Search
+            <input value={docSearch} onChange={(e) => setDocSearch(e.target.value)} placeholder="Number, name, phone, GSTIN or item" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </label>
+          <button type="button" disabled={Boolean(busy)} onClick={exportCsv} className="flex items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Download className="h-4 w-4" /> {busy === 'export' ? 'Preparing…' : 'GST export (CSV)'}</button>
+        </div>
+        {monthDocs && (
+          <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+            <div className="rounded-lg bg-teal-50 p-2"><p className="text-xs font-semibold text-teal-800">Invoices</p><p className="font-black text-slate-900">{monthDocs.summary.invoices} · {inr(monthDocs.summary.invoiced)}</p></div>
+            <div className="rounded-lg bg-amber-50 p-2"><p className="text-xs font-semibold text-amber-800">Credit notes</p><p className="font-black text-slate-900">{monthDocs.summary.creditNotes} · {inr(monthDocs.summary.credited)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs font-semibold text-slate-600">Net taxable value</p><p className="font-black text-slate-900">{inr(monthDocs.summary.taxable)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs font-semibold text-slate-600">Net GST</p><p className="font-black text-slate-900">{inr(monthDocs.summary.gst)}</p></div>
+          </div>
+        )}
+        {exportInfo && <p className="mt-2 text-xs text-slate-600">{exportInfo}</p>}
+        <div className="mt-3">
+          {docsBusy ? <p className="text-sm text-slate-500">Loading…</p> : <TaxDocList docs={shownDocs} showBuyer empty={docSearch || docType !== 'all' ? 'Nothing matches.' : 'No tax invoices or credit notes in this month.'} />}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Download opens the invoice to print or save as PDF. The GST export has one row per line (taxable value, CGST / SGST / IGST, SAC, buyer GSTIN) for GSTR-1: give it to your accountant.</p>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h3 className="mb-2 font-bold text-slate-900">Account balance &amp; design / voice-over charges</h3>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-xs font-semibold text-slate-700">Builder's phone
@@ -160,17 +207,6 @@ const AdminBalances: React.FC = () => {
         )}
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h3 className="mb-2 font-bold text-slate-900">Monthly GST export (for GSTR-1)</h3>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="text-xs font-semibold text-slate-700">Month
-            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <button type="button" disabled={Boolean(busy)} onClick={exportCsv} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy === 'export' ? 'Preparing…' : 'Download CSV'}</button>
-          {exportInfo && <span className="text-xs text-slate-600">{exportInfo}</span>}
-        </div>
-        <p className="mt-1 text-xs text-slate-500">Every tax invoice and credit note of the month, one row per line (taxable value, CGST / SGST / IGST, SAC, buyer GSTIN). Give it to your accountant.</p>
-      </section>
 
       {seller && (
         <section className="rounded-xl border border-slate-200 bg-white p-4">

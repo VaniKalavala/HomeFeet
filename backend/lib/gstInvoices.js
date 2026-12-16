@@ -255,6 +255,27 @@ const documentsFor = async (userId) => {
   return TaxDocument.find({ userId: String(userId) }).sort({ date: -1, number: -1 }).lean();
 };
 
+// ---------- Admin: every invoice / credit note of a month ----------
+const monthRange = (month) => {
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw httpError('Choose a month (YYYY-MM).');
+  const [y, m] = month.split('-').map(Number);
+  return { from: new Date(Date.UTC(y, m - 1, 1) - 5.5 * 3600 * 1000), to: new Date(Date.UTC(y, m, 1) - 5.5 * 3600 * 1000) };
+};
+const listMonth = async (month) => {
+  const { from, to } = monthRange(month);
+  await ensureInvoices(null).catch((err) => console.error('[gst] invoices', err.message));
+  const documents = await TaxDocument.find({ date: { $gte: from, $lt: to } }).sort({ date: -1, number: -1 }).limit(2000).lean();
+  const sum = (type, k) => r2(documents.filter((d) => d.type === type).reduce((t, d) => t + (d.totals?.[k] || 0), 0));
+  return {
+    documents,
+    summary: {
+      invoices: documents.filter((d) => d.type === 'invoice').length, creditNotes: documents.filter((d) => d.type === 'credit_note').length,
+      invoiced: sum('invoice', 'total'), credited: sum('credit_note', 'total'),
+      taxable: r2(sum('invoice', 'taxable') - sum('credit_note', 'taxable')), gst: r2(sum('invoice', 'gst') - sum('credit_note', 'gst'))
+    }
+  };
+};
+
 // ---------- Monthly export (CSV, one row per line) ----------
 const csvCell = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const exportMonth = async (month) => {
@@ -286,5 +307,5 @@ const exportMonth = async (month) => {
 
 module.exports = {
   INVOICE_FROM, RATE, SAC, STATES, validGstin, sellerSettings, saveSellerSettings, saveBuyerDetails, fyOf,
-  ensureInvoices, creditNoteFor, documentsFor, exportMonth
+  ensureInvoices, creditNoteFor, documentsFor, exportMonth, listMonth
 };
