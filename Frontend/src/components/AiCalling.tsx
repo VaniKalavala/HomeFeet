@@ -366,7 +366,7 @@ export const AiCallingPanel: React.FC = () => {
         </p>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
           <li>Every call is recorded, with a written summary on the lead</li>
-          <li>Booked site visits get a confirmation call from your telecaller the evening before</li>
+          <li>Booked site visits get a confirmation call before the visit</li>
           <li>You only pay for minutes the AI actually talks</li>
         </ul>
         {data.pricing && data.canBuy ? (

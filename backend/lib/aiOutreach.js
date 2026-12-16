@@ -40,7 +40,7 @@ const DEFAULT_PITCH = [
   '- Buyer enquiries come straight to the builder on WhatsApp, with name and number. No middleman.',
   '- Free CRM: Facebook, Instagram, Google Sheet and portal leads in one place, with stages, notes and follow-up dates.',
   '- Every new lead gets a WhatsApp message at once, and an optional AI call within minutes in Telugu, English or Hindi that answers questions and books site visits.',
-  '- Site visits are confirmed by a telecaller the evening before.',
+  '- Site visits are confirmed by a call before the visit.',
   '- Budget friendly: listing and CRM are free; AI calling is three rupees fifty paise per minute plus GST, only if wanted.',
   '- Different from other portals: no paid package needed to start, and every lead is followed up until the site visit.',
   CALLBACK_LINE,
@@ -95,6 +95,8 @@ const getSettings = async () => {
   // Plan 4: the pitch tells the builder the call back number (added to a pitch the admin edited too).
   if (doc && saved.pitch && !saved.pitch.includes('9014011885')) saved.pitch = `${saved.pitch.trim()}\n${CALLBACK_LINE}`;
   if (doc && saved.plan < 4) saved.plan = 4;
+  // No "evening before" promise: visits are confirmed by a call before the visit (saved pitches too).
+  if (doc && saved.pitch) saved.pitch = saved.pitch.replace('Site visits are confirmed by a telecaller the evening before.', 'Site visits are confirmed by a call before the visit.');
   return { ...DEFAULTS, ...saved };
 };
 
