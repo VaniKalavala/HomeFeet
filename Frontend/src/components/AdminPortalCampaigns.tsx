@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Pause, Play, Plus, RefreshCw, Rocket, Square, Trash2, Upload, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
-import { uploadAdFile, type UploadProgress } from './AdCampaigns';
+import { uploadAdFile, uploadStageText, videoWithCover, type UploadProgress } from './AdCampaigns';
 
 // Admin > Ad Campaigns > "Promote HomeFeet to builders": HomeFeet's own
 // Facebook / Instagram lead campaign. No payment, no review: Launch puts it
@@ -86,7 +86,14 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
     setBusy(launch ? 'launch' : 'save'); setError('');
     let saved = false;
     try {
-      const { campaign } = await call('', 'POST', { ...f, cities });
+      let video = { videoUrl: f.videoUrl, videoSourceUrl: f.videoUrl };
+      if (f.mediaType === 'video' && f.videoUrl && f.imageUrl) {
+        const r = await videoWithCover(f.videoUrl, f.imageUrl, (percent, stage) => setUploading({ name: 'video', percent, stage }));
+        setUploading(null);
+        if (r.note) alert(r.note);
+        video = { videoUrl: r.url, videoSourceUrl: f.videoUrl };
+      }
+      const { campaign } = await call('', 'POST', { ...f, ...video, cities });
       saved = true;
       if (launch) {
         if (!window.confirm(`Launch "${f.name}" now on HomeFeet's Facebook Page?\n\n${rupees(Number(f.dailyBudget))} a day in ${cities.join(', ')} till ${dayText(f.endDate)} (about ${rupees(total)} + GST, charged to HomeFeet's ad account).`)) { onSaved(); return; }
@@ -151,13 +158,13 @@ const NewCampaignForm: React.FC<{ onSaved: (error?: string) => void; onCancel: (
             </label>
             {f.mediaType === 'video' && (
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">
-                <Upload className="h-4 w-4" /> Video (MP4/MOV, up to 500 MB)
+                <Upload className="h-4 w-4" /> Video (MP4/MOV, up to 500 MB; the cover is added for 3 s at the end)
                 <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={(e) => upload(e.target.files?.[0], 'video')} />
               </label>
             )}
             {f.imageUrl && <img src={f.imageUrl} alt="Banner" className="h-20 w-20 rounded-lg border object-cover" />}
             {f.videoUrl && <span className="self-center text-xs font-semibold text-green-700">✓ Video uploaded</span>}
-            {uploading && <span className="self-center text-xs text-slate-600">{uploading.stage === 'Compressing' ? 'Compressing video' : 'Uploading'} {uploading.name}… {uploading.percent}%</span>}
+            {uploading && <span className="self-center text-xs text-slate-600">{uploadStageText(uploading)}</span>}
           </div>
         </div>
         <label className="flex items-start gap-2 text-sm md:col-span-2">

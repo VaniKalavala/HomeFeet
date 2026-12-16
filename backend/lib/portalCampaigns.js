@@ -56,8 +56,10 @@ const readInput = (input = {}) => {
   const videoUrl = mediaType === 'video' ? String(input.videoUrl || '').trim() : '';
   if (!/^https?:\/\//.test(imageUrl)) throw httpError(mediaType === 'video' ? 'Upload a cover image for the video.' : 'Upload the banner image.');
   if (mediaType === 'video' && !/^https?:\/\//.test(videoUrl)) throw httpError('Upload the video.');
+  const source = String(input.videoSourceUrl || '').trim();
+  const videoSourceUrl = mediaType === 'video' ? (/^https?:\/\//.test(source) ? source : videoUrl) : '';
   return {
-    name, cities, dailyBudget, startDate, endDate, primaryText, mediaType, imageUrl, videoUrl,
+    name, cities, dailyBudget, startDate, endDate, primaryText, mediaType, imageUrl, videoUrl, videoSourceUrl,
     headline: String(input.headline || '').trim().slice(0, 120) || 'Get more buyer leads for your projects',
     description: String(input.description || '').trim().slice(0, 200) || 'HomeFeet.in - leads, CRM and AI calling for builders',
     autoAiCall: Boolean(input.autoAiCall)

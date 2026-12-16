@@ -51,7 +51,8 @@ const adCampaignSchema = new mongoose.Schema({
   imageUrl: { type: String, default: '' },        // banner (and the video's thumbnail)
   // Optional video ad (Facebook & Instagram; Google Search ads are text).
   mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
-  videoUrl: { type: String, default: '' },
+  videoUrl: { type: String, default: '' },        // what the ad uses: the video with the cover image at the end
+  videoSourceUrl: { type: String, default: '' },  // the video as uploaded (a new cover is added to this)
   // Last time the builder changed the banner/video after creating the campaign.
   //   saved      - not launched yet; the new media is used at launch
   //   applying   - being swapped into the running Facebook/Instagram ad

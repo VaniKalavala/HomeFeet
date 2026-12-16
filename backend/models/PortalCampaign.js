@@ -15,7 +15,8 @@ const portalCampaignSchema = new mongoose.Schema({
   description: { type: String, default: '', trim: true },
   mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
   imageUrl: { type: String, default: '' },
-  videoUrl: { type: String, default: '' },
+  videoUrl: { type: String, default: '' },        // the video with the cover image at the end
+  videoSourceUrl: { type: String, default: '' },  // the video as uploaded
   autoAiCall: { type: Boolean, default: false },   // queue each new lead for the AI intro call
   status: { type: String, enum: ['draft', 'live', 'paused', 'ended', 'failed'], default: 'draft', index: true },
   statusNote: { type: String, default: '' },

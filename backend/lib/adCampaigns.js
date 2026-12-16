@@ -160,6 +160,7 @@ const createCampaign = async ({ userId, propertyId, input }) => {
     imageUrl: mediaUrl(input.imageUrl) || draft.imageUrl,
     mediaType: input.mediaType === 'video' && mediaUrl(input.videoUrl) ? 'video' : 'image',
     videoUrl: input.mediaType === 'video' ? mediaUrl(input.videoUrl) : '',
+    videoSourceUrl: input.mediaType === 'video' ? (mediaUrl(input.videoSourceUrl) || mediaUrl(input.videoUrl)) : '',
     landingUrl: draft.landingUrl,
     offer: String(input.offer || '').slice(0, 60),
     pricing: price,
@@ -477,6 +478,7 @@ const changeMedia = async (campaign, input = {}) => {
   campaign.mediaType = mediaType;
   campaign.imageUrl = imageUrl;
   campaign.videoUrl = videoUrl;
+  campaign.videoSourceUrl = mediaType === 'video' ? (mediaUrl(input.videoSourceUrl) || videoUrl) : '';
 
   return applyToRunningAd(campaign, { kind: 'media', previous });
 };
