@@ -37,6 +37,16 @@ router.post('/my-balance/topup/verify', owner(async (req, res, ws) => {
   const { amount } = await balance.verifyTopup(ws.builder._id, req.body || {});
   res.json({ added: amount, statement: await balance.statement(ws.builder._id) });
 }));
+// GST tax invoices / credit notes and the builder's GST details.
+router.get('/my-invoices', owner(async (_req, res, ws) => {
+  const gst = require('../lib/gstInvoices');
+  const User = require('../models/User');
+  const u = await User.findById(ws.builder._id).select('gstDetails builderCompanyName').lean();
+  res.json({ documents: await gst.documentsFor(ws.builder._id), gstDetails: u?.gstDetails || {}, company: u?.builderCompanyName || '', invoicesFrom: gst.INVOICE_FROM });
+}));
+router.put('/my-gst-details', owner(async (req, res, ws) => {
+  res.json({ gstDetails: await require('../lib/gstInvoices').saveBuyerDetails(ws.builder._id, req.body || {}) });
+}));
 router.post('/my-balance/refund', owner(async (_req, res, ws) => {
   await balance.requestRefund(ws.builder._id, ws.user._id);
   res.json({ statement: await balance.statement(ws.builder._id), message: 'Refund asked. Your HomeFeet ads are paused. HomeFeet checks the final ad spend and refunds within 2 working days.' });

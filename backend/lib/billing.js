@@ -56,7 +56,7 @@ const billingFor = async (userId) => {
       // pricing also holds the paid extensions (listed on their own below):
       // the first payment is what is left after taking them out.
       const firstTotal = (c.pricing?.total || 0) - paidExt.reduce((t, e) => t + (e.amount || 0), 0);
-      const carry = c.pricing?.carryOver || 0;
+      const carry = (c.pricing?.carryOver || 0) + (c.pricing?.carryGst || 0); // with its GST
       // Each paid extension's ad budget / fee / GST (same price rule as when it was bought).
       const { quote, pricing: adPricing } = require('./adsConfig');
       const extPart = paidExt.reduce((t, e) => {
@@ -64,7 +64,11 @@ const billingFor = async (userId) => {
         if (c.mode === 'own_account') {
           const p = adPricing(); const fee = p.ownAccountExtendFee || 0;
           q = { adBudget: 0, serviceFee: fee, gst: Math.round(fee * p.gstPercent / 100) };
-        } else q = quote({ mode: 'managed', dailyBudget: c.dailyBudget || 0, days: e.days || 0 });
+        } else {
+          q = quote({ mode: 'managed', dailyBudget: c.dailyBudget || 0, days: e.days || 0 });
+          // Campaigns priced before 17 Dec 2026 had GST on the fee only.
+          if (c.pricing?.gstBase !== 'all') q.gst = Math.round(q.serviceFee * adPricing().gstPercent / 100);
+        }
         return { adBudget: t.adBudget + q.adBudget, serviceFee: t.serviceFee + q.serviceFee, gst: t.gst + q.gst };
       }, { adBudget: 0, serviceFee: 0, gst: 0 });
       const first = {

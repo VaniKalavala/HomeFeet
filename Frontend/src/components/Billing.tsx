@@ -8,6 +8,7 @@ import { Bot, Download, Megaphone, Printer, Receipt, Share2, Sparkles } from 'lu
 import { API_BASE } from '../lib/api';
 import ListingsSidebar from './ListingsSidebar';
 import BalancePanel, { type BalanceStatement } from './BalancePanel';
+import { GstDetailsForm, TaxDocList, type GstDetails, type TaxDoc } from './TaxDocuments';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}`, 'Content-Type': 'application/json' });
@@ -131,6 +132,8 @@ const Billing: React.FC = () => {
   const [filter, setFilter] = useState('all');
   const [balance, setBalance] = useState<BalanceStatement | null>(null);
   useEffect(() => { balanceApi('/my-balance').then(setBalance).catch(() => {}); }, []);
+  const [tax, setTax] = useState<{ documents: TaxDoc[]; gstDetails: GstDetails; company: string } | null>(null);
+  useEffect(() => { balanceApi('/my-invoices').then(setTax).catch(() => {}); }, [balance]);
   useEffect(() => {
     (async () => {
       try {
@@ -269,6 +272,14 @@ const Billing: React.FC = () => {
             </div>
           </div>
           <BalancePanel statement={balance} api={balanceApi} onChange={setBalance} payTopup={payTopup} />
+          {tax && (
+            <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <h2 className="mb-1 text-lg font-bold text-slate-900">GST tax invoices &amp; credit notes</h2>
+              <p className="mb-3 text-xs text-slate-500">One tax invoice for every payment from 17 Dec 2026, and a credit note for every refund. Add your GSTIN to claim input tax credit.</p>
+              <GstDetailsForm value={tax.gstDetails} company={tax.company} save={async (v) => (await balanceApi('/my-gst-details', 'PUT', v)).gstDetails} />
+              <div className="mt-3"><TaxDocList docs={tax.documents} empty="No tax invoices yet. They appear here after your next payment." /></div>
+            </section>
+          )}
           {body()}
         </main>
       </div>

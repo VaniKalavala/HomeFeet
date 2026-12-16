@@ -66,7 +66,10 @@ const adsPart = (campaigns) => {
   const rows = campaigns.map((c) => {
     const budget = Number(c.pricing?.adBudget) || 0;
     // Per rupee of ad budget: + 15% service fee + GST (carry-over is not part of it).
-    const factor = budget > 0 ? (budget + (Number(c.pricing?.serviceFee) || 0) + (Number(c.pricing?.gst) || 0)) / budget : 1;
+    const fee = Number(c.pricing?.serviceFee) || 0;
+    const factor = budget <= 0 ? 1 : c.pricing?.gstBase === 'all'
+      ? ((budget + fee) / budget) * (1 + (Number(require('./adsConfig').pricing().gstPercent) || 0) / 100)
+      : (budget + fee + (Number(c.pricing?.gst) || 0)) / budget;
     const paidBudget = budget + (Number(c.carry?.settled) || 0);
     const spent = spentOf(c);
     const left = Math.max(0, paidBudget - spent);
@@ -307,6 +310,13 @@ const approveRefund = async (entryId, by = 'Admin') => {
   entry.status = failed ? 'partial' : 'paid';
   entry.markModified('refund');
   await entry.save();
+  // GST credit note for each refunded payment (against its tax invoice).
+  const gst = require('./gstInvoices');
+  await gst.ensureInvoices(userId).catch(() => {});
+  for (const x of allParts.filter((y) => !y.error && y.refundId)) {
+    await gst.creditNoteFor({ refundEntryId: String(entry._id), paymentId: x.paymentId, amount: x.amount, refundId: x.refundId })
+      .catch((err) => console.error('[refund] credit note', err.message));
+  }
   return { entry, statement: await statement(userId) };
 };
 

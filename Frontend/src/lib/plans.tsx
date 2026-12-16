@@ -128,6 +128,9 @@ export interface CampaignPlan {
   manager: boolean;
 }
 
+// Plan prices are before GST; 18% GST is added at checkout (since 17 Dec 2026).
+export const PLAN_GST_PERCENT = 18;
+export const withPlanGst = (price: number) => Math.round(price * (1 + PLAN_GST_PERCENT / 100));
 export const CAMPAIGN_PLANS: CampaignPlan[] = [
   { value: 'monthly', label: 'Monthly', price: 15000, months: 1, projects: '1 project', platforms: 'Facebook + Instagram', creatives: '1 design + 1 video for the month', radius: 'Up to 10 km', leadDelivery: 'Marketing Dashboard + instant WhatsApp alert', report: 'End of month', manager: false },
   { value: 'quarterly', label: 'Quarterly', price: 30000, months: 3, mostPopular: true, projects: 'Up to 2 projects', platforms: 'Facebook + Instagram + Google', creatives: '3 designs + 1 video for the 3 months', radius: 'Up to 25 km', leadDelivery: 'Marketing Dashboard + instant WhatsApp alert', report: 'Every month', manager: false },
@@ -138,7 +141,8 @@ const yesNo = (v: boolean) => (v ? <Check className="mx-auto h-4 w-4 text-teal-6
 
 export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: CampaignPlan) => React.ReactNode }> = [
   { label: 'Plan validity', render: (p) => `${p.months * 30} Days` },
-  { label: 'Works out to', render: (p) => `₹${Math.round(p.price / p.months).toLocaleString('en-IN')} / month` },
+  { label: 'Price with GST', render: (p) => `₹${withPlanGst(p.price).toLocaleString('en-IN')} (₹${p.price.toLocaleString('en-IN')} + ${PLAN_GST_PERCENT}% GST)` },
+  { label: 'Works out to', render: (p) => `₹${Math.round(p.price / p.months).toLocaleString('en-IN')} / month + GST` },
   { label: 'Projects you can advertise', render: (p) => p.projects },
   { label: 'Ads shown on', render: (p) => p.platforms },
   { label: 'Ad creatives (images / videos)', render: (p) => p.creatives },

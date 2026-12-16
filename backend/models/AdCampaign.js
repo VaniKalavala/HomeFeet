@@ -79,6 +79,8 @@ const adCampaignSchema = new mongoose.Schema({
     // + extra ad spend of earlier campaigns added / - unused budget taken off
     // (lib/adCarry.js); already inside total.
     carryOver: { type: Number, default: 0 },
+    carryGst: { type: Number, default: 0 },        // GST on the carry-over (ad budget carries GST when gstBase is 'all')
+    gstBase: { type: String, default: 'fee' },     // 'fee' (before 17 Dec 2026) | 'all' (ad budget + fee)
     total: { type: Number, default: 0 }
   },
   // Where pricing.carryOver came from (settled when this campaign is paid).
@@ -131,7 +133,7 @@ const adCampaignSchema = new mongoose.Schema({
     _id: false,
     status: { type: String, default: '' },
     days: { type: Number, default: 0 },
-    pricing: { _id: false, adBudget: Number, serviceFee: Number, gst: Number, carryOver: Number, total: Number },
+    pricing: { _id: false, adBudget: Number, serviceFee: Number, gst: Number, carryOver: Number, carryGst: Number, gstBase: String, total: Number },
     carryFrom: { type: [{ _id: false, campaignId: String, projectName: String, amount: Number }], default: [] },
     orderId: { type: String, default: '' }
   },

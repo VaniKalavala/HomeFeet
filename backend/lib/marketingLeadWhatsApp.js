@@ -622,6 +622,8 @@ const runAutoWhatsAppCycle = async () => {
     }
     // Project ad campaigns: refresh results hourly, end finished ones.
     await require('./adCampaigns').syncAllCampaigns().catch((err) => summary.errors.push(`ad campaigns: ${err.message}`));
+    // GST tax invoices for new payments.
+    await require('./gstInvoices').ensureInvoices(null).catch((err) => summary.errors.push(`gst invoices: ${err.message}`));
   } catch (err) {
     summary.errors.push(err.message);
   } finally {

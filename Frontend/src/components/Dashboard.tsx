@@ -11,7 +11,7 @@ import AdminCampaignReport from './AdminCampaignReport';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
-import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS } from '../lib/plans';
+import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
 
 const COMMERCIAL_TYPES = ['office-space', 'retail', 'hospitality', 'industrial', 'commercial-plot'];
 
@@ -720,8 +720,8 @@ const Dashboard: React.FC = () => {
         subscription_id: data.subscriptionId,
         name: razorpayConfig.businessName,
         description: data.startsAt
-          ? `${plan.label} plan - auto-debit of Rs. ${plan.price.toLocaleString('en-IN')} from ${fmtDate(data.startsAt)}`
-          : `${plan.label} plan - Rs. ${plan.price.toLocaleString('en-IN')}, renews automatically`,
+          ? `${plan.label} plan - auto-debit of Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (incl. GST) from ${fmtDate(data.startsAt)}`
+          : `${plan.label} plan - Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} incl. GST, renews automatically`,
         image: `${window.location.origin}${razorpayConfig.logoPath}`,
         prefill: {
           name: localStorage.getItem('name') || 'HomeFeet User',
@@ -735,7 +735,7 @@ const Dashboard: React.FC = () => {
             const v = await planCall('/subscribe/verify', response);
             setCampaignPlan(v.plan);
             setCampaignPlanMessage(data.startsAt
-              ? `Auto-debit is set up. Your ${plan.label} plan starts when your trial ends on ${fmtDate(data.startsAt)}, and Rs. ${plan.price.toLocaleString('en-IN')} is debited then.`
+              ? `Auto-debit is set up. Your ${plan.label} plan starts when your trial ends on ${fmtDate(data.startsAt)}, and Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (incl. 18% GST) is debited then.`
               : `Your ${plan.label} plan is active and renews automatically. You can cancel auto-debit anytime here.`);
           } catch (e) {
             setCampaignPlanMessage(e instanceof Error ? e.message : 'Payment verification failed');
@@ -2083,7 +2083,8 @@ const Dashboard: React.FC = () => {
                         <p className="text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
+                        <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
                         {plan.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
                       </div>
                     </div>
@@ -2151,7 +2152,8 @@ const Dashboard: React.FC = () => {
                   <div className="bg-white p-4" />
                   {CAMPAIGN_PLANS.map((plan) => (
                     <div key={`${plan.value}-price`} className="bg-white p-4 text-center">
-                      <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')}</p>
+                      <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
+                      <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
                       {renderCampaignPlanActions(plan)}
                     </div>
                   ))}
@@ -2166,7 +2168,7 @@ const Dashboard: React.FC = () => {
       {planDisclaimer && (() => {
         const plan = planDisclaimer;
         const later = campaignPlan.active && !campaignPlan.admin && campaignPlan.expiresAt ? fmtDate(campaignPlan.expiresAt) : '';
-        const price = `Rs. ${plan.price.toLocaleString('en-IN')}`;
+        const price = `Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (Rs. ${plan.price.toLocaleString('en-IN')} + 18% GST)`;
         const span = plan.months === 1 ? 'month' : `${plan.months} months`;
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="plan-disclaimer-title">

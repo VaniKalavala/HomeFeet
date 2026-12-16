@@ -37,20 +37,26 @@ const carryFor = async (ownerUserId) => {
 
 // A price with the balance added. Extra spend is added in full; a credit
 // never takes the total below zero (the rest stays for the payment after).
+// Ad money carries GST like the ad budget itself (price.gstBase 'all'): extra
+// spend is added with GST, an unused-budget credit gives its GST back too.
+// carryFrom amounts stay in ad-budget rupees (what settleCarry records).
 const withCarry = (price, carry) => {
   const base = Math.round(Number(price.total) || 0);
+  const g = price.gstBase === 'all' ? 1 + (Number(require('./adsConfig').pricing().gstPercent) || 0) / 100 : 1;
   const extra = carry.items.filter((i) => i.amount > 0);
   const credits = carry.items.filter((i) => i.amount < 0);
-  let room = base + extra.reduce((t, i) => t + i.amount, 0);
+  let room = base + extra.reduce((t, i) => t + Math.round(i.amount * g), 0);
   const carryFrom = extra.map((i) => ({ campaignId: i.campaignId, projectName: i.projectName, amount: i.amount }));
   for (const i of credits) {
     if (room <= 0) break;
-    const use = Math.min(room, -i.amount);
-    carryFrom.push({ campaignId: i.campaignId, projectName: i.projectName, amount: -use });
-    room -= use;
+    const gross = Math.min(room, Math.round(-i.amount * g));
+    const net = Math.min(-i.amount, Math.round(gross / g));
+    carryFrom.push({ campaignId: i.campaignId, projectName: i.projectName, amount: -net });
+    room -= gross;
   }
   const carryOver = carryFrom.reduce((t, i) => t + i.amount, 0);
-  return { price: { ...price, carryOver, total: base + carryOver }, carryFrom };
+  const carryGst = Math.round(carryOver * (g - 1)); // kept apart from price.gst so a refreshed order never counts it twice
+  return { price: { ...price, carryOver, carryGst, total: Math.max(0, base + carryOver + carryGst) }, carryFrom };
 };
 
 // After the payment (or when the credit covered everything): mark the money as settled.

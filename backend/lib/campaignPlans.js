@@ -15,6 +15,9 @@ const AppSetting = require('../models/AppSetting');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 30;
 const TRIAL_PROJECTS = 1;
+// Plan prices are before GST; 18% GST is added on top (since 17 Dec 2026).
+const PLAN_GST_PERCENT = 18;
+const chargeOf = (tier) => Math.round((PLANS[tier]?.price || 0) * (1 + PLAN_GST_PERCENT / 100));
 const PLANS = {
   // recurring: Monthly auto-renews until cancelled. Quarterly and Half-Yearly
   // are one payment for one cycle; to continue, the user subscribes again.
@@ -177,14 +180,14 @@ const cancel = async (user) => {
 // ---------- Paid plans: Razorpay Subscriptions (auto-debit) ----------
 // One Razorpay plan per tier, created on first use and remembered.
 const razorpayPlanId = async (tier) => {
-  const key = `smm_razorpay_plan_${tier}_${keyId || 'nokey'}`;
+  const key = `smm_razorpay_plan_gst${PLAN_GST_PERCENT}_${tier}_${keyId || 'nokey'}`; // new Razorpay plans with GST
   const saved = await AppSetting.findOne({ key }).lean().catch(() => null);
   if (saved?.value) return saved.value;
   const plan = PLANS[tier];
   const res = await razorpayApi.post('/plans', {
     period: 'monthly',
     interval: plan.months,
-    item: { name: `HomeFeet Social Media Marketing - ${plan.label}`, amount: plan.price * 100, currency: 'INR', description: `${projectWord(plan.projects)}, ${plan.days} days` }
+    item: { name: `HomeFeet Social Media Marketing - ${plan.label}`, amount: chargeOf(tier) * 100, currency: 'INR', description: `${projectWord(plan.projects)}, ${plan.days} days · ₹${plan.price.toLocaleString('en-IN')} + ${PLAN_GST_PERCENT}% GST` }
   });
   await AppSetting.findOneAndUpdate({ key }, { value: res.data.id }, { upsert: true });
   return res.data.id;
@@ -217,7 +220,7 @@ const startSubscription = async (user, tier) => {
     if (startAt) body.start_at = Math.floor(startAt.getTime() / 1000);
     const res = await razorpayApi.post('/subscriptions', body);
     await save(user, { ...p, pendingSubscriptionId: res.data.id, pendingTier: tier, pendingStartAt: startAt });
-    return { keyId, subscriptionId: res.data.id, tier, label: plan.label, startsAt: startAt, amount: plan.price };
+    return { keyId, subscriptionId: res.data.id, tier, label: plan.label, startsAt: startAt, amount: chargeOf(tier), price: plan.price, gstPercent: PLAN_GST_PERCENT };
   } catch (err) {
     throw razorpayError(err);
   }
@@ -245,7 +248,7 @@ const verifySubscription = async (user, { razorpay_payment_id: paymentId, razorp
     pendingSubscriptionId: '',
     pendingTier: '',
     pendingStartAt: null,
-    payments: [...(p.payments || []), { tier, amount: deferred ? 0 : plan.price, paymentId, orderId: subId, paidAt: now, by: deferred ? 'autopay set up' : 'subscription' }]
+    payments: [...(p.payments || []), { tier, amount: deferred ? 0 : chargeOf(tier), paymentId, orderId: subId, paidAt: now, by: deferred ? 'autopay set up' : 'subscription' }]
   };
   if (deferred) {
     // Keep the trial (or current plan) running; the new plan starts at startAt.
@@ -302,7 +305,7 @@ const applyCharge = (p, sub, payment) => {
     nextStartsAt: null,
     subscriptionStatus: 'active',
     autoRenew: plan.recurring ? p.autoRenew !== false : false,
-    payments: [...(p.payments || []), { tier, amount: (payment?.amount || plan.price * 100) / 100, paymentId: payment?.id || '', orderId: sub?.id || '', paidAt: new Date(), by: 'auto-debit' }]
+    payments: [...(p.payments || []), { tier, amount: (payment?.amount || chargeOf(tier) * 100) / 100, paymentId: payment?.id || '', orderId: sub?.id || '', paidAt: new Date(), by: 'auto-debit' }]
   };
 };
 
@@ -339,6 +342,6 @@ const handleWebhook = async (User, rawBody, signatureHeader) => {
 };
 
 module.exports = {
-  PLANS, TRIAL_DAYS, TRIAL_PROJECTS, isAdminUser, activePlan, planStatus, checkProject, useProjectSlot,
+  PLANS, PLAN_GST_PERCENT, chargeOf, TRIAL_DAYS, TRIAL_PROJECTS, isAdminUser, activePlan, planStatus, checkProject, useProjectSlot,
   startTrial, extendTrialsTo30Once, activate, cancel, startSubscription, verifySubscription, cancelAutoDebit, handleWebhook
 };

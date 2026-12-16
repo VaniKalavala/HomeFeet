@@ -9,8 +9,8 @@ const num = (key, fallback) => {
 const SITE = () => env('PUBLIC_SITE_URL', 'https://www.homefeet.in').replace(/\/$/, '');
 const API_ORIGIN = () => env('API_PUBLIC_ORIGIN', 'https://homefeet.onrender.com').replace(/\/$/, '');
 
-// Pricing (INR). Managed: builder pays ad budget + service fee + GST on the
-// fee. Own account: the builder pays Meta/Google directly; HomeFeet charges
+// Pricing (INR). Managed: builder pays ad budget + service fee + GST on both
+// (GST on the whole amount since 17 Dec 2026). Own account: the builder pays Meta/Google directly; HomeFeet charges
 // a flat fee per campaign.
 const pricing = () => ({
   serviceFeePercent: num('AD_SERVICE_FEE_PERCENT', 15),
@@ -28,8 +28,8 @@ const quote = ({ mode, dailyBudget, days }) => {
   const p = pricing();
   const adBudget = mode === 'own_account' ? 0 : Math.round(dailyBudget * days);
   const serviceFee = mode === 'own_account' ? p.ownAccountFee : Math.round(adBudget * p.serviceFeePercent / 100);
-  const gst = Math.round(serviceFee * p.gstPercent / 100);
-  return { adBudget, serviceFee, gst, total: adBudget + serviceFee + gst };
+  const gst = Math.round((adBudget + serviceFee) * p.gstPercent / 100);
+  return { adBudget, serviceFee, gst, gstBase: 'all', total: adBudget + serviceFee + gst };
 };
 
 // Phase 2: HomeFeet's own ad accounts.

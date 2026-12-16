@@ -5,6 +5,7 @@ import { RefreshCw, Search, Undo2 } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { BalanceStatementView, inr, type BalanceStatement } from './BalancePanel';
 import LinkText from './LinkText';
+import { TaxDocList, type TaxDoc } from './TaxDocuments';
 
 type Account = { _id: string; firstName?: string; lastName?: string; phone?: string; builderCompanyName?: string; accountType?: string };
 type Refund = {
@@ -29,6 +30,25 @@ const AdminBalances: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [account, setAccount] = useState<{ user: Account; statement: BalanceStatement } | null>(null);
   const [charge, setCharge] = useState({ service: 'design', amount: '', note: '' });
+  const [docs, setDocs] = useState<TaxDoc[]>([]);
+  const [seller, setSeller] = useState<Record<string, string> | null>(null);
+  const [month, setMonth] = useState(() => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 7));
+  const [exportInfo, setExportInfo] = useState('');
+  useEffect(() => { call('/gst/settings').then((d) => setSeller(d.settings)).catch(() => {}); }, []);
+  const saveSeller = async () => {
+    if (!seller) return;
+    setBusy('seller'); setMsg('');
+    try { setSeller((await call('/gst/settings', 'PUT', seller)).settings); setMsg('GST settings saved. New invoices and credit notes use them.'); } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
+  };
+  const exportCsv = async () => {
+    setBusy('export'); setExportInfo('');
+    try {
+      const d = await call(`/gst/export?month=${month}`);
+      const blob = new Blob([d.csv], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `homefeet-gst-${month}.csv`; a.click();
+      setExportInfo(`${d.summary.invoices} invoice(s), ${d.summary.creditNotes} credit note(s) · net taxable ${inr(d.summary.taxable)} · net GST ${inr(d.summary.gst)}`);
+    } catch (err: any) { setExportInfo(err.message); } finally { setBusy(''); }
+  };
 
   const load = async () => {
     setBusy('load');
@@ -50,7 +70,10 @@ const AdminBalances: React.FC = () => {
   };
   const lookup = async () => {
     setBusy('lookup'); setMsg('');
-    try { setAccount(await call(`/balances/account?phone=${encodeURIComponent(phone)}`)); } catch (err: any) { setAccount(null); setMsg(err.message); } finally { setBusy(''); }
+    try {
+      setAccount(await call(`/balances/account?phone=${encodeURIComponent(phone)}`));
+      setDocs((await call(`/gst/documents?phone=${encodeURIComponent(phone)}`)).documents);
+    } catch (err: any) { setAccount(null); setDocs([]); setMsg(err.message); } finally { setBusy(''); }
   };
   const addCharge = async () => {
     if (!account) return;
@@ -131,9 +154,39 @@ const AdminBalances: React.FC = () => {
               </label>
               <button type="button" disabled={Boolean(busy) || !(Number(charge.amount) > 0)} onClick={addCharge} className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy === 'charge' ? 'Adding…' : 'Add charge'}</button>
             </div>
+            <p className="text-sm font-semibold text-slate-800">Tax invoices &amp; credit notes</p>
+            <TaxDocList docs={docs} empty="No tax invoices for this account yet." />
           </div>
         )}
       </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h3 className="mb-2 font-bold text-slate-900">Monthly GST export (for GSTR-1)</h3>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs font-semibold text-slate-700">Month
+            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </label>
+          <button type="button" disabled={Boolean(busy)} onClick={exportCsv} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy === 'export' ? 'Preparing…' : 'Download CSV'}</button>
+          {exportInfo && <span className="text-xs text-slate-600">{exportInfo}</span>}
+        </div>
+        <p className="mt-1 text-xs text-slate-500">Every tax invoice and credit note of the month, one row per line (taxable value, CGST / SGST / IGST, SAC, buyer GSTIN). Give it to your accountant.</p>
+      </section>
+
+      {seller && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="mb-2 font-bold text-slate-900">GST settings (printed on every invoice)</h3>
+          {!seller.address && <p className="mb-2 rounded bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">Add the registered address: GST invoices need it.</p>}
+          <div className="grid gap-2 text-xs font-semibold text-slate-700 sm:grid-cols-2">
+            {([['legalName', 'Legal name'], ['tradeName', 'Trade name'], ['gstin', 'GSTIN'], ['address', 'Registered address'], ['email', 'Email on invoices'], ['phone', 'Phone on invoices'], ['invoicePrefix', 'Invoice number prefix'], ['creditNotePrefix', 'Credit note prefix']] as const).map(([k, label]) => (
+              <label key={k} className={k === 'address' ? 'sm:col-span-2' : ''}>{label}
+                <input value={seller[k] || ''} onChange={(e) => setSeller({ ...seller, [k]: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-slate-500">Numbers run per financial year, e.g. {seller.invoicePrefix}/2026-27/0001 and {seller.creditNotePrefix}/2026-27/0001. SAC 998361 (plans, ad campaigns) and 998399 (AI calling, balance top-ups); 18% GST.</p>
+          <button type="button" disabled={Boolean(busy)} onClick={saveSeller} className="mt-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy === 'seller' ? 'Saving…' : 'Save GST settings'}</button>
+        </section>
+      )}
 
       {done.length > 0 && (
         <section>

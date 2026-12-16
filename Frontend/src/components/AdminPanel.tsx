@@ -3399,7 +3399,7 @@ const AdminPanel: React.FC = () => {
                         {plan.mostPopular && (
                           <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-700">Most Popular</span>
                         )}
-                        <span className="text-base font-bold text-teal-700">₹{plan.price.toLocaleString('en-IN')}</span>
+                        <span className="text-base font-bold text-teal-700">₹{plan.price.toLocaleString('en-IN')} + GST</span>
                         <span className="text-xs font-normal normal-case text-slate-400">
                           {plan.months === 1 ? 'per month' : `for ${plan.months} months`}
                         </span>

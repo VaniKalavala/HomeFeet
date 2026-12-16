@@ -166,7 +166,7 @@ const createPaymentOrder = async (campaign) => {
   if (campaign.status !== 'awaiting_payment') throw httpError('This campaign does not need a payment now.');
   if (!isRazorpayConfigured()) throw httpError('Online payment is not set up on the server. Contact HomeFeet.', 503);
   // The carry-over may have changed since the campaign was made: use today's.
-  const base = { adBudget: campaign.pricing.adBudget || 0, serviceFee: campaign.pricing.serviceFee || 0, gst: campaign.pricing.gst || 0 };
+  const base = { adBudget: campaign.pricing.adBudget || 0, serviceFee: campaign.pricing.serviceFee || 0, gst: campaign.pricing.gst || 0, gstBase: campaign.pricing.gstBase || 'fee' };
   base.total = base.adBudget + base.serviceFee + base.gst;
   const { price, carryFrom } = adCarry.withCarry(base, await adCarry.carryFor(campaign.ownerUserId));
   campaign.pricing = price;
@@ -405,7 +405,7 @@ const createExtensionOrder = async (campaign, { days } = {}) => {
   if (add < 1 || add > p.maxDays) throw httpError(`Add 1 to ${p.maxDays} days.`);
   const { price, carryFrom } = adCarry.withCarry(extensionQuote(campaign, add), await adCarry.carryFor(campaign.ownerUserId));
   if (price.total <= 0) {
-    const done = await continueCampaign(campaign, { days: add, by: 'builder', reason: price.carryOver ? 'Extended (paid from unused ad budget)' : 'Extended by the builder', carryOver: price.carryOver || 0 });
+    const done = await continueCampaign(campaign, { days: add, by: 'builder', reason: price.carryOver ? 'Extended (paid from unused ad budget)' : 'Extended by the builder', carryOver: (price.carryOver || 0) + (price.carryGst || 0) });
     await adCarry.settleCarry(carryFrom);
     return { applied: true, ...done };
   }
@@ -438,7 +438,7 @@ const verifyExtensionPayment = async (campaign, { razorpay_order_id: orderId, ra
   const carryFrom = ext.carryFrom || [];
   campaign.extension = { status: 'applied', days: ext.days, pricing: price, carryFrom, orderId };
   campaign.markModified('extension');
-  const done = await continueCampaign(campaign, { days: ext.days, by: 'builder', reason: 'Paid to add days', paymentId, amount: Number(price.total) || 0, carryOver: Number(price.carryOver) || 0 });
+  const done = await continueCampaign(campaign, { days: ext.days, by: 'builder', reason: 'Paid to add days', paymentId, amount: Number(price.total) || 0, carryOver: (Number(price.carryOver) || 0) + (Number(price.carryGst) || 0) });
   await adCarry.settleCarry(carryFrom);
   return done;
 };

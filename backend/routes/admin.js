@@ -1016,6 +1016,21 @@ router.get('/balances/account', isAdmin, async (req, res) => {
     res.json({ user, statement: await balance.statement(user._id) });
   } catch (err) { balanceSend(res, err); }
 });
+router.get('/gst/settings', isAdmin, async (_req, res) => {
+  try { res.json({ settings: await require('../lib/gstInvoices').sellerSettings() }); } catch (err) { balanceSend(res, err); }
+});
+router.put('/gst/settings', isAdmin, async (req, res) => {
+  try { res.json({ settings: await require('../lib/gstInvoices').saveSellerSettings(req.body || {}) }); } catch (err) { balanceSend(res, err); }
+});
+router.get('/gst/export', isAdmin, async (req, res) => {
+  try { res.json(await require('../lib/gstInvoices').exportMonth(req.query.month)); } catch (err) { balanceSend(res, err); }
+});
+router.get('/gst/documents', isAdmin, async (req, res) => {
+  try {
+    const user = await require('../lib/balance').findAccount(req.query.phone);
+    res.json({ user, documents: await require('../lib/gstInvoices').documentsFor(user._id) });
+  } catch (err) { balanceSend(res, err); }
+});
 router.post('/balances/charges', isAdmin, async (req, res) => {
   try {
     const balance = require('../lib/balance');

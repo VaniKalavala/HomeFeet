@@ -78,6 +78,12 @@ const userSchema = new mongoose.Schema({
     default: 'not_required',
     index: true
   },
+  // GST details for tax invoices (optional; registered businesses).
+  gstDetails: {
+    gstin: { type: String, default: '' },
+    legalName: { type: String, default: '' },
+    address: { type: String, default: '' }
+  },
   builderCompanyName: {
     type: String,
     default: '',

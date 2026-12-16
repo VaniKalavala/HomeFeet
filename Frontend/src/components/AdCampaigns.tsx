@@ -94,25 +94,31 @@ const api = async (path: string, method = 'GET', body?: object) => {
 // unused budget of ended ones (-, taken off it). Same rule as the server
 // (lib/adCarry.js): extra spend in full, a credit never below zero.
 interface Carry { amount: number; items: { campaignId: string; projectName: string; amount: number; ended: boolean }[] }
-type Price = { adBudget: number; serviceFee: number; gst: number; total: number; carryOver?: number };
+type Price = { adBudget: number; serviceFee: number; gst: number; total: number; carryOver?: number; carryGst?: number; gstBase?: string };
+// Same as the server (lib/adCarry.js): carried ad money has GST like the ad budget.
+const GST_ALL = 1.18;
 const withCarry = (price: Price, carry?: Carry | null): Price => {
   if (!carry || !carry.items.length) return price;
+  const g = price.gstBase === 'all' ? GST_ALL : 1;
   const extra = carry.items.filter((i) => i.amount > 0).reduce((t, i) => t + i.amount, 0);
   const credit = -carry.items.filter((i) => i.amount < 0).reduce((t, i) => t + i.amount, 0);
-  const carryOver = extra - Math.min(credit, price.total + extra);
-  return { ...price, carryOver, total: price.total + carryOver };
+  const extraGross = Math.round(extra * g);
+  const creditGross = Math.min(Math.round(credit * g), price.total + extraGross);
+  const carryOver = extra - Math.min(credit, Math.round(creditGross / g));
+  const carryGst = Math.round(carryOver * (g - 1));
+  return { ...price, carryOver, carryGst, total: Math.max(0, price.total + carryOver + carryGst) };
 };
 const CarryLine: React.FC<{ price: Price }> = ({ price }) => (price.carryOver ? (
   <p className={`flex justify-between ${price.carryOver > 0 ? 'text-red-700' : 'text-green-700'}`}>
-    <span>{price.carryOver > 0 ? 'Previous extra ad spend' : 'Unused ad budget credit'}</span><b>{price.carryOver > 0 ? '+ ' : '− '}{rupees(Math.abs(price.carryOver))}</b>
+    <span>{price.carryOver > 0 ? 'Previous extra ad spend' : 'Unused ad budget credit'}{price.carryGst ? ' (with GST)' : ''}</span><b>{price.carryOver > 0 ? '+ ' : '− '}{rupees(Math.abs(price.carryOver + (price.carryGst || 0)))}</b>
   </p>
 ) : null);
 
 const quote = (cfg: AdsConfig['pricing'], mode: string, dailyBudget: number, days: number) => {
   const adBudget = mode === 'own_account' ? 0 : Math.round(dailyBudget * days);
   const serviceFee = mode === 'own_account' ? cfg.ownAccountFee : Math.round(adBudget * cfg.serviceFeePercent / 100);
-  const gst = Math.round(serviceFee * cfg.gstPercent / 100);
-  return { adBudget, serviceFee, gst, total: adBudget + serviceFee + gst };
+  const gst = Math.round((adBudget + serviceFee) * cfg.gstPercent / 100); // GST on ad budget + fee
+  return { adBudget, serviceFee, gst, gstBase: 'all', total: adBudget + serviceFee + gst };
 };
 
 const loadRazorpay = () => new Promise<void>((resolve, reject) => {
@@ -595,7 +601,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                 <div className="rounded-xl bg-slate-50 p-3 text-sm">
                   {form.mode === 'managed' && <p className="flex justify-between"><span>Ad budget ({form.days} × {rupees(form.dailyBudget)})</span><b>{rupees(price.adBudget)}</b></p>}
                   <p className="flex justify-between"><span>HomeFeet fee</span><b>{rupees(price.serviceFee)}</b></p>
-                  <p className="flex justify-between"><span>GST ({cfg.pricing.gstPercent}% on fee)</span><b>{rupees(price.gst)}</b></p>
+                  <p className="flex justify-between"><span>GST ({cfg.pricing.gstPercent}% on ad budget + fee)</span><b>{rupees(price.gst)}</b></p>
                   <CarryLine price={price} />
                   <p className="mt-1 flex justify-between border-t border-slate-200 pt-1 text-base"><span className="font-bold">Total</span><b>{rupees(price.total)}</b></p>
                   {form.mode === 'own_account' && <p className="mt-1 text-xs text-slate-500">Ad spend ({rupees(form.dailyBudget)}/day) is billed by Facebook/Google to your account.</p>}
