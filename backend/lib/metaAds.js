@@ -5,6 +5,7 @@
 // Everything is created PAUSED first and switched on at the end, so a
 // half-finished setup never spends money.
 const { META_API, env, privacyUrl, SITE } = require('./adsConfig');
+const { goodLocation } = require('./geo');
 
 const TIMEOUT_MS = 30000;
 
@@ -105,6 +106,22 @@ const checkLeadForm = async (formId, pageId, token) => {
   return form.id || String(formId).trim();
 };
 
+// Where the ad is shown: around the listing's map position; without a valid
+// one, around its locality or city by name (Facebook's city list); else India.
+const geoTargets = async (campaign, property, housing, token) => {
+  const radius = Math.max(housing ? 25 : 1, campaign.radiusKm || 15);
+  const loc = goodLocation(campaign, property);
+  if (loc) return { custom_locations: [{ latitude: Number(loc.lat), longitude: Number(loc.lng), radius, distance_unit: 'kilometer' }] };
+  const names = [property?.locality, property?.city, ...String(campaign.location?.label || '').split(',')]
+    .map((v) => String(v || '').trim()).filter((v, i, a) => v && a.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i);
+  for (const q of names) {
+    const data = await call('GET', 'search', { type: 'adgeolocation', location_types: ['city'], q, country_code: 'IN', limit: 10 }, token).catch(() => ({}));
+    const hit = (data.data || []).find((d) => d.type === 'city' && String(d.name).toLowerCase() === q.toLowerCase());
+    if (hit) return { cities: [{ key: String(hit.key), radius: Math.min(80, Math.max(25, radius)), distance_unit: 'kilometer' }] };
+  }
+  return { countries: ['IN'] };
+};
+
 // Create and start the whole campaign. budgetShare: INR per day for Meta.
 const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) => {
   const { token, adAccountId, pageId } = creds;
@@ -112,6 +129,7 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
   const housing = env('META_ADS_HOUSING_CATEGORY') === 'true';
   const name = `HomeFeet | ${campaign.projectName} | ${String(campaign._id).slice(-6)}`;
   const ids = {};
+  const geo = await geoTargets(campaign, property, housing, token);
   ids.imageHash = await uploadImage(adAccountId, campaign.imageUrl, token);
   // Launched again with an existing form: use it; otherwise make a new one.
   // A form of another Page (launched again under the builder's own Page) cannot
@@ -138,10 +156,6 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
 
   const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
   const end = campaign.endDate ? new Date(campaign.endDate) : new Date(start.getTime() + campaign.days * 86400000);
-  const loc = campaign.location || {};
-  const geo = loc.lat && loc.lng
-    ? { custom_locations: [{ latitude: loc.lat, longitude: loc.lng, radius: Math.max(housing ? 25 : 1, campaign.radiusKm || 15), distance_unit: 'kilometer' }] }
-    : { countries: ['IN'] };
   ids.adSetId = (await call('POST', `${act}/adsets`, {
     name,
     campaign_id: ids.campaignId,
@@ -298,4 +312,4 @@ const metaDiagnostics = async ({ token, adAccountId, pageId, instagramId }, { ap
   return out;
 };
 
-module.exports = { metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions, pageToken, uploadImage, createCreative };
+module.exports = { geoTargets, metaDiagnostics, call, launchOnMeta: launchOnMetaClean, replaceMetaCreative, setMetaStatus, extendMetaCampaign, metaResults, fetchMetaLead, subscribePageToLeads, leadFormQuestions, pageToken, uploadImage, createCreative };

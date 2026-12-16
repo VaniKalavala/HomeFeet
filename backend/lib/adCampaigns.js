@@ -22,18 +22,7 @@ const httpError = (message, status = 400) => Object.assign(new Error(message), {
 const mediaUrl = (v) => (/^https:\/\/\S+$/i.test(String(v || '').trim()) ? String(v).trim() : '');
 
 // ---------- Prefill the ad from the listing ----------
-const locationOf = (property) => {
-  let lat = null; let lng = null;
-  try {
-    const c = JSON.parse(property.coordinates || '');
-    if (c?.lat && c?.lng) { lat = Number(c.lat); lng = Number(c.lng); }
-  } catch { /* not JSON */ }
-  if (lat === null) {
-    const m = String(property.map || '').match(/(-?\d{1,3}\.\d+),\s*(-?\d{1,3}\.\d+)/);
-    if (m) { lat = Number(m[1]); lng = Number(m[2]); }
-  }
-  return { lat, lng, label: [...new Set([property.locality, property.city].filter(Boolean))].join(', ') };
-};
+const { locationOf } = require('./geo');
 
 const adDraft = async (property) => {
   const { headerImageUrl } = require('./marketingLeadWhatsApp');

@@ -8,6 +8,7 @@
 // responsive search ad + a lead form whose submissions Google posts to
 // HomeFeet's webhook (/api/ads/google/leads). Created paused, then enabled.
 const { GOOGLE_ADS_API, API_ORIGIN, env, privacyUrl, SITE } = require('./adsConfig');
+const { goodLocation } = require('./geo');
 
 const tokenCache = new Map();
 const accessToken = async (creds) => {
@@ -89,7 +90,7 @@ const launchOnGoogle = async (creds, campaign, property, budgetShare) => {
   const { headlines, descriptions, keywords } = adText(campaign, property);
   const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
   const end = campaign.endDate ? new Date(campaign.endDate) : new Date(start.getTime() + campaign.days * 86400000);
-  const loc = campaign.location || {};
+  const loc = goodLocation(campaign, property) || {};
   const landing = campaign.landingUrl || SITE();
 
   const ops = [
