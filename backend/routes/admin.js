@@ -1003,6 +1003,38 @@ router.get('/campaign-report', isAdmin, async (req, res) => {
 router.put('/campaign-report/spend', isAdmin, async (req, res) => {
   try { res.json(await require('../lib/campaignReport').setSheetSpend(req.body.id, req.body.amount)); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+// HomeFeet balance: refund requests (approve / reject), design / voice-over charges, any account's statement.
+const balanceBy = (req) => req.user?.name || req.user?.email || 'Admin';
+const balanceSend = (res, err) => { if (!err.status) console.error('[admin balance]', err); res.status(err.status || 500).json({ error: err.message }); };
+router.get('/balances/refunds', isAdmin, async (_req, res) => {
+  try { res.json({ refunds: await require('../lib/balance').listRefunds() }); } catch (err) { balanceSend(res, err); }
+});
+router.get('/balances/account', isAdmin, async (req, res) => {
+  try {
+    const balance = require('../lib/balance');
+    const user = await balance.findAccount(req.query.phone);
+    res.json({ user, statement: await balance.statement(user._id) });
+  } catch (err) { balanceSend(res, err); }
+});
+router.post('/balances/charges', isAdmin, async (req, res) => {
+  try {
+    const balance = require('../lib/balance');
+    const user = await balance.findAccount(req.body?.phone);
+    await balance.addCharge(user._id, req.body || {}, balanceBy(req));
+    res.json({ user, statement: await balance.statement(user._id) });
+  } catch (err) { balanceSend(res, err); }
+});
+router.post('/balances/refunds/:id/approve', isAdmin, async (req, res) => {
+  try {
+    const { entry } = await require('../lib/balance').approveRefund(req.params.id, balanceBy(req));
+    const failed = (entry.refund?.parts || []).filter((p) => p.error);
+    res.json({ entry, message: failed.length ? `Refunded ₹${entry.amount}. Some parts failed: ${failed.map((p) => `${p.label}: ${p.error}`).join(' · ')}. Fix and approve again.` : `Refunded ₹${entry.amount} through Razorpay.` });
+  } catch (err) { balanceSend(res, err); }
+});
+router.post('/balances/refunds/:id/reject', isAdmin, async (req, res) => {
+  try { res.json({ entry: await require('../lib/balance').rejectRefund(req.params.id, req.body?.reason, balanceBy(req)) }); } catch (err) { balanceSend(res, err); }
+});
+
 // "Promote HomeFeet to builders": HomeFeet's own Facebook lead campaign.
 const portalSend = (res, err) => res.status(err.status || 500).json({ error: err.message });
 const portalBy = (req) => req.user?.name || req.user?.email || 'Admin';

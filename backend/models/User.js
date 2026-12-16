@@ -146,7 +146,7 @@ const userSchema = new mongoose.Schema({
     pendingStartAt: { type: Date, default: null },
     pendingOrderId: { type: String, default: '' },
     pendingTier: { type: String, default: '' },
-    payments: [{ _id: false, tier: String, amount: Number, orderId: String, paymentId: String, paidAt: Date, by: String }]
+    payments: [{ _id: false, tier: String, amount: Number, orderId: String, paymentId: String, paidAt: Date, by: String, refunded: Number, refundedAt: Date }]
   },
   freeContactCredits: {
     type: Number,

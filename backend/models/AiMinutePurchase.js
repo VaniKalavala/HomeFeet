@@ -13,7 +13,8 @@ const aiMinutePurchaseSchema = new mongoose.Schema({
   orderId: { type: String, required: true, unique: true },
   paymentId: { type: String, default: '' },
   status: { type: String, enum: ['created', 'paid'], default: 'created', index: true },
-  paidAt: { type: Date, default: null }
+  paidAt: { type: Date, default: null },
+  refunded: { type: Number, default: 0 }             // INR given back (HomeFeet balance refund)
 }, { timestamps: true });
 
 module.exports = mongoose.models.AiMinutePurchase || mongoose.model('AiMinutePurchase', aiMinutePurchaseSchema);

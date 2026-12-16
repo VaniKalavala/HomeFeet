@@ -18,4 +18,28 @@ router.get('/my-billing', async (req, res) => {
   }
 });
 
+// HomeFeet balance: paid / used / refundable, top-ups and refund requests.
+const balance = require('../lib/balance');
+const owner = (handler) => async (req, res) => {
+  try {
+    const { status, ws } = await team.workspaceFromReq(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'User not found' });
+    if (!team.canManageTeam(ws)) return res.status(403).json({ error: 'Only the account owner (or a team admin) can do this' });
+    await handler(req, res, ws);
+  } catch (err) {
+    if (!err.status) console.error('[balance]', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong. Please try again.' });
+  }
+};
+router.get('/my-balance', owner(async (_req, res, ws) => res.json(await balance.statement(ws.builder._id))));
+router.post('/my-balance/topup', owner(async (req, res, ws) => res.json(await balance.createTopupOrder(ws.builder._id, req.body?.amount))));
+router.post('/my-balance/topup/verify', owner(async (req, res, ws) => {
+  const { amount } = await balance.verifyTopup(ws.builder._id, req.body || {});
+  res.json({ added: amount, statement: await balance.statement(ws.builder._id) });
+}));
+router.post('/my-balance/refund', owner(async (_req, res, ws) => {
+  await balance.requestRefund(ws.builder._id, ws.user._id);
+  res.json({ statement: await balance.statement(ws.builder._id), message: 'Refund asked. Your HomeFeet ads are paused. HomeFeet checks the final ad spend and refunds within 2 working days.' });
+}));
+
 module.exports = router;

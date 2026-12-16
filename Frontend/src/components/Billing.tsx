@@ -7,6 +7,45 @@ import { Link } from 'react-router-dom';
 import { Bot, Download, Megaphone, Printer, Receipt, Share2, Sparkles } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import ListingsSidebar from './ListingsSidebar';
+import BalancePanel, { type BalanceStatement } from './BalancePanel';
+import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
+
+const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}`, 'Content-Type': 'application/json' });
+const balanceApi = async (path: string, method = 'GET', body?: unknown) => {
+  const res = await fetch(`${API_BASE}${path}`, { method, headers: authHeaders(), body: body ? JSON.stringify(body) : undefined });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+  return d;
+};
+const loadRazorpay = () => new Promise<void>((resolve, reject) => {
+  if ((window as any).Razorpay) return resolve();
+  const s = document.createElement('script');
+  s.src = RAZORPAY_CHECKOUT_URL;
+  s.onload = () => resolve();
+  s.onerror = () => reject(new Error('Could not load the payment window'));
+  document.body.appendChild(s);
+});
+// Add money to the HomeFeet balance through Razorpay; resolves with the new statement.
+const payTopup = async (amount: number): Promise<BalanceStatement> => {
+  await loadRazorpay();
+  const order = await balanceApi('/my-balance/topup', 'POST', { amount });
+  const Rzp = (window as any).Razorpay;
+  if (!Rzp) throw new Error('Payment window is not available');
+  return new Promise((resolve, reject) => {
+    new Rzp({
+      key: order.keyId || razorpayConfig.keyId, amount: order.order.amount, currency: order.order.currency || 'INR',
+      name: razorpayConfig.businessName, description: 'HomeFeet balance', image: `${window.location.origin}${razorpayConfig.logoPath}`,
+      order_id: order.order.id,
+      prefill: { name: localStorage.getItem('name') || '', email: localStorage.getItem('email') || '', contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : '' },
+      notes: { homefeetBalance: String(amount), address: razorpayConfig.notesAddress },
+      theme: { color: razorpayConfig.themeColor },
+      handler: async (response: any) => {
+        try { resolve((await balanceApi('/my-balance/topup/verify', 'POST', response)).statement); } catch (err) { reject(err); }
+      },
+      modal: { ondismiss: () => reject(new Error('Payment was cancelled.')) }
+    }).open();
+  });
+};
 
 interface Item {
   date: string; category: string; title: string; detail: string; amount: number;
@@ -90,6 +129,8 @@ const Billing: React.FC = () => {
   const [data, setData] = useState<BillingData | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all');
+  const [balance, setBalance] = useState<BalanceStatement | null>(null);
+  useEffect(() => { balanceApi('/my-balance').then(setBalance).catch(() => {}); }, []);
   useEffect(() => {
     (async () => {
       try {
@@ -227,6 +268,7 @@ const Billing: React.FC = () => {
               <p className="text-sm text-slate-600">Your plans and every payment to HomeFeet, with receipts.</p>
             </div>
           </div>
+          <BalancePanel statement={balance} api={balanceApi} onChange={setBalance} payTopup={payTopup} />
           {body()}
         </main>
       </div>
