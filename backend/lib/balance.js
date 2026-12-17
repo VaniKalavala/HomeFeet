@@ -74,19 +74,29 @@ const adsPart = (campaigns) => {
     const spent = spentOf(c);
     const left = Math.max(0, paidBudget - spent);
     const running = c.status === 'live';
+    // Unspent budget comes back only when the campaign is stopped for good
+    // (ended / rejected) and 14 days after its payment.
+    const stopped = ['ended', 'rejected'].includes(c.status);
+    const paidAt = c.payment?.paidAt ? new Date(c.payment.paidAt) : null;
+    const refundableFrom = paidAt ? new Date(paidAt.getTime() + REFUND_DAYS * DAY) : null;
+    const canRefund = stopped && (!refundableFrom || refundableFrom <= new Date());
     const payments = [
       c.payment?.paymentId ? { paymentId: c.payment.paymentId, amount: r2((Number(c.pricing?.total) || 0) - sum(c.extensions || [], (e) => e.amount)) } : null,
       ...(c.extensions || []).filter((e) => e.paymentId && Number(e.amount) > 0).map((e) => ({ paymentId: e.paymentId, amount: r2(e.amount) }))
     ].filter((x) => x && x.amount > 0);
     return {
-      campaignId: String(c._id), projectName: c.projectName || 'Ad campaign', status: c.status, running,
+      campaignId: String(c._id), projectName: c.projectName || 'Ad campaign', status: c.status, running, stopped,
+      stopReason: c.stopped?.reason || '', stoppedAt: c.stopped?.at || null, refundableFrom,
       paid: r2(Number(c.pricing?.total) || 0), used: r2(Math.min(spent, paidBudget) * factor),
-      left: r2(left * factor), leftBudget: r2(left), factor, refundable: running ? 0 : r2(left * factor), payments
+      left: r2(left * factor), leftBudget: r2(left), factor, refundable: canRefund ? r2(left * factor) : 0, payments
     };
   });
   return {
     paid: sum(rows, (x) => x.paid), used: sum(rows, (x) => x.used),
-    refundable: sum(rows, (x) => x.refundable), heldWhileRunning: sum(rows.filter((x) => x.running), (x) => x.left),
+    refundable: sum(rows, (x) => x.refundable), heldWhileRunning: sum(rows.filter((x) => !x.stopped), (x) => x.left),
+    // Stopped, but the 14 days after payment are not over yet.
+    waiting: sum(rows.filter((x) => x.stopped && !x.refundable && x.left > 0), (x) => x.left),
+    running: rows.filter((x) => x.running).length,
     campaigns: rows
   };
 };
@@ -192,23 +202,36 @@ const addCharge = async (userId, { service, amount, note }, by = 'Admin') => {
 const requestRefund = async (userId, by = '') => {
   const id = String(userId);
   if (await BalanceEntry.exists({ userId: id, kind: 'refund', status: { $in: ['requested', 'partial'] } })) throw httpError('You already asked for a refund. HomeFeet is checking it.');
-  // Stop running HomeFeet-account ads first, so the ad money stops being spent.
-  const { setActive } = require('./adCampaigns');
-  const live = await AdCampaign.find({ ownerUserId: id, mode: 'managed', 'payment.status': 'paid', status: 'live' });
-  const notStopped = [];
-  for (const c of live) {
-    await setActive(c, false).catch((err) => { notStopped.push(c.projectName || 'Ad campaign'); console.error('[refund] pause', String(c._id), err.message); });
-  }
+  // Running ads: no refund. The builder stops the campaign completely first.
+  const live = await AdCampaign.find({ ownerUserId: id, mode: 'managed', 'payment.status': 'paid', status: 'live' }).select('projectName').lean();
+  if (live.length) throw httpError(`Your ads are running (${live.map((c) => c.projectName || 'Ad campaign').join(', ')}). To get money back, stop the campaign completely first.`);
   const st = await statement(id);
-  if (st.refundableNow < 1) {
-    throw httpError(notStopped.length
-      ? `Your ads (${notStopped.join(', ')}) could not be stopped just now, so the refund was not asked. Please try again in a few minutes, or call HomeFeet on 9014011885.`
-      : 'There is nothing to refund right now.');
-  }
+  if (st.refundableNow < 1) throw httpError('There is nothing to refund right now.');
   return BalanceEntry.create({
     userId: id, kind: 'refund', amount: st.refundableNow, status: 'requested', by: String(by || ''),
-    refund: { requestedAt: new Date(), snapshot: { refundableNow: st.refundableNow, plan: st.plan.refundable, ads: st.ads.refundable, ai: st.ai.refundable, balance: st.balance, paused: live.length } }
+    refund: { requestedAt: new Date(), snapshot: { refundableNow: st.refundableNow, plan: st.plan.refundable, ads: st.ads.refundable, ai: st.ai.refundable, balance: st.balance, paused: 0 } }
   });
+};
+
+// Builder stops a HomeFeet-account campaign for good (with a reason). Its
+// unspent budget can be refunded 14 days after the campaign payment.
+const stopCampaign = async (userId, campaignId, reasonIn, by = '') => {
+  const reason = String(reasonIn || '').trim().slice(0, 500);
+  if (reason.length < 3) throw httpError('Please tell us why you are stopping the campaign.');
+  const c = await AdCampaign.findOne({ _id: String(campaignId), ownerUserId: String(userId), mode: 'managed', 'payment.status': 'paid' }).catch(() => null);
+  if (!c) throw httpError('Campaign not found.', 404);
+  if (['ended', 'rejected'].includes(c.status)) throw httpError('This campaign is already stopped.');
+  if (c.status === 'live') {
+    const { setActive } = require('./adCampaigns');
+    try { await setActive(c, false); } catch (err) {
+      throw httpError(`Your ads could not be stopped just now (${err.message}). Please try again in a few minutes, or call HomeFeet on 9014011885.`, 502);
+    }
+  }
+  c.status = 'ended';
+  c.stopped = { at: new Date(), by: String(by || ''), reason };
+  c.statusNote = `Stopped by the builder: ${reason}`;
+  await c.save();
+  return c;
 };
 
 const razorpayRefund = async (paymentId, amount, notes) => {
@@ -362,5 +385,5 @@ const findAccount = async (phone) => {
 
 module.exports = {
   REFUND_DAYS, WHATSAPP_RATE, SERVICES, statement, createTopupOrder, verifyTopup, addCharge,
-  requestRefund, approveRefund, rejectRefund, listRefunds, findAccount
+  requestRefund, stopCampaign, approveRefund, rejectRefund, listRefunds, findAccount
 };

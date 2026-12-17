@@ -124,6 +124,9 @@ const AdminBalances: React.FC = () => {
               <span className="text-xs text-slate-500">asked {when(r.refund?.requestedAt || r.createdAt)}{r.refund?.snapshot?.paused ? ` · ${r.refund.snapshot.paused} ad(s) paused` : ''}</span>
             </div>
             {r.statement && <BalanceStatementView s={r.statement} />}
+            {(r.statement?.ads.campaigns || []).filter((c) => c.stopReason).map((c) => (
+              <p key={c.campaignId} className="mt-1 text-xs text-slate-700"><b>{c.projectName}</b> stopped {when(c.stoppedAt || undefined)} · reason: {c.stopReason}</p>
+            ))}
             {(r.refund?.parts || []).length > 0 && (
               <ul className="mt-2 text-xs">
                 {r.refund!.parts!.map((p, i) => <li key={i} className={p.error ? 'text-red-700' : 'text-green-700'}>{p.label}: {inr(p.amount)} {p.error ? `– failed: ${p.error}` : `– refunded (${p.refundId})`}</li>)}
