@@ -539,6 +539,42 @@ const MetaCheckPanel: React.FC = () => {
   );
 };
 
+// "Check Google Ads settings": logs in to Google with Render's values, step by step.
+type GoogleCheck = { ok: boolean; steps: Array<{ label: string; status: 'ok' | 'warn' | 'fail' | 'skip'; detail: string; fix: string }>; account: { id: string; name: string; currency: string; timeZone: string; test: boolean } | null };
+const GOOGLE_MARK: Record<string, [string, string]> = { ok: ['✓', 'text-green-700'], warn: ['!', 'text-amber-600'], fail: ['✗', 'text-red-600'], skip: ['–', 'text-slate-400'] };
+const GoogleCheckPanel: React.FC = () => {
+  const [result, setResult] = useState<GoogleCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async () => {
+    setBusy(true); setError('');
+    try { setResult(await call('/google-check')); } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-3">
+      <button type="button" disabled={busy} onClick={run} className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+        {busy ? 'Checking with Google…' : 'Check Google Ads settings'}
+      </button>
+      {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
+      {result && (
+        <div className="mt-3 space-y-2">
+          <p className={`text-sm font-bold ${result.ok ? 'text-green-700' : 'text-red-700'}`}>{result.ok ? 'HomeFeet can launch Google Search lead ads.' : 'Google Ads is not ready yet: fix the ✗ lines below.'}</p>
+          <ul className="space-y-1.5">
+            {result.steps.map((st, i) => (
+              <li key={i} className="text-xs">
+                <span className={`mr-1.5 font-black ${GOOGLE_MARK[st.status][1]}`}>{GOOGLE_MARK[st.status][0]}</span>
+                <b className="text-slate-900">{st.label}</b>{st.detail && <span className="text-slate-600"> · {st.detail}</span>}
+                {st.fix && st.status !== 'ok' && <span className="mt-0.5 block pl-5 text-slate-700">→ {st.fix}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-slate-500">Change values in Render → homefeet → Environment, save, wait 3 minutes and check again.</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const AdminAdCampaigns: React.FC = () => {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
@@ -608,6 +644,7 @@ const AdminAdCampaigns: React.FC = () => {
           <p className="text-xs">Facebook Login redirect URI: <code>{setup.urls.metaConnectCallback}</code></p>
           <p className="text-xs">Google OAuth redirect URI: <code>{setup.urls.googleConnectCallback}</code></p>
           <MetaCheckPanel />
+          <GoogleCheckPanel />
           <p className="mt-2 text-xs text-slate-500">Pricing: {setup.pricing.serviceFeePercent}% fee + {setup.pricing.gstPercent}% GST on the fee · min ₹{setup.pricing.minDailyBudget}/day · {setup.pricing.minDays}–{setup.pricing.maxDays} days · own-account fee ₹{setup.pricing.ownAccountFee}</p>
         </div>
       )}

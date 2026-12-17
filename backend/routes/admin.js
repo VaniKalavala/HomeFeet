@@ -1110,6 +1110,15 @@ router.get('/ad-campaigns/setup', isAdmin, (_req, res) => {
 });
 
 // Checks HomeFeet's own Facebook ad settings against what the token can use.
+router.get('/ad-campaigns/google-check', isAdmin, async (_req, res) => {
+  try {
+    const { googleManaged, env } = require('../lib/adsConfig');
+    res.json(await require('../lib/googleAds').googleDiagnostics(googleManaged(), { webhookKey: env('GOOGLE_LEAD_WEBHOOK_KEY') }));
+  } catch (err) {
+    console.error('[google-check]', err);
+    res.status(500).json({ error: err.message || 'Google check failed' });
+  }
+});
 router.get('/ad-campaigns/meta-check', isAdmin, async (_req, res) => {
   try {
     const { metaManaged, env } = require('../lib/adsConfig');

@@ -178,4 +178,96 @@ const listAccessibleCustomers = async (creds) => {
   return (data.resourceNames || []).map((r) => r.split('/').pop());
 };
 
-module.exports = { launchOnGoogle, setGoogleStatus, extendGoogleCampaign, googleResults, listAccessibleCustomers, adText, accessToken };
+// "Check Google Ads settings" (admin): logs in with Render's values and checks,
+// step by step, what HomeFeet needs to launch Search lead ads.
+// Each step: { label, status: 'ok' | 'warn' | 'fail' | 'skip', detail, fix }.
+const googleDiagnostics = async (creds, { webhookKey = '' } = {}) => {
+  const steps = [];
+  const add = (label, status, detail = '', fix = '') => steps.push({ label, status, detail, fix });
+  const dash = (id) => String(id || '').replace(/^(\d{3})(\d{3})(\d{4})$/, '$1-$2-$3');
+  const missing = [['developerToken', 'GOOGLE_ADS_DEVELOPER_TOKEN'], ['clientId', 'GOOGLE_ADS_CLIENT_ID'], ['clientSecret', 'GOOGLE_ADS_CLIENT_SECRET'], ['refreshToken', 'GOOGLE_ADS_REFRESH_TOKEN'], ['customerId', 'GOOGLE_ADS_CUSTOMER_ID']]
+    .filter(([k]) => !creds[k]).map(([, n]) => n);
+  add('Settings in Render', missing.length ? 'fail' : 'ok', missing.length ? `Missing: ${missing.join(', ')}` : 'All Google Ads values are filled in.',
+    missing.length ? 'Render → homefeet → Environment: add the missing values, Save, wait 3 minutes and check again.' : '');
+  add('Lead webhook key', webhookKey ? 'ok' : 'fail', webhookKey ? 'GOOGLE_LEAD_WEBHOOK_KEY is set.' : 'GOOGLE_LEAD_WEBHOOK_KEY is not set: Google leads would be refused.',
+    webhookKey ? '' : 'Add GOOGLE_LEAD_WEBHOOK_KEY (any long secret word) in Render.');
+  const result = (account = null) => ({ ok: steps.every((x) => x.status !== 'fail'), steps, account });
+  if (missing.some((n) => n !== 'GOOGLE_ADS_CUSTOMER_ID')) return result();
+
+  // 1. Google login (client id / secret / refresh token).
+  try {
+    await accessToken(creds);
+    add('Google login (client + refresh token)', 'ok', 'Google accepted the client id, secret and refresh token.');
+  } catch (err) {
+    const m = err.message;
+    add('Google login (client + refresh token)', 'fail', m,
+      /invalid_grant|expired|revoked|bad request/i.test(m) ? 'The refresh token is wrong, expired or was made with another client. Make a new one in OAuth Playground (with your own client id/secret) and set the OAuth app to "In production".'
+        : /invalid_client|unauthorized_client/.test(m) ? 'GOOGLE_ADS_CLIENT_ID / GOOGLE_ADS_CLIENT_SECRET do not match. Copy them again from Google Cloud → Credentials, and make the refresh token with the same client.'
+          : 'Check the client id, secret and refresh token.');
+    return result();
+  }
+
+  // 2. Which accounts this Google login can open.
+  let accessible = [];
+  try {
+    accessible = await listAccessibleCustomers(creds);
+    add('Accounts this login can open', accessible.length ? 'ok' : 'fail', accessible.length ? accessible.map(dash).join(', ') : 'None.',
+      accessible.length ? '' : 'Sign in to OAuth Playground with the Google user that has access to your Google Ads manager account, and make a new refresh token.');
+  } catch (err) {
+    const m = err.message;
+    add('Developer token', 'fail', m, /developer token/i.test(m) ? 'Copy GOOGLE_ADS_DEVELOPER_TOKEN again from the manager account: Admin → API Center.' : 'Check the developer token and that the Google Ads API is enabled in Google Cloud.');
+    return result();
+  }
+  if (!creds.customerId) return result();
+
+  // 3. The manager account (login-customer-id).
+  if (creds.loginCustomerId) {
+    add('Manager account (GOOGLE_ADS_LOGIN_CUSTOMER_ID)', accessible.includes(creds.loginCustomerId) ? 'ok' : 'fail', dash(creds.loginCustomerId),
+      accessible.includes(creds.loginCustomerId) ? '' : `This Google login can't open ${dash(creds.loginCustomerId)}. Use the manager account id it can open (${accessible.map(dash).join(', ')}), or make the refresh token with the manager account's Google user.`);
+  } else if (!accessible.includes(creds.customerId)) {
+    add('Manager account (GOOGLE_ADS_LOGIN_CUSTOMER_ID)', 'fail', 'Not set.', `Set GOOGLE_ADS_LOGIN_CUSTOMER_ID to your manager account id (one of: ${accessible.map(dash).join(', ')}).`);
+  }
+
+  // 4. The ad account itself (developer token level shows up here too).
+  let account = null;
+  try {
+    const data = await gads(creds, 'googleAds:search', { query: 'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone, customer.manager, customer.test_account, customer.status FROM customer LIMIT 1' });
+    const c = data.results?.[0]?.customer || {};
+    account = { id: dash(c.id), name: c.descriptiveName || '', currency: c.currencyCode || '', timeZone: c.timeZone || '', manager: Boolean(c.manager), test: Boolean(c.testAccount), status: c.status || '' };
+    if (account.manager) add('Ad account (GOOGLE_ADS_CUSTOMER_ID)', 'fail', `${account.name} ${account.id} is a manager account.`, 'GOOGLE_ADS_CUSTOMER_ID must be the normal ad account under the manager (the one with Campaigns and Billing), not the manager itself.');
+    else if (account.status && account.status !== 'ENABLED') add('Ad account (GOOGLE_ADS_CUSTOMER_ID)', 'fail', `${account.name} ${account.id} is ${account.status}.`, 'Open the account in Google Ads and fix its status (billing / policy).');
+    else add('Ad account (GOOGLE_ADS_CUSTOMER_ID)', 'ok', `${account.name || 'Ad account'} ${account.id} · ${account.currency} · ${account.timeZone}${account.test ? ' · TEST account' : ''}`);
+    add('Developer token access', account.test ? 'warn' : 'ok', account.test ? 'Works with this test account only.' : 'Approved for real accounts (Basic or Standard access).',
+      account.test ? 'Use a real ad account, and make sure the token has Basic access (manager account → Admin → API Center).' : '');
+  } catch (err) {
+    const m = err.message;
+    if (/test accounts/i.test(m)) add('Developer token access', 'fail', 'The developer token is still in test mode, so it only works with test accounts.', 'Manager account → Admin → API Center → Apply for Basic access. Google usually replies by email within a few days.');
+    else if (/permission|login-customer-id|not.*access/i.test(m)) add('Ad account (GOOGLE_ADS_CUSTOMER_ID)', 'fail', m, `The manager account can't open ${dash(creds.customerId)}. Link it: manager account → Admin → Sub-account settings → + → Link existing account, then accept the request in the ad account (Admin → Access and security → Managers).`);
+    else add('Ad account (GOOGLE_ADS_CUSTOMER_ID)', 'fail', m, 'Check GOOGLE_ADS_CUSTOMER_ID (10 digits, the ad account under the manager).');
+    return result();
+  }
+
+  // 5. Billing on the ad account.
+  try {
+    const data = await gads(creds, 'googleAds:search', { query: "SELECT billing_setup.id, billing_setup.status FROM billing_setup WHERE billing_setup.status IN ('APPROVED', 'PENDING')" });
+    const list = (data.results || []).map((r) => r.billingSetup?.status);
+    if (list.includes('APPROVED')) add('Billing', 'ok', 'A payment method is set up and approved.');
+    else if (list.includes('PENDING')) add('Billing', 'warn', 'Billing is waiting for Google\'s approval.', 'Ads start once Google approves the payment method.');
+    else add('Billing', 'fail', 'No payment method on the ad account.', 'Open the ad account in Google Ads → Billing → add a payment method. Without it Google does not show the ads.');
+  } catch (err) {
+    add('Billing', 'warn', `Could not read billing: ${err.message}`, 'Check Billing in the ad account by hand.');
+  }
+
+  // 6. What is already in the account (shows the API can read campaigns).
+  try {
+    const data = await gads(creds, 'googleAds:search', { query: "SELECT campaign.id FROM campaign WHERE campaign.status != 'REMOVED'" });
+    add('Read campaigns', 'ok', `${(data.results || []).length} campaign(s) in the account.`);
+  } catch (err) {
+    add('Read campaigns', 'fail', err.message, 'The API could not read campaigns in the ad account.');
+  }
+  add('Lead forms', 'skip', 'Google allows lead forms only for accounts with a good policy history (sometimes enough past spend). This is checked on the first launch.',
+    'If the first launch says lead forms are not allowed, contact Google Ads support to enable lead form assets on the account.');
+  return result(account);
+};
+
+module.exports = { launchOnGoogle, setGoogleStatus, extendGoogleCampaign, googleResults, listAccessibleCustomers, adText, accessToken, googleDiagnostics };
