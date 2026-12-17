@@ -146,7 +146,6 @@ export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: Campai
   { label: 'Projects you can advertise', render: (p) => p.projects },
   { label: 'Ads shown on', render: (p) => p.platforms },
   { label: 'Ad creatives (images / videos)', render: (p) => p.creatives },
-  { label: 'Target area around the project', render: (p) => p.radius },
   { label: 'Lead delivery', render: (p) => p.leadDelivery },
   { label: 'Performance report', render: (p) => p.report },
   { label: 'Dedicated campaign manager', render: (p) => yesNo(p.manager) },
