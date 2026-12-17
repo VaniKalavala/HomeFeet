@@ -195,9 +195,16 @@ const requestRefund = async (userId, by = '') => {
   // Stop running HomeFeet-account ads first, so the ad money stops being spent.
   const { setActive } = require('./adCampaigns');
   const live = await AdCampaign.find({ ownerUserId: id, mode: 'managed', 'payment.status': 'paid', status: 'live' });
-  for (const c of live) await setActive(c, false).catch((err) => console.error('[refund] pause', String(c._id), err.message));
+  const notStopped = [];
+  for (const c of live) {
+    await setActive(c, false).catch((err) => { notStopped.push(c.projectName || 'Ad campaign'); console.error('[refund] pause', String(c._id), err.message); });
+  }
   const st = await statement(id);
-  if (st.refundableNow < 1) throw httpError('There is nothing to refund right now.');
+  if (st.refundableNow < 1) {
+    throw httpError(notStopped.length
+      ? `Your ads (${notStopped.join(', ')}) could not be stopped just now, so the refund was not asked. Please try again in a few minutes, or call HomeFeet on 9014011885.`
+      : 'There is nothing to refund right now.');
+  }
   return BalanceEntry.create({
     userId: id, kind: 'refund', amount: st.refundableNow, status: 'requested', by: String(by || ''),
     refund: { requestedAt: new Date(), snapshot: { refundableNow: st.refundableNow, plan: st.plan.refundable, ads: st.ads.refundable, ai: st.ai.refundable, balance: st.balance, paused: live.length } }

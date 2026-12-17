@@ -61,12 +61,16 @@ export const BalanceStatementView: React.FC<{ s: BalanceStatement }> = ({ s }) =
       <div className="rounded-lg bg-teal-50 p-3">
         <p className="mb-1 text-xs font-bold uppercase tracking-wide text-teal-800">Left</p>
         {left}
-        {s.ads.heldWhileRunning > 0 && <p className="mt-1 text-xs text-slate-600">{inr(s.ads.heldWhileRunning)} of ad budget is still running. It counts once the ads stop.</p>}
-        <div className="mt-1 border-t border-teal-200 pt-1"><Row label="Refund if asked now" value={s.refundableNow} strong /></div>
+        {s.ads.heldWhileRunning > 0 && <p className="mt-1 text-xs text-slate-600">{inr(s.ads.heldWhileRunning)} of ad budget is in running ads. If you ask for a refund the ads stop, and what is not spent comes back.</p>}
+        <div className="mt-1 border-t border-teal-200 pt-1"><Row label={s.ads.heldWhileRunning > 0 ? 'Refund if asked now (about)' : 'Refund if asked now'} value={refundPossible(s)} strong /></div>
       </div>
     </div>
   );
 };
+
+// What a refund request could return: refundable now + ad budget in running ads
+// (asking stops the ads; the final spend is taken off before the refund).
+export const refundPossible = (s: BalanceStatement) => Math.max(0, Math.round((s.refundableNow + (s.ads.heldWhileRunning || 0)) * 100) / 100);
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 
@@ -83,8 +87,8 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
   };
   const refund = async () => {
     const lines = [
-      `Ask HomeFeet for a refund of about ${inr(s.refundableNow)}?`, '',
-      '• Your HomeFeet ads will be paused now.',
+      `Ask HomeFeet for a refund of about ${inr(refundPossible(s))}?`, '',
+      s.ads.heldWhileRunning > 0 ? '• Your running HomeFeet ads stop now. The ad budget not yet spent is refunded.' : '• Your HomeFeet ads will be paused now.',
       s.plan.refundable > 0 ? '• Your Social Media Marketing plan will be cancelled.' : '',
       s.ai.refundable > 0 ? '• Unused AI calling minutes will be refunded (AI calling stops).' : '',
       '• HomeFeet checks the final ad spend and refunds within 2 working days, to the same card / UPI / bank.'
@@ -117,9 +121,9 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
         </button>
         {pending
           ? <span className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">Refund {REFUND_STATUS[pending.status] || pending.status} (asked {day(pending.createdAt)})</span>
-          : s.refundableNow >= 1 && (
+          : refundPossible(s) >= 1 && (
             <button type="button" disabled={Boolean(busy)} onClick={refund} className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
-              {busy === 'refund' ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />} Ask for refund ({inr(s.refundableNow)})
+              {busy === 'refund' ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />} Ask for refund (about {inr(refundPossible(s))})
             </button>
           )}
       </div>

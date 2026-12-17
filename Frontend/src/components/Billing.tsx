@@ -133,7 +133,7 @@ const Billing: React.FC = () => {
   const [balance, setBalance] = useState<BalanceStatement | null>(null);
   useEffect(() => { balanceApi('/my-balance').then(setBalance).catch(() => {}); }, []);
   const [tax, setTax] = useState<{ documents: TaxDoc[]; gstDetails: GstDetails; company: string } | null>(null);
-  useEffect(() => { balanceApi('/my-invoices').then(setTax).catch(() => {}); }, [balance]);
+  useEffect(() => { balanceApi('/my-invoices').then((d) => { if (Array.isArray(d?.documents)) setTax({ ...d, gstDetails: d.gstDetails || {} }); }).catch(() => {}); }, [balance]);
   useEffect(() => {
     (async () => {
       try {
