@@ -107,7 +107,8 @@ const adCampaignSchema = new mongoose.Schema({
   },
   statusNote: { type: String, default: '' },     // e.g. rejection reason, shown to the builder
   // Builder stopped the campaign completely (to get the unspent budget back).
-  stopped: { _id: false, at: Date, by: String, reason: String },
+  // Builder stopped / paused the campaign (with a reason); refundedAt once its unspent budget is refunded.
+  stopped: { _id: false, at: Date, by: String, reason: String, mode: String, refundedAt: Date },
   launchedAt: { type: Date, default: null },
   launchMethod: { type: String, default: '' },   // api | manual
 

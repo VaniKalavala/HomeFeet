@@ -2,14 +2,14 @@
 // refunds if they ask now. Used on the Billing page (builder) and in the
 // admin's Balances & Refunds page (read-only there).
 import React, { useState } from 'react';
-import { Ban, RefreshCw, Undo2, Wallet } from 'lucide-react';
+import { Ban, Pause, Play, RefreshCw, Undo2, Wallet } from 'lucide-react';
 
 export interface BalanceStatement {
   refundDays: number;
   plan: { paid: number; refundable: number; windowEndsAt: string | null; afterTrial: boolean };
   ads: {
     paid: number; used: number; refundable: number; heldWhileRunning: number; waiting?: number; running?: number;
-    campaigns: Array<{ campaignId: string; projectName: string; status: string; running: boolean; stopped?: boolean; stopReason?: string; stoppedAt?: string | null; refundableFrom?: string | null; paid: number; used: number; left: number; refundable: number }>;
+    campaigns: Array<{ campaignId: string; projectName: string; status: string; running: boolean; stopped?: boolean; stopReason?: string; stoppedAt?: string | null; stopMode?: string; refunded?: boolean; endDate?: string | null; refundableFrom?: string | null; paid: number; used: number; left: number; refundable: number }>;
   };
   ai: { paid: number; minutesBought: number; minutesUsed: number; minutesLeft: number; perMinute: number; refundableMinutes: number; refundable: number };
   whatsapp: { messages: number; rate: number; amount: number; from: string };
@@ -64,9 +64,9 @@ export const BalanceStatementView: React.FC<{ s: BalanceStatement }> = ({ s }) =
       <div className="rounded-lg bg-teal-50 p-3">
         <p className="mb-1 text-xs font-bold uppercase tracking-wide text-teal-800">Left</p>
         {left}
-        {s.ads.heldWhileRunning > 0 && <p className="mt-1 text-xs text-slate-600">{inr(s.ads.heldWhileRunning)} of ad budget is in campaigns that are not stopped. It can be refunded only after the campaign is stopped completely, and 14 days after its payment.</p>}
+        {s.ads.heldWhileRunning > 0 && <p className="mt-1 text-xs text-slate-600">{inr(s.ads.heldWhileRunning)} of ad budget is in campaigns that are not stopped. It can be refunded only after the campaign is stopped completely, and 14 days after its payment. Paused campaigns keep their money for when you resume.</p>}
         {s.ads.campaigns.filter((c) => c.stopped && !c.refundable && c.left > 0).map((c) => (
-          <p key={c.campaignId} className="mt-1 text-xs font-semibold text-amber-800">{c.projectName}: {inr(c.left)} unspent, refundable from {day(c.refundableFrom)}</p>
+          <p key={c.campaignId} className="mt-1 text-xs font-semibold text-amber-800">{c.projectName}: {inr(c.left)} unspent, for your next campaign or refundable from {day(c.refundableFrom)}</p>
         ))}
         <div className="mt-1 border-t border-teal-200 pt-1"><Row label="Refund if asked now" value={s.refundableNow} strong /></div>
       </div>
@@ -81,19 +81,28 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
   const [amount, setAmount] = useState('1000');
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
-  const [stopping, setStopping] = useState<{ campaignId: string; projectName: string; refundableFrom?: string | null } | null>(null);
+  const [stopping, setStopping] = useState<{ campaignId: string; projectName: string; refundableFrom?: string | null; status: string } | null>(null);
+  const [stopMode, setStopMode] = useState<'pause' | 'end'>('pause');
   const [reason, setReason] = useState('');
   const [why, setWhy] = useState('');
   if (!s) return null;
   const pending = s.pendingRefund;
   const liveAds = s.ads.campaigns.filter((c) => c.running);
-  const notStopped = s.ads.campaigns.filter((c) => !c.stopped && ['live', 'paused', 'in_review'].includes(c.status));
+  // Campaigns the builder can pause / stop / resume: not stopped yet, or stopped by them and not refunded.
+  const notStopped = s.ads.campaigns.filter((c) => (!c.stopped && ['live', 'paused', 'in_review'].includes(c.status)) || (c.status === 'ended' && c.stoppedAt && !c.refunded && c.left > 0));
+  const canResume = (c: BalanceStatement['ads']['campaigns'][number]) => !pending && (c.status === 'paused' || (c.status === 'ended' && !!c.stoppedAt && !c.refunded && (!c.endDate || new Date(c.endDate) > new Date())));
+  const openStop = (c: BalanceStatement['ads']['campaigns'][number]) => { setStopping(c); setStopMode(c.status === 'live' ? 'pause' : 'end'); setReason(''); setWhy(''); };
+  const resume = async (c: BalanceStatement['ads']['campaigns'][number]) => {
+    if (!window.confirm(`Resume ${c.projectName}? The ads start running again with the budget left (${inr(c.left)}).`)) return;
+    setBusy(`resume-${c.campaignId}`); setMsg('');
+    try { const d = await api('/my-balance/resume-campaign', 'POST', { campaignId: c.campaignId }); onChange(d.statement); setMsg(d.message); } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
+  };
   const stopNow = async () => {
     if (!stopping) return;
     const text = [reason, why.trim()].filter(Boolean).join(': ');
     setBusy('stop'); setMsg('');
     try {
-      const d = await api('/my-balance/stop-campaign', 'POST', { campaignId: stopping.campaignId, reason: text });
+      const d = await api('/my-balance/stop-campaign', 'POST', { campaignId: stopping.campaignId, reason: text, mode: stopMode });
       onChange(d.statement); setMsg(d.message); setStopping(null); setReason(''); setWhy('');
     } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
   };
@@ -144,36 +153,64 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
       </div>
       {liveAds.length > 0 && !pending && (
         <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-          Your ads are running, so a refund can't be asked now. To get the unspent ad budget back, stop the campaign completely below. It can be refunded 14 days after the campaign payment.
+          Your ads are running, so a refund can't be asked now. Below you can pause a campaign and keep the money with HomeFeet (resume any time), or stop it completely: the unspent budget then goes to your next project, or is refunded on request 14 days after the campaign payment.
         </p>
       )}
       {notStopped.length > 0 && (
         <div className="mt-3 rounded-lg border border-slate-200 p-3">
           <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Your HomeFeet ad campaigns</p>
           <ul className="divide-y divide-slate-100 text-sm">
-            {notStopped.map((c) => (
-              <li key={c.campaignId} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span className="min-w-0">
-                  <span className="font-semibold text-slate-900">{c.projectName}</span>
-                  <span className="ml-2 text-xs text-slate-500">{c.status === 'live' ? 'Running' : c.status === 'paused' ? 'Paused' : 'In review'} · {inr(c.left)} not spent yet</span>
-                </span>
-                <button type="button" disabled={Boolean(busy)} onClick={() => { setStopping(c); setReason(''); setWhy(''); }} className="flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
-                  <Ban className="h-3.5 w-3.5" /> Stop campaign completely
-                </button>
-              </li>
-            ))}
+            {notStopped.map((c) => {
+              const stoppedForGood = c.status === 'ended';
+              const label = c.status === 'live' ? 'Running' : c.status === 'paused' ? 'Paused' : c.status === 'in_review' ? 'In review' : 'Stopped';
+              return (
+                <li key={c.campaignId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="min-w-0">
+                    <span className="font-semibold text-slate-900">{c.projectName}</span>
+                    <span className="ml-2 text-xs text-slate-500">{label} · {inr(c.left)} not spent{c.stopReason ? ` · reason: ${c.stopReason}` : ''}</span>
+                    {stoppedForGood && c.left > 0 && (
+                      <span className="block text-xs text-teal-700">
+                        Kept with HomeFeet: taken off your next ad campaign automatically{c.refundableFrom && new Date(c.refundableFrom) > new Date() ? `, or refundable from ${day(c.refundableFrom)}` : ', or refunded if you ask'}.
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex flex-wrap gap-2">
+                    {canResume(c) && (
+                      <button type="button" disabled={Boolean(busy)} onClick={() => resume(c)} className="flex items-center gap-1 rounded-lg border border-teal-300 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50">
+                        <Play className="h-3.5 w-3.5" /> {busy === `resume-${c.campaignId}` ? 'Resuming…' : 'Resume'}
+                      </button>
+                    )}
+                    {!stoppedForGood && (
+                      <button type="button" disabled={Boolean(busy)} onClick={() => openStop(c)} className="flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+                        {c.status === 'live' ? <><Pause className="h-3.5 w-3.5" /> Pause or stop</> : <><Ban className="h-3.5 w-3.5" /> Stop completely</>}
+                      </button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
       {stopping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">Stop {stopping.projectName} completely?</h3>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
-              <li>The ads stop now and this campaign can't be started again.</li>
-              <li>The ad budget not spent can be refunded {stopping.refundableFrom && new Date(stopping.refundableFrom) > new Date() ? `from ${day(stopping.refundableFrom)} (14 days after payment)` : 'after HomeFeet checks the final spend'}.</li>
-            </ul>
-            <label className="mt-4 block text-xs font-semibold text-slate-700">Why are you stopping it?
+            <h3 className="text-lg font-bold text-slate-900">{stopping.status === 'live' ? `Pause or stop ${stopping.projectName}?` : `Stop ${stopping.projectName} completely?`}</h3>
+            <div className="mt-3 space-y-2 text-sm">
+              {stopping.status === 'live' && (
+                <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${stopMode === 'pause' ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
+                  <input type="radio" name="stopmode" checked={stopMode === 'pause'} onChange={() => setStopMode('pause')} className="mt-1" />
+                  <span><b className="text-slate-900">Pause and keep the money with HomeFeet</b><span className="block text-xs text-slate-600">The ads pause now. Resume this campaign any time; the budget left stays for it.</span></span>
+                </label>
+              )}
+              <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${stopMode === 'end' ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}>
+                <input type="radio" name="stopmode" checked={stopMode === 'end'} onChange={() => setStopMode('end')} className="mt-1" />
+                <span><b className="text-slate-900">Stop the campaign completely</b><span className="block text-xs text-slate-600">
+                  The ads stop now. The budget not spent is taken off your next ad campaign (future projects), or refunded if you ask {stopping.refundableFrom && new Date(stopping.refundableFrom) > new Date() ? `from ${day(stopping.refundableFrom)} (14 days after payment)` : '(after HomeFeet checks the final spend)'}. You can still resume it until it is refunded.
+                </span></span>
+              </label>
+            </div>
+            <label className="mt-4 block text-xs font-semibold text-slate-700">Why are you {stopMode === 'pause' ? 'pausing' : 'stopping'} it?
               <select value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
                 <option value="">Choose a reason</option>
                 <option>Not getting enough leads</option>
@@ -189,8 +226,8 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
             </label>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setStopping(null)} disabled={busy === 'stop'} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Keep running</button>
-              <button type="button" onClick={stopNow} disabled={busy === 'stop' || !reason || (reason === 'Other' && why.trim().length < 3)} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
-                {busy === 'stop' ? 'Stopping…' : 'Stop completely'}
+              <button type="button" onClick={stopNow} disabled={busy === 'stop' || !reason || (reason === 'Other' && why.trim().length < 3)} className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${stopMode === 'pause' ? 'bg-teal-600 hover:bg-teal-700' : 'bg-red-600 hover:bg-red-700'}`}>
+                {busy === 'stop' ? 'Saving…' : stopMode === 'pause' ? 'Pause campaign' : 'Stop completely'}
               </button>
             </div>
           </div>

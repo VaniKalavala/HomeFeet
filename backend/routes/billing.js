@@ -48,8 +48,18 @@ router.put('/my-gst-details', owner(async (req, res, ws) => {
   res.json({ gstDetails: await require('../lib/gstInvoices').saveBuyerDetails(ws.builder._id, req.body || {}) });
 }));
 router.post('/my-balance/stop-campaign', owner(async (req, res, ws) => {
-  const c = await balance.stopCampaign(ws.builder._id, req.body?.campaignId, req.body?.reason, ws.user._id);
-  res.json({ statement: await balance.statement(ws.builder._id), message: `${c.projectName || 'The campaign'} is stopped. Its unspent ad budget can be refunded 14 days after the campaign payment.` });
+  const mode = req.body?.mode === 'pause' ? 'pause' : 'end';
+  const c = await balance.stopCampaign(ws.builder._id, req.body?.campaignId, req.body?.reason, ws.user._id, mode);
+  res.json({
+    statement: await balance.statement(ws.builder._id),
+    message: mode === 'pause'
+      ? `${c.projectName || 'The campaign'} is paused. Your money stays with HomeFeet: resume it any time.`
+      : `${c.projectName || 'The campaign'} is stopped. Its unspent ad budget is taken off your next ad campaign, or refunded if you ask (from 14 days after the campaign payment).`
+  });
+}));
+router.post('/my-balance/resume-campaign', owner(async (req, res, ws) => {
+  const c = await balance.resumeCampaign(ws.builder._id, req.body?.campaignId);
+  res.json({ statement: await balance.statement(ws.builder._id), message: `${c.projectName || 'The campaign'} is running again.` });
 }));
 router.post('/my-balance/refund', owner(async (_req, res, ws) => {
   await balance.requestRefund(ws.builder._id, ws.user._id);

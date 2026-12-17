@@ -86,7 +86,7 @@ const adsPart = (campaigns) => {
     ].filter((x) => x && x.amount > 0);
     return {
       campaignId: String(c._id), projectName: c.projectName || 'Ad campaign', status: c.status, running, stopped,
-      stopReason: c.stopped?.reason || '', stoppedAt: c.stopped?.at || null, refundableFrom,
+      stopReason: c.stopped?.reason || '', stoppedAt: c.stopped?.at || null, stopMode: c.stopped?.mode || '', refunded: Boolean(c.stopped?.refundedAt), endDate: c.endDate || null, refundableFrom,
       paid: r2(Number(c.pricing?.total) || 0), used: r2(Math.min(spent, paidBudget) * factor),
       left: r2(left * factor), leftBudget: r2(left), factor, refundable: canRefund ? r2(left * factor) : 0, payments
     };
@@ -213,23 +213,52 @@ const requestRefund = async (userId, by = '') => {
   });
 };
 
-// Builder stops a HomeFeet-account campaign for good (with a reason). Its
-// unspent budget can be refunded 14 days after the campaign payment.
-const stopCampaign = async (userId, campaignId, reasonIn, by = '') => {
+// Builder stops a HomeFeet-account campaign (with a reason):
+//  mode 'pause' - ads pause, the money stays with HomeFeet, resume any time;
+//  mode 'end'   - stopped completely: the unspent budget is taken off the next
+//                 ad payment (future projects) or refunded on request, 14 days
+//                 after the campaign payment. Can still be resumed until refunded.
+const stopCampaign = async (userId, campaignId, reasonIn, by = '', modeIn = 'end') => {
+  const mode = modeIn === 'pause' ? 'pause' : 'end';
   const reason = String(reasonIn || '').trim().slice(0, 500);
   if (reason.length < 3) throw httpError('Please tell us why you are stopping the campaign.');
   const c = await AdCampaign.findOne({ _id: String(campaignId), ownerUserId: String(userId), mode: 'managed', 'payment.status': 'paid' }).catch(() => null);
   if (!c) throw httpError('Campaign not found.', 404);
   if (['ended', 'rejected'].includes(c.status)) throw httpError('This campaign is already stopped.');
+  if (mode === 'pause' && c.status !== 'live') throw httpError('Only running ads can be paused.');
   if (c.status === 'live') {
     const { setActive } = require('./adCampaigns');
     try { await setActive(c, false); } catch (err) {
       throw httpError(`Your ads could not be stopped just now (${err.message}). Please try again in a few minutes, or call HomeFeet on 9014011885.`, 502);
     }
   }
-  c.status = 'ended';
-  c.stopped = { at: new Date(), by: String(by || ''), reason };
-  c.statusNote = `Stopped by the builder: ${reason}`;
+  if (mode === 'end') c.status = 'ended';
+  c.stopped = { at: new Date(), by: String(by || ''), reason, mode };
+  c.statusNote = mode === 'end' ? `Stopped by the builder: ${reason}` : `Paused by the builder: ${reason}`;
+  await c.save();
+  return c;
+};
+
+// Resume a campaign the builder paused or stopped (not once its money is refunded).
+const resumeCampaign = async (userId, campaignId) => {
+  const c = await AdCampaign.findOne({ _id: String(campaignId), ownerUserId: String(userId), mode: 'managed', 'payment.status': 'paid' }).catch(() => null);
+  if (!c) throw httpError('Campaign not found.', 404);
+  if (c.stopped?.refundedAt) throw httpError('The unspent budget of this campaign was refunded, so it can\'t be resumed. Start a new campaign instead.');
+  if (c.status === 'ended') {
+    if (!c.stopped?.at) throw httpError('This campaign has finished. Start a new campaign instead.');
+    if (await BalanceEntry.exists({ userId: String(userId), kind: 'refund', status: { $in: ['requested', 'partial'] } })) throw httpError('You have asked for a refund. HomeFeet is checking it, so the campaign can\'t be resumed now.');
+    if (c.endDate && new Date(c.endDate) < new Date()) throw httpError('The campaign end date has passed. Use "Add days" on the Ad Campaigns page, or start a new campaign.');
+    // Its leftover may already be taken off a newer campaign's payment.
+    if (adsPart([c.toObject()]).campaigns[0].leftBudget < 1) throw httpError('The budget left in this campaign was already used for your next campaign, so it can\'t be resumed.');
+    c.status = 'paused';
+  }
+  if (c.status !== 'paused') throw httpError('Only a paused or stopped campaign can be resumed.');
+  const { setActive } = require('./adCampaigns');
+  try { await setActive(c, true); } catch (err) {
+    throw httpError(`The ads could not be restarted just now (${err.message}). Please try again in a few minutes, or call HomeFeet on 9014011885.`, 502);
+  }
+  c.stopped = undefined;
+  c.statusNote = '';
   await c.save();
   return c;
 };
@@ -317,6 +346,7 @@ const approveRefund = async (entryId, by = 'Admin') => {
         c.carry.settled = r2((Number(c.carry.settled) || 0) - p.campaign.leftBudget * share);
         if (c.status === 'paused') c.status = 'ended';
         c.statusNote = `Unspent ad budget refunded (₹${paidBack.toLocaleString('en-IN')}).`;
+        c.stopped = { ...(c.stopped?.toObject?.() || c.stopped || {}), refundedAt: new Date() };
         c.markModified('carry');
         await c.save();
       }
@@ -385,5 +415,5 @@ const findAccount = async (phone) => {
 
 module.exports = {
   REFUND_DAYS, WHATSAPP_RATE, SERVICES, statement, createTopupOrder, verifyTopup, addCharge,
-  requestRefund, stopCampaign, approveRefund, rejectRefund, listRefunds, findAccount
+  requestRefund, stopCampaign, resumeCampaign, approveRefund, rejectRefund, listRefunds, findAccount
 };
