@@ -603,6 +603,51 @@ router.get('/site-visits', isAdmin, async (req, res) => {
   }
 });
 
+// AD Video Maker music library: upload / remove background tracks.
+const AUDIO_TYPES = { 'audio/mpeg': '.mp3', 'audio/mp3': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/wave': '.wav', 'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a', 'audio/aac': '.aac', 'audio/ogg': '.ogg' };
+const musicUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } }).single('file');
+router.post('/ad-music', isAdmin, (req, res) => {
+  musicUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The music file is larger than 15 MB.' : err.message });
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: 'Choose a music file.' });
+      const ext = AUDIO_TYPES[String(file.mimetype).toLowerCase()];
+      if (!ext) return res.status(400).json({ error: 'Use an MP3, WAV, M4A, AAC or OGG file.' });
+      const title = String(req.body?.title || file.originalname.replace(/\.[^.]+$/, '')).replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 80);
+      if (!title) return res.status(400).json({ error: 'Give the track a name.' });
+      const mongoose = require('mongoose');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      const fileId = await new Promise((resolve, reject) => {
+        const stream = bucket.openUploadStream(`admusic_${Date.now()}${ext}`, { contentType: file.mimetype === 'audio/mp3' ? 'audio/mpeg' : file.mimetype, metadata: { adMusic: true, originalName: file.originalname } });
+        stream.on('error', reject);
+        stream.on('finish', () => resolve(stream.id.toString()));
+        stream.end(file.buffer);
+      });
+      const { API_ORIGIN } = require('../lib/adsConfig');
+      const track = await require('../models/AdMusicTrack').create({ title, mood: String(req.body?.mood || '').trim().slice(0, 40), url: `${API_ORIGIN()}/api/files/${fileId}`, fileId, size: file.size, uploadedBy: req.user?.phone || req.user?.email || '' });
+      res.json({ track: { id: String(track._id), title: track.title, mood: track.mood, url: track.url } });
+    } catch (e) {
+      console.error('Ad music upload error:', e);
+      res.status(500).json({ error: 'Could not upload the music. Please try again.' });
+    }
+  });
+});
+router.delete('/ad-music/:id', isAdmin, async (req, res) => {
+  try {
+    const AdMusicTrack = require('../models/AdMusicTrack');
+    const track = await AdMusicTrack.findById(req.params.id);
+    if (!track) return res.status(404).json({ error: 'Track not found' });
+    const mongoose = require('mongoose');
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+    await bucket.delete(new mongoose.Types.ObjectId(track.fileId)).catch(() => {});
+    await track.deleteOne();
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Could not remove the track.' });
+  }
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

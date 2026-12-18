@@ -105,6 +105,14 @@ router.post('/upload', requireUser, (req, res) => {
   });
 });
 
+// AD Video Maker: background music uploaded by the admin.
+router.get('/music', requireUser, async (_req, res) => {
+  try {
+    const tracks = await require('../models/AdMusicTrack').find().sort({ createdAt: -1 }).lean();
+    res.json({ tracks: tracks.map((t) => ({ id: String(t._id), title: t.title, mood: t.mood, url: t.url })) });
+  } catch (e) { send(res, e); }
+});
+
 // ---------- Social Media Marketing plan (unlocks Promote) ----------
 router.get('/plan', requireUser, (req, res) => {
   res.json({ plan: campaignPlans.planStatus(req.user) });
