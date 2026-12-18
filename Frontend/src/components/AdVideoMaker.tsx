@@ -281,7 +281,7 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
 
 // ---- offer effects ----
 const FX_IN: Array<[string, string]> = [
-  ['slide', 'Slide in'], ['fade', 'Dissolve'], ['flash', 'Flash'], ['zoom', 'Zoom in'], ['pop', 'Bounce pop'], ['drop', 'Drop & bounce'],
+  ['slide', 'Slide in'], ['fade', 'Dissolve'], ['flash', 'Flash'], ['zoom', 'Zoom in'], ['pop', 'Bounce pop'], ['drop', 'Drop in'],
   ['left', 'From left'], ['right', 'From right'], ['spin', 'Spin in'], ['wipe', 'Wipe'], ['type', 'Typewriter'], ['none', 'No effect']
 ];
 const FX_LOOP: Array<[string, string]> = [['none', 'Stay still'], ['pulse', 'Pulse'], ['shine', 'Shine sweep'], ['blink', 'Blink'], ['shake', 'Shake'], ['float', 'Float']];
@@ -884,6 +884,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const box = 'rounded-lg border border-slate-200 bg-white p-4 shadow-sm';
   const label = 'mb-1 block text-xs font-bold uppercase tracking-wide text-slate-500';
   const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30';
+  const opt = (on: boolean) => `min-w-0 rounded-lg border px-1.5 py-1.5 text-center text-xs font-semibold leading-tight ${on ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`;
   const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-xs font-semibold ${on ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`;
 
   return (
@@ -996,9 +997,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
             </div>
             <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
-            <div className="flex flex-wrap gap-2 text-xs">
-              {(['top', 'bottom'] as const).map((p) => <button key={p} type="button" onClick={() => setOfferPos(p)} className={chip(offerPos === p)}>Offer at {p}</button>)}
-              <button type="button" onClick={() => setOfferPos('free')} className={chip(offerPos === 'free')}>Free – drag it on the picture</button>
+            <div className="grid grid-cols-3 gap-2">
+              {([['top', 'Offer at top'], ['bottom', 'Offer at bottom'], ['free', 'Free – drag it']] as const).map(([p, n]) => <button key={p} type="button" onClick={() => setOfferPos(p)} title={p === 'free' ? 'Drag the offer anywhere on the picture' : undefined} className={opt(offerPos === p)}>{n}</button>)}
             </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
           </Section>
@@ -1017,9 +1017,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                   </div>
                   {l && (
                     <>
-                      <div className="flex flex-wrap gap-2">
-                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={chip(false)}>{lab}</button>)}
-                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={chip(false)}>Centre</button>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={opt(false)}>{lab}</button>)}
+                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={opt(false)}>Centre</button>
                       </div>
                       <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
                       <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
@@ -1078,7 +1078,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             {([['Comes in with', FX_IN, offerIn, setOfferIn], ['While on screen', FX_LOOP, offerLoop, setOfferLoop], ['Goes out with', FX_OUT, offerOut, setOfferOut]] as const).map(([name, list, value, set]) => (
               <div key={name}>
                 <span className={label}>{name}</span>
-                <div className="flex flex-wrap gap-1.5">{list.map(([k, n]) => <button key={k} type="button" onClick={() => set(k)} className={chip(value === k)}>{n}</button>)}</div>
+                <div className={`grid gap-1.5 ${list.length > 6 ? 'grid-cols-4' : 'grid-cols-3'}`}>{list.map(([k, n]) => <button key={k} type="button" onClick={() => set(k)} className={opt(value === k)}>{n}</button>)}</div>
               </div>
             ))}
             <div className="flex flex-wrap gap-4 text-sm text-slate-700">
