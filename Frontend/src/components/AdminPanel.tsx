@@ -1033,6 +1033,31 @@ const GiveLoginModal: React.FC<{ property: Property; onClose: () => void }> = ({
   );
 };
 
+// Buyer accounts made from marketing leads (backend lib/leadBuyers.js runs this every hour).
+const LeadBuyersSync: React.FC<{ onDone: () => void }> = ({ onDone }) => {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  const run = async () => {
+    setBusy(true); setResult('');
+    try {
+      const res = await fetch(`${API_BASE}/admin/lead-buyers/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` }, body: '{}' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Failed');
+      setResult(`${d.added} new buyer${d.added === 1 ? '' : 's'} added · ${d.people} people in ${d.leads} leads · ${d.alreadyHaveAccount} already have an account · ${d.testLeads} test leads and ${d.noMobile} without a mobile number skipped`);
+      if (d.added) onDone();
+    } catch (err) {
+      setResult(err instanceof Error ? err.message : 'Failed');
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-teal-100 bg-teal-50/60 p-3 text-sm">
+      <span className="text-slate-700">People who enquired through marketing leads are added as <b>buyers</b> automatically every hour (once per mobile number, test leads skipped). They sign in with their mobile number.</span>
+      <button type="button" onClick={run} disabled={busy} className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60">{busy ? 'Adding…' : 'Add buyers from leads now'}</button>
+      {result && <span className="w-full text-xs font-semibold text-teal-800">{result}</span>}
+    </div>
+  );
+};
+
 const AdminPanel: React.FC = () => {
   const navigate = useNavigate();
   const [properties, setProperties] = useState<Property[]>([]);
@@ -3086,6 +3111,7 @@ const AdminPanel: React.FC = () => {
               ))}
             </div>
           )}
+          {(activeMembershipTypeTab === 'buyer' || activeMembershipTypeTab === 'all') && <LeadBuyersSync onDone={fetchPendingProperties} />}
           {users.length > 0 && (
             <input
               type="search"

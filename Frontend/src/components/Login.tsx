@@ -26,6 +26,14 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
   const [builderCompanyName, setBuilderCompanyName] = useState('');
   const [builderReraId, setBuilderReraId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // "You enquired earlier ... sign in with your mobile number" (account made from a marketing lead).
+  const [notice, setNotice] = useState<string | null>(null);
+  const useMobileInstead = (message: string) => {
+    setError(null);
+    setNotice(message);
+    setAuthMethod('phone');
+    setStep('phone');
+  };
   const [loading, setLoading] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -80,6 +88,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
         body: JSON.stringify({ email: email.trim(), password })
       });
       const data = await res.json();
+      if (!res.ok && data.useMobile) { useMobileInstead(data.message); return; }
       if (!res.ok) throw new Error(data.message || 'Login failed');
 
       storeUserSession(data.token, data.user);
@@ -121,6 +130,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
         })
       });
       const data = await res.json();
+      if (!res.ok && data.useMobile) { useMobileInstead(data.message); return; }
       if (!res.ok) throw new Error(data.message || 'Signup failed');
 
       storeUserSession(data.token, data.user);
@@ -215,6 +225,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
       if (data.userExists) {
         // Existing user - direct login
         storeUserSession(data.token, data.user);
+        if (data.leadWelcome) localStorage.setItem('leadWelcome', data.leadWelcome); // shown on the profile page
 
         onSuccess();
         if (!stayOnPage) {
@@ -535,6 +546,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
             </div>
           </div>
 
+          {notice && <p className="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm font-medium text-teal-800">{notice}</p>}
           {error && <p className="text-red-600 text-sm">{error}</p>}
 
           <button

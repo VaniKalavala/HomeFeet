@@ -480,6 +480,8 @@ const PORT = process.env.PORT || 5174;
 // Every 30 min: re-import leads sheets and WhatsApp new leads (projects that opted in).
 require('./lib/marketingLeadWhatsApp').startAutoWhatsAppScheduler();
 require('./lib/aiCalls').startAiCallScheduler();
+// Every hour: buyer accounts for people who enquired through marketing leads.
+require('./lib/leadBuyers').startLeadBuyerSync();
 // Free trial is now 30 days (was 15): extend running trials once.
 require('./lib/campaignPlans').extendTrialsTo30Once().catch((err) => console.error('[campaign plans] trial extension:', err.message));
 

@@ -28,6 +28,7 @@ const UserProfile: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneMessage, setPhoneMessage] = useState('');
+  const [leadWelcome, setLeadWelcome] = useState(() => localStorage.getItem('leadWelcome') || '');
   const [editingName, setEditingName] = useState(false);
   const [firstNameInput, setFirstNameInput] = useState('');
   const [lastNameInput, setLastNameInput] = useState('');
@@ -243,6 +244,16 @@ const UserProfile: React.FC = () => {
             </p>
           </div>
         </section>
+
+        {leadWelcome && (
+          <section className="mt-6 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 p-4 text-sm text-teal-900">
+            <p className="max-w-3xl font-medium">{leadWelcome}</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => navigate('/properties')} className="rounded-lg bg-[#0AA6A6] px-3 py-2 text-sm font-bold text-white hover:bg-[#088f8f]">Explore projects</button>
+              <button type="button" onClick={() => { localStorage.removeItem('leadWelcome'); setLeadWelcome(''); }} className="rounded-lg border border-teal-300 px-3 py-2 text-sm font-bold text-teal-800 hover:bg-white">OK</button>
+            </div>
+          </section>
+        )}
 
         <section className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {info.map((item) => {

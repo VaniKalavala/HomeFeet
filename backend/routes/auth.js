@@ -328,11 +328,19 @@ router.post('/verify-otp', async (req, res) => {
 
       recordLogin(existingUser, req, 'otp');
 
+      // Buyer account made from an earlier enquiry: tell them once, at first sign-in.
+      let leadWelcome = '';
+      if (existingUser.leadImport?.at && !existingUser.leadImport.welcomedAt) {
+        leadWelcome = require('../lib/leadBuyers').LEAD_WELCOME;
+        await User.updateOne({ _id: existingUser._id }, { $set: { 'leadImport.welcomedAt': new Date(), isVerified: true } }).catch(() => {});
+      }
+
       return res.json({
         success: true,
         userExists: true,
         token,
-        user: publicUser(existingUser)
+        user: publicUser(existingUser),
+        leadWelcome
       });
     }
 
@@ -444,7 +452,10 @@ router.post('/register-email', async (req, res) => {
       return res.status(400).json({ message: 'First name and account type are required' });
     }
 
-    const existingUser = await User.findOne({ email: normalizedEmail });
+    const existingUser = await User.findOne({ email: normalizedEmail }).select('+password');
+    if (existingUser?.leadImport?.at && !existingUser.password) {
+      return res.status(400).json({ useMobile: true, message: require('../lib/leadBuyers').LEAD_WELCOME });
+    }
     if (existingUser) {
       return res.status(400).json({ message: 'An account with this email already exists' });
     }
@@ -493,6 +504,9 @@ router.post('/login-email', async (req, res) => {
     }
 
     const user = await User.findOne({ email: normalizedEmail }).select('+password');
+    if (user?.leadImport?.at && !user.password) {
+      return res.status(400).json({ useMobile: true, message: require('../lib/leadBuyers').LEAD_WELCOME });
+    }
     if (!user || !user.password) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }

@@ -586,6 +586,12 @@ router.get('/users', isAdmin, async (req, res) => {
   }
 });
 
+// POST /api/admin/lead-buyers/sync { dryRun? } - add buyer accounts from marketing leads now.
+router.post('/lead-buyers/sync', isAdmin, async (req, res) => {
+  try { res.json(await require('../lib/leadBuyers').syncLeadBuyers({ dryRun: Boolean(req.body?.dryRun) })); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

@@ -174,6 +174,16 @@ const userSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Buyer account made from a marketing lead (lib/leadBuyers.js): when, for
+  // which projects, and when they were first told about it at sign-in.
+  leadImport: {
+    _id: false,
+    at: Date,
+    propertyIds: [String],
+    firstEnquiryAt: Date,
+    lastEnquiryAt: Date,
+    welcomedAt: Date
+  },
   createdAt: {
     type: Date,
     default: Date.now
