@@ -207,7 +207,9 @@ type LogoKind = 'company' | 'project';
 type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean };
 type Overlay = { title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
-  offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number };
+  offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number;
+  // more offers (e.g. different prices): shown one after another in the same place, or all together stacked
+  moreOffers?: string[]; offerShow?: 'turns' | 'together' };
 type OfferPos = 'top' | 'bottom' | 'free';
 
 const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
@@ -390,13 +392,44 @@ const offerRect = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
   return { L, x, y };
 };
 
+// All the offers: one = as before; several = in turns (the shown time split
+// between them) or together (stacked, each coming in a little after the last).
+const drawOffers = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number, tEnd: number, still: boolean) => {
+  const list = [o.offer, ...(o.moreOffers || [])].map((x) => x.trim()).filter(Boolean);
+  if (list.length <= 1) { drawOfferFx(ctx, W, H, { ...o, offer: list[0] || '' }, t, tEnd, still); return; }
+  const from = Math.max(0, o.offerFrom);
+  const till = o.offerTill > 0 ? Math.min(tEnd, from + o.offerTill) : tEnd;
+  if (o.offerShow !== 'together') {
+    if (still) { drawOfferFx(ctx, W, H, { ...o, offer: list[0] }, t, tEnd, true); return; }
+    const slot = Math.max(1, (till - from) / list.length);
+    const i = Math.min(list.length - 1, Math.max(0, Math.floor((t - from) / slot)));
+    drawOfferFx(ctx, W, H, { ...o, offer: list[i], offerFrom: from + i * slot, offerTill: slot }, t, Math.min(till, from + (i + 1) * slot), false);
+    return;
+  }
+  const m = Math.min(W, H), gap = m * 0.018;
+  const items = list.map((text) => ({ o: { ...o, offer: text }, r: offerRect(ctx, W, H, { ...o, offer: text }) })).filter((x) => x.r) as Array<{ o: Overlay; r: { L: OfferLayout; x: number; y: number } }>;
+  if (!items.length) return;
+  const heights = items.map((x) => x.r.L.h + gap);
+  const total = heights.reduce((a, b) => a + b, 0) - gap;
+  const r0 = items[0].r;
+  // stack downwards from the first banner, or upwards when it sits low; keep inside the frame
+  let top = r0.y + r0.L.h / 2 > H / 2 && o.offerPos !== 'free' ? r0.y + r0.L.h - total : r0.y;
+  top = Math.max(m * 0.02, Math.min(H - total - m * 0.02, top));
+  let y = top;
+  items.forEach((it, i) => {
+    drawOfferFx(ctx, W, H, { ...it.o, offerFrom: from + i * 0.4, offerTill: o.offerTill > 0 ? Math.max(1, o.offerTill - i * 0.4) : 0 }, t, tEnd, still, y - it.r.y);
+    y += heights[i];
+  });
+};
+
 let fxCanvas: HTMLCanvasElement | null = null;
 // Draws the offer at video time t with its effects: the banner is painted on
 // a small canvas of its own, then moved / scaled / faded / wiped onto the frame.
-const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number, tEnd: number, still: boolean) => {
+const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number, tEnd: number, still: boolean, shiftY = 0) => {
   const r = offerRect(ctx, W, H, o);
   if (!r) return;
-  const { L, x, y } = r;
+  const { L, x } = r;
+  const y = r.y + shiftY;
   const m = Math.min(W, H);
   const from = Math.max(0, o.offerFrom);
   const till = o.offerTill > 0 ? Math.min(tEnd, from + o.offerTill) : tEnd;
@@ -520,8 +553,8 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     }
     ctx.shadowBlur = 0;
   }
-  // offer banner, with its effects
-  drawOfferFx(ctx, W, H, o, t, tEnd, still);
+  // offer banner(s), with their effects
+  drawOffers(ctx, W, H, o, t, tEnd, still);
   // logos, wherever they were placed
   o.logos.forEach((l) => drawLogo(ctx, l, W, H));
 };
@@ -630,6 +663,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [title, setTitle] = useState('');
   const [company, setCompany] = useState(() => localStorage.getItem('builderCompanyName') || '');
   const [offer, setOffer] = useState('');
+  const [moreOffers, setMoreOffers] = useState<string[]>([]);
+  const [offerShow, setOfferShow] = useState<'turns' | 'together'>('turns');
   const [phone, setPhone] = useState(() => localStorage.getItem('phone') || '');
   const [theme, setTheme] = useState('teal');
   const [custom, setCustom] = useState<Pal>({ name: 'Your colours', c1: '#0d9488', c2: '#0e7490', accent: '#facc15' });
@@ -699,7 +734,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill };
+  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, moreOffers, offerShow };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -865,6 +900,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       name ? `Introducing ${name}${by ? ` by ${by}` : ''}.` : by ? `${by} presents your dream home.` : 'Your dream home is ready.',
       'Spacious homes, great location and quality construction.',
       off ? `Special offer: ${off}.` : '',
+      ...moreOffers.map((x) => x.trim()).filter(Boolean).map((x) => `${x}.`),
       digits ? `Call now: ${digits.split('').join(' ')}.` : 'Book your site visit today.'
     ];
     setScript(parts.filter(Boolean).join(' '));
@@ -1211,6 +1247,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
         {/* right: settings */}
         <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
+          <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
+            <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
+            {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
+              const l = logoOf(kind);
+              return (
+                <div key={kind} className="space-y-2 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
+                    <span className="text-sm font-semibold text-slate-800">{name}</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
+                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove</button>}
+                  </div>
+                  {l && (
+                    <>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={opt(false)}>{lab}</button>)}
+                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={opt(false)}>Centre</button>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
+                      <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </Section>
+
           <Section title="Video size" summary={SIZES[format][2]} {...sec('size')}>
             <div className="grid grid-cols-3 gap-2">
               {(Object.keys(SIZES) as Format[]).map((f) => {
@@ -1243,37 +1306,22 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
             </div>
             <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
+            {moreOffers.map((v, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input value={v} onChange={(e) => setMoreOffers((l) => l.map((x, k) => (k === i ? e.target.value : x)))} maxLength={80} className={input} placeholder={['2 BHK from ₹65 Lakh', '3 BHK from ₹95 Lakh', 'Zero stamp duty this month', 'Easy EMI from ₹35,000'][i] || 'Another offer'} aria-label={`Offer ${i + 2}`} />
+                <button type="button" onClick={() => setMoreOffers((l) => l.filter((_, k) => k !== i))} title="Remove this offer" aria-label={`Remove offer ${i + 2}`} className="shrink-0 rounded p-1.5 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+              </div>
+            ))}
+            {moreOffers.length < 4 && <button type="button" onClick={() => setMoreOffers((l) => [...l, ''])} className="text-xs font-bold text-teal-700 hover:underline">+ Add another offer {moreOffers.length === 0 ? '(e.g. different prices)' : ''}</button>}
+            {moreOffers.some((x) => x.trim()) && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {([['turns', 'One after another'], ['together', 'All together']] as const).map(([k, n]) => <button key={k} type="button" onClick={() => setOfferShow(k)} title={k === 'turns' ? 'Each offer takes its turn in the same place' : 'All offers on screen, stacked'} className={opt(offerShow === k)}>{n}</button>)}
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2">
               {([['top', 'Offer at top'], ['bottom', 'Offer at bottom'], ['free', 'Free – drag it']] as const).map(([p, n]) => <button key={p} type="button" onClick={() => setOfferPos(p)} title={p === 'free' ? 'Drag the offer anywhere on the picture' : undefined} className={opt(offerPos === p)}>{n}</button>)}
             </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
-          </Section>
-
-          <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
-            <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
-            {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
-              const l = logoOf(kind);
-              return (
-                <div key={kind} className="space-y-2 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
-                    <span className="text-sm font-semibold text-slate-800">{name}</span>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
-                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove</button>}
-                  </div>
-                  {l && (
-                    <>
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={opt(false)}>{lab}</button>)}
-                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={opt(false)}>Centre</button>
-                      </div>
-                      <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
-                      <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
-                    </>
-                  )}
-                </div>
-              );
-            })}
           </Section>
 
           <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]} banner`} {...sec('design')}>
