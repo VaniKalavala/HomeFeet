@@ -998,7 +998,7 @@ router.get('/user/:phone', async (req, res) => {
   }
 });
 
-// PATCH /api/profile - Update the logged-in user's own profile (currently city/state)
+// PATCH /api/profile - Update the logged-in user's own profile (name, city/state, agent details)
 router.patch('/profile', async (req, res) => {
   try {
     const token = req.headers.authorization?.split(' ')[1];
@@ -1014,7 +1014,18 @@ router.patch('/profile', async (req, res) => {
     const user = await User.findById(decoded.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const { city, state, agentCompanyName, agentExperienceYears, agentLanguages, agentSpecializations } = req.body;
+    const { city, state, agentCompanyName, agentExperienceYears, agentLanguages, agentSpecializations, firstName, lastName } = req.body;
+    if (firstName !== undefined || lastName !== undefined) {
+      const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+      const first = clean(firstName ?? user.firstName);
+      const last = clean(lastName ?? user.lastName);
+      const okName = (v) => /^[\p{L}\p{M} .'-]*$/u.test(v);
+      if (first.length < 2 || first.length > 40 || last.length > 40 || !okName(first) || !okName(last)) {
+        return res.status(400).json({ error: 'Enter a first name of 2 to 40 letters (and a last name of up to 40 letters).' });
+      }
+      user.firstName = first;
+      user.lastName = last;
+    }
     if (typeof city === 'string') user.city = city.trim();
     if (typeof state === 'string') user.state = state.trim();
     if (typeof agentCompanyName === 'string') user.agentCompanyName = agentCompanyName.trim();

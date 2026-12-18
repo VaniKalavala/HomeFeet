@@ -28,6 +28,43 @@ const UserProfile: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneMessage, setPhoneMessage] = useState('');
+  const [editingName, setEditingName] = useState(false);
+  const [firstNameInput, setFirstNameInput] = useState('');
+  const [lastNameInput, setLastNameInput] = useState('');
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameMessage, setNameMessage] = useState('');
+
+  const startNameEdit = () => {
+    const parts = name === 'User' ? [] : name.trim().split(/\s+/);
+    setFirstNameInput(parts[0] || '');
+    setLastNameInput(parts.slice(1).join(' '));
+    setNameMessage('');
+    setEditingName(true);
+  };
+
+  const saveName = async () => {
+    setNameBusy(true);
+    setNameMessage('');
+    try {
+      const response = await fetch(`${API_BASE}/profile`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ firstName: firstNameInput, lastName: lastNameInput })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not change the name');
+      const full = `${data.firstName || ''} ${data.lastName || ''}`.trim();
+      localStorage.setItem('name', full);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'name' })); // updates the name in the top bar
+      setName(full);
+      setEditingName(false);
+      setNameMessage('Name changed.');
+    } catch (err) {
+      setNameMessage(err instanceof Error ? err.message : 'Could not change the name');
+    } finally {
+      setNameBusy(false);
+    }
+  };
   // A builder's employee: their team role, not "Owner".
   const [team, setTeam] = useState<{ roleLabel: string; builderName: string } | null>(() => {
     try {
@@ -217,6 +254,34 @@ const UserProfile: React.FC = () => {
                 </div>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
                 <p className="mt-2 break-all text-base font-black capitalize leading-6 text-slate-950 sm:break-words">{item.value}</p>
+                {item.label === 'Name' && (
+                  !editingName ? (
+                    <>
+                      <button type="button" onClick={startNameEdit} className="mt-3 inline-flex items-center rounded-lg border border-teal-200 px-3 py-1.5 text-sm font-bold text-teal-700 hover:bg-teal-50">
+                        Change name
+                      </button>
+                      {nameMessage && <p className="mt-2 text-xs font-semibold text-teal-700">{nameMessage}</p>}
+                    </>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      <input value={firstNameInput} onChange={(e) => setFirstNameInput(e.target.value.slice(0, 40))} placeholder="First name" aria-label="First name" autoComplete="given-name"
+                        className="w-full rounded-lg border border-slate-300 p-2 text-sm focus:ring-2 focus:ring-teal-500" />
+                      <input value={lastNameInput} onChange={(e) => setLastNameInput(e.target.value.slice(0, 40))} placeholder="Last name" aria-label="Last name" autoComplete="family-name"
+                        className="w-full rounded-lg border border-slate-300 p-2 text-sm focus:ring-2 focus:ring-teal-500" />
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={saveName} disabled={nameBusy || firstNameInput.trim().length < 2}
+                          className="rounded-lg bg-[#0AA6A6] px-3 py-2 text-sm font-bold text-white hover:bg-[#088f8f] disabled:opacity-60">
+                          {nameBusy ? 'Saving…' : 'Save name'}
+                        </button>
+                        <button type="button" onClick={() => { setEditingName(false); setNameMessage(''); }} disabled={nameBusy}
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">
+                          Cancel
+                        </button>
+                      </div>
+                      {nameMessage && <p className="text-xs font-semibold text-red-600">{nameMessage}</p>}
+                    </div>
+                  )
+                )}
                 {item.label === 'Phone' && !hasPhone && (
                   !addingPhone ? (
                     <button
