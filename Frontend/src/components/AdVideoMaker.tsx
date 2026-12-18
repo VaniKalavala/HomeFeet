@@ -987,6 +987,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
           </Section>
 
+          <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
+            <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
+            {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
+              const l = logoOf(kind);
+              return (
+                <div key={kind} className="space-y-2 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
+                    <span className="text-sm font-semibold text-slate-800">{name}</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
+                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove</button>}
+                  </div>
+                  {l && (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={chip(false)}>{lab}</button>)}
+                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={chip(false)}>Centre</button>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
+                      <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </Section>
+
           <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]} banner`} {...sec('design')}>
             <p className="text-xs text-slate-500">Pick a colour or a designer palette. It colours the offer banner, phone bar and end card.</p>
             <div>
@@ -1047,33 +1074,6 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </label>
             </div>
             {!offer.trim() && <p className="text-xs text-amber-700">Type your offer text above first.</p>}
-          </Section>
-
-          <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
-            <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
-            {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
-              const l = logoOf(kind);
-              return (
-                <div key={kind} className="space-y-2 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
-                    <span className="text-sm font-semibold text-slate-800">{name}</span>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
-                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove</button>}
-                  </div>
-                  {l && (
-                    <>
-                      <div className="flex flex-wrap gap-2">
-                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={chip(false)}>{lab}</button>)}
-                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={chip(false)}>Centre</button>
-                      </div>
-                      <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
-                      <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
-                    </>
-                  )}
-                </div>
-              );
-            })}
           </Section>
 
           <Section title={<><Mic className="h-4 w-4 text-teal-600" /> Voice-over</>} summary={recording ? 'Recording…' : voiceBuf ? `Voice-over ${fmtTime(voiceBuf.duration)}` : 'Record or upload your voice'} open={openSec === 'voice' || recording} onToggle={sec('voice').onToggle}>
