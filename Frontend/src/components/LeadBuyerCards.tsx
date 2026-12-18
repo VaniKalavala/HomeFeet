@@ -12,6 +12,23 @@ type LeadBuyer = { key: string; name: string; lastEnquiryAt: string | null; enqu
 type Pack = { packSize: number; price: number; label: string };
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+// Words that mean the same kind of home, so "villa" also finds duplex / independent houses.
+const ALIASES: Record<string, string[]> = {
+  villa: ['villa', 'duplex', 'independenthouse', 'rowhouse'],
+  villas: ['villa', 'duplex', 'independenthouse', 'rowhouse'],
+  flat: ['standalone', 'highrise', 'gatedcommunity', 'apartment', 'flat'],
+  apartment: ['standalone', 'highrise', 'gatedcommunity', 'apartment', 'flat'],
+  plot: ['plotted', 'plot'],
+  ready: ['readytomove', 'ready']
+};
+const typeLabel = (t: string) => {
+  const x = norm(t);
+  if (!x) return '';
+  if (x.includes('villa')) return 'villa';
+  if (x.includes('plot')) return 'plot';
+  if (['standalone', 'highrise', 'gatedcommunity', 'groupHouse'.toLowerCase()].includes(x)) return 'flat';
+  return t.replace(/-/g, ' ');
+};
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const rupees = (v: string) => {
   const n = Number(String(v).replace(/[^\d.]/g, ''));
@@ -77,8 +94,11 @@ const LeadBuyerCards: React.FC<{
     tokens.forEach((t) => { if (t === 'bhk' && joined.length && /^\d+$/.test(joined[joined.length - 1])) joined[joined.length - 1] += 'bhk'; else joined.push(t); });
     if (!joined.length) return buyers;
     return buyers.filter((b) => {
-      const text = norm(b.enquiries.map((e) => [e.bhk.join(' '), e.locality, e.city, e.type, e.possession].join(' ')).join(' '));
-      return joined.every((t) => text.includes(t));
+      // Every word must match the SAME enquiry: "4bhk villa" finds a 4 BHK villa enquiry.
+      return b.enquiries.some((e) => {
+        const text = norm([e.bhk.join(' '), e.locality, e.city, e.type, typeLabel(e.type), e.possession].join(' '));
+        return joined.every((t) => (ALIASES[t] || [t]).some((a) => text.includes(a)));
+      });
     });
   }, [buyers, query]);
 
@@ -90,7 +110,7 @@ const LeadBuyerCards: React.FC<{
     <div className="w-full">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-black text-slate-950">Buyers who enquired on HomeFeet <span className="font-semibold text-slate-500">({shown.length})</span></h3>
-        <p className="text-[11px] text-slate-500">Search “2bhk”, “3 BHK” or an area. Mobile number: 1 contact-reveal credit per buyer.</p>
+        <p className="text-[11px] text-slate-500">Search “2bhk”, “4bhk villa”, “3 BHK flat” or an area. Mobile number: 1 contact-reveal credit per buyer.</p>
       </div>
       {!shown.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">No enquiries match “{query}”.</p>}
       <div className="flex flex-wrap gap-3">
@@ -108,7 +128,7 @@ const LeadBuyerCards: React.FC<{
             </div>
             {b.enquiries.slice(0, 3).map((e, i) => (
               <div key={i} className="rounded-lg bg-slate-50 p-2 text-[12px] text-slate-700">
-                <p className="font-bold text-slate-900">Looking for {e.bhk.length ? e.bhk.join(' / ') : (e.type || 'property').replace(/-/g, ' ')}</p>
+                <p className="font-bold text-slate-900">Looking for {[e.bhk.join(' / '), typeLabel(e.type) || (e.bhk.length ? '' : 'property')].filter(Boolean).join(' ')}</p>
                 <p className="mt-0.5 flex items-center gap-1"><MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />{[e.locality, e.city].filter(Boolean).join(', ')}</p>
                 <p className="mt-0.5 text-slate-500">{[e.size && `${e.size} sq ft`, e.budget && rupees(e.budget), e.possession].filter(Boolean).join(' · ')}</p>
               </div>

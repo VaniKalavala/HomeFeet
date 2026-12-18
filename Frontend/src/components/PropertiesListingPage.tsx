@@ -1005,7 +1005,11 @@ const PropertiesListingPage: React.FC = () => {
       ? properties.filter((property) => {
           const x = property as any;
           if (getPropertyNumber(property, listingIntent).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)) return true;
-          if (x.bedrooms && String(x.bedrooms).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)) return true; // "2bhk", "3 BHK"
+          // "2bhk", "villa", "4bhk villa": every word must match the BHK or the kind of home.
+          const homeText = [x.bedrooms, x.developmentType, x.listingType].map((v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '')).join(' ');
+          const words = query.split(/\s+/).map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean)
+            .reduce<string[]>((acc, w) => { if (w === 'bhk' && acc.length && /^\d+$/.test(acc[acc.length - 1])) acc[acc.length - 1] += 'bhk'; else acc.push(w); return acc; }, []);
+          if (homeText.trim() && words.length && words.every((w) => homeText.includes(w.replace(/s$/, '')))) return true;
           return [x.projectName, x.companyName, x.agentCompanyName, x.societyName, x.locality, x.landmark]
             .some((v) => String(v || '').toLowerCase().includes(query));
         })
@@ -1941,7 +1945,7 @@ const PropertiesListingPage: React.FC = () => {
                   type="text"
                   value={propertyNumberQuery}
                   onChange={(event) => setPropertyNumberQuery(event.target.value)}
-                  placeholder="Search project name or property no."
+                  placeholder={listingIntent === 'buy' ? 'Search 2BHK, 4BHK villa, area, project or property no.' : 'Search project name or property no.'}
                   className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm font-semibold text-slate-900 shadow-sm outline-none transition placeholder:font-medium placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
                 {propertyNumberQuery && (
