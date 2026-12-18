@@ -2808,17 +2808,18 @@ const PostProperty = () => {
             </p>
           </div>
 
-          <div className="mt-5">
+          {/* steps: a row across the top on phones / tablets, a column on wide screens */}
+          <div className="mt-5 grid grid-cols-5 gap-1 lg:block">
             {formSteps.map((step, index) => (
-              <div key={step} className="relative flex gap-3 pb-8 last:pb-0">
+              <div key={step} className="relative flex flex-col items-center gap-1.5 text-center lg:flex-row lg:items-start lg:gap-3 lg:pb-8 lg:text-left lg:last:pb-0">
                 {index < formSteps.length - 1 && (
-                  <span className="absolute left-[15px] top-8 h-full w-px bg-slate-200" />
+                  <span className={`absolute left-1/2 top-4 h-px w-full lg:left-[15px] lg:top-8 lg:h-full lg:w-px ${index < currentStep ? 'bg-teal-300' : 'bg-slate-200'}`} />
                 )}
                 <button
                   type="button"
                   onClick={() => index <= currentStep && setCurrentStep(index)}
                   disabled={index > currentStep}
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                  className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
                     index === currentStep
                       ? 'bg-slate-950 text-white'
                       : index < currentStep
@@ -2828,9 +2829,9 @@ const PostProperty = () => {
                 >
                   {index + 1}
                 </button>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Step {index + 1}</p>
-                  <p className={`text-sm font-bold ${index === currentStep ? 'text-slate-950' : 'text-slate-600'}`}>{step}</p>
+                <div className="min-w-0">
+                  <p className="hidden text-xs font-semibold uppercase tracking-wide text-slate-400 lg:block">Step {index + 1}</p>
+                  <p className={`text-[11px] font-bold leading-tight sm:text-xs lg:text-sm ${index === currentStep ? 'text-slate-950' : 'text-slate-500 lg:text-slate-600'}`}>{step}</p>
                 </div>
               </div>
             ))}
