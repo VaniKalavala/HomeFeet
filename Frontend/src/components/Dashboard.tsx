@@ -1177,7 +1177,7 @@ const Dashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('/post-property')}
-                className="mb-1.5 ml-auto rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white hover:bg-teal-700"
+                className="mb-1.5 ml-auto hidden rounded-lg bg-[#0AA6A6] px-4 py-2 text-sm font-bold text-white hover:bg-teal-700 lg:block"
               >
                 + Post New Property
               </button>
@@ -1212,7 +1212,19 @@ const Dashboard: React.FC = () => {
               ) : (
                 <div className="flex flex-col gap-4 lg:flex-row">
                   <aside className="w-full shrink-0 rounded-lg border border-slate-200 bg-white p-4 lg:w-60">
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Show</p>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Show</p>
+                      {/* on phones / tablets the button sits here, where it is seen (on wide screens it is in the tab bar) */}
+                      {!isTeamMember && (
+                        <button
+                          type="button"
+                          onClick={() => navigate('/post-property')}
+                          className="rounded-lg bg-[#0AA6A6] px-3 py-1.5 text-sm font-bold text-white hover:bg-teal-700 lg:hidden"
+                        >
+                          + Post New Property
+                        </button>
+                      )}
+                    </div>
                     <div className="space-y-2 text-sm font-semibold text-slate-700">
                       {(['all', 'residential', 'commercial'] as const).map((value) => (
                         <label key={value} className="flex items-center gap-2">
