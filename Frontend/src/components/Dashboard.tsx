@@ -1010,7 +1010,7 @@ const Dashboard: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8">
+      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-8 pt-3">
         <ListingsSidebar activePage={inPlans ? 'plans' : 'dashboard'} flush />
         <main className="min-w-0 flex-1">
           {!workspaceReady ? (

@@ -15,7 +15,7 @@ const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ ac
   ];
 
   return (
-    <div className={flush ? 'w-full' : 'w-full px-4 pt-6 sm:px-6 lg:px-8'}>
+    <div className={flush ? 'w-full' : 'w-full px-4 pt-3 sm:px-6 lg:px-8'}>
       <div className="flex flex-col gap-4 rounded-lg border border-teal-100 bg-teal-50 px-5 py-4 text-slate-950 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <LayoutDashboard className="h-7 w-7 shrink-0 text-teal-700" />
