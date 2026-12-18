@@ -1,5 +1,5 @@
 // AD Video Maker: make a property ad video in the browser from photos and
-// video clips, with a logo in the corner, offer text, phone number, a recorded
+// video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Download, Film, ImagePlus, Mic, Music, Pause, Play, Square, Trash2, Upload, Wand2 } from 'lucide-react';
@@ -75,7 +75,35 @@ const drawCover = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVid
   ctx.drawImage(el, x, y, dw, dh);
 };
 
-type Overlay = { title: string; offer: string; phone: string; theme: string; logo: HTMLImageElement | null; corner: Corner; logoSize: number; logoBg: boolean; offerPos: 'top' | 'bottom' };
+// A logo on the video. x, y = its centre as a share of the width / height, so
+// it can sit anywhere (drag it on the preview) and keeps its place in any size.
+type LogoKind = 'company' | 'project';
+type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean };
+type Overlay = { title: string; offer: string; phone: string; theme: string; logos: LogoItem[]; offerPos: 'top' | 'bottom' };
+
+const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
+  const m = Math.min(W, H); const size = m * l.size;
+  const r = l.img.naturalWidth && l.img.naturalHeight ? l.img.naturalWidth / l.img.naturalHeight : 1;
+  const w = r >= 1 ? size * Math.min(r, 2.4) : size * r; const h = r >= 1 ? w / r : size;
+  return { x: l.x * W - w / 2, y: l.y * H - h / 2, w, h };
+};
+// Centre for a corner preset (bottom corners sit above the name and phone bar).
+const cornerXY = (l: { img: HTMLImageElement; size: number }, corner: Corner, W: number, H: number) => {
+  const m = Math.min(W, H); const b = logoBox({ ...l, x: 0, y: 0 }, W, H); const pad = m * 0.05;
+  const x = corner.endsWith('l') ? pad + b.w / 2 : W - pad - b.w / 2;
+  const y = corner.startsWith('t') ? pad + b.h / 2 : H - m * 0.11 - m * 0.12 - pad - b.h / 2;
+  return { x: x / W, y: y / H };
+};
+const clampLogo = (l: LogoItem, W: number, H: number) => {
+  const b = logoBox(l, W, H);
+  return { ...l, x: Math.min(1 - b.w / 2 / W, Math.max(b.w / 2 / W, l.x)), y: Math.min(1 - b.h / 2 / H, Math.max(b.h / 2 / H, l.y)) };
+};
+const drawLogo = (ctx: CanvasRenderingContext2D, l: LogoItem, W: number, H: number) => {
+  if (!l.img.naturalWidth) return;
+  const m = Math.min(W, H); const b = logoBox(l, W, H);
+  if (l.bg) { roundRect(ctx, b.x - m * 0.012, b.y - m * 0.012, b.w + m * 0.024, b.h + m * 0.024, m * 0.02); ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill(); }
+  ctx.drawImage(l.img, b.x, b.y, b.w, b.h);
+};
 
 const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number) => {
   const [c1, c2] = THEMES[o.theme] || THEMES.teal;
@@ -114,8 +142,9 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     const lh = m * 0.062;
     const bw = Math.min(W - pad * 2, Math.max(...lines.map((l) => ctx.measureText(l).width)) + m * 0.08);
     const bh = lines.length * lh + m * 0.04;
-    const logoTop = o.logo && (o.corner === 'tl' || o.corner === 'tr');
-    const yTop = o.offerPos === 'top' ? pad + (logoTop ? m * o.logoSize + pad : 0) : bottom - pad - bh;
+    // keep the top banner below any logo placed near the top
+    const logoBottom = Math.max(0, ...o.logos.map((l) => logoBox(l, W, H)).filter((b) => b.y < H * 0.3).map((b) => b.y + b.h + m * 0.012));
+    const yTop = o.offerPos === 'top' ? Math.max(pad, logoBottom + pad * 0.6) : bottom - pad - bh;
     const slide = (1 - ease) * (o.offerPos === 'top' ? -bh - yTop : bh + pad);
     ctx.save(); ctx.globalAlpha = ease; ctx.translate(0, slide);
     roundRect(ctx, (W - bw) / 2, yTop, bw, bh, m * 0.025);
@@ -125,17 +154,8 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     lines.forEach((l, k) => ctx.fillText(l, W / 2, yTop + m * 0.02 + lh / 2 + k * lh));
     ctx.restore();
   }
-  // logo in the corner
-  if (o.logo && o.logo.naturalWidth) {
-    const size = m * o.logoSize;
-    const r = o.logo.naturalWidth / o.logo.naturalHeight;
-    const lw = r >= 1 ? size * Math.min(r, 2.2) : size * r;
-    const lh = r >= 1 ? lw / r : size;
-    const x = o.corner.endsWith('l') ? pad : W - pad - lw;
-    const y = o.corner.startsWith('t') ? pad : bottom - pad - lh - (o.title.trim() ? m * 0.1 : 0) - (o.offerPos === 'bottom' && o.offer.trim() ? m * 0.16 : 0);
-    if (o.logoBg) { roundRect(ctx, x - m * 0.012, y - m * 0.012, lw + m * 0.024, lh + m * 0.024, m * 0.02); ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill(); }
-    ctx.drawImage(o.logo, x, y, lw, lh);
-  }
+  // logos, wherever they were placed
+  o.logos.forEach((l) => drawLogo(ctx, l, W, H));
 };
 
 const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay) => {
@@ -145,17 +165,20 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const font = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
-  let y = H * 0.3;
-  if (o.logo && o.logo.naturalWidth) {
-    const size = m * 0.26; const r = o.logo.naturalWidth / o.logo.naturalHeight;
-    const lw = r >= 1 ? size * Math.min(r, 2.2) : size * r; const lh = r >= 1 ? lw / r : size;
-    roundRect(ctx, (W - lw) / 2 - m * 0.02, y - lh / 2 - m * 0.02, lw + m * 0.04, lh + m * 0.04, m * 0.03);
+  const company = o.logos.find((l) => l.kind === 'company');
+  const project = o.logos.find((l) => l.kind === 'project');
+  const boxed = (img: HTMLImageElement, size: number, cy: number) => {
+    const b = logoBox({ img, size, x: 0.5, y: cy / H }, W, H);
+    roundRect(ctx, b.x - m * 0.02, b.y - m * 0.02, b.w + m * 0.04, b.h + m * 0.04, m * 0.03);
     ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
-    ctx.drawImage(o.logo, (W - lw) / 2, y - lh / 2, lw, lh);
+    ctx.drawImage(img, b.x, b.y, b.w, b.h);
     ctx.fillStyle = '#fff';
-    y += lh / 2 + m * 0.1;
-  }
-  if (o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
+    return b.h;
+  };
+  let y = H * (project && company ? 0.2 : 0.28);
+  if (company) y += boxed(company.img, project ? 0.16 : 0.24, y) / 2 + m * 0.08;
+  if (project) { y += logoBox({ img: project.img, size: 0.22, x: 0, y: 0 }, W, H).h / 2; y += boxed(project.img, 0.22, y) / 2 + m * 0.08; }
+  else if (o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
   if (o.offer.trim()) { ctx.font = font(m * 0.05, 700); wrap(ctx, o.offer.trim(), W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.065; }); }
   if (o.phone.trim()) {
     y += m * 0.04;
@@ -175,11 +198,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [offer, setOffer] = useState('');
   const [phone, setPhone] = useState(() => localStorage.getItem('phone') || '');
   const [theme, setTheme] = useState('teal');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
-  const [corner, setCorner] = useState<Corner>('tr');
-  const [logoSize, setLogoSize] = useState(0.16);
-  const [logoBg, setLogoBg] = useState(true);
+  const [logos, setLogos] = useState<LogoItem[]>([]);
+  const dragRef = useRef<{ kind: LogoKind; dx: number; dy: number } | null>(null);
+  const [hoverLogo, setHoverLogo] = useState(false);
   const [offerPos, setOfferPos] = useState<'top' | 'bottom'>('top');
   const [endCard, setEndCard] = useState(true);
   const [endDur, setEndDur] = useState(3);
@@ -212,7 +233,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, offer, phone, theme, logo: logoImg, corner, logoSize, logoBg, offerPos };
+  const overlay: Overlay = { title, offer, phone, theme, logos, offerPos };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -294,12 +315,42 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const remove = (i: number) => setClips((c) => { URL.revokeObjectURL(c[i].url); return c.filter((_, k) => k !== i); });
   const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d } : x)));
 
-  const setLogoFile = async (f: File | undefined) => {
+  const logoOf = (kind: LogoKind) => logos.find((l) => l.kind === kind);
+  const setLogoFile = async (kind: LogoKind, f: File | undefined) => {
     if (!f) return;
-    if (logoUrl) URL.revokeObjectURL(logoUrl);
     const url = URL.createObjectURL(f); const img = new Image(); img.src = url;
-    try { await img.decode(); setLogoUrl(url); setLogoImg(img); } catch { setMsg('Could not open that logo. Use a PNG or JPG.'); }
+    try { await img.decode(); } catch { URL.revokeObjectURL(url); setMsg('Could not open that logo. Use a PNG or JPG.'); return; }
+    setLogos((list) => {
+      const old = list.find((l) => l.kind === kind);
+      if (old) URL.revokeObjectURL(old.url);
+      const size = old?.size ?? (kind === 'company' ? 0.15 : 0.2);
+      const pos = old ? { x: old.x, y: old.y } : cornerXY({ img, size }, kind === 'company' ? 'tr' : 'tl', W, H);
+      const item = clampLogo({ kind, url, img, size, bg: old?.bg ?? true, ...pos }, W, H);
+      return [...list.filter((l) => l.kind !== kind), item];
+    });
   };
+  const updateLogo = (kind: LogoKind, patch: Partial<LogoItem>) => setLogos((list) => list.map((l) => (l.kind === kind ? clampLogo({ ...l, ...patch }, W, H) : l)));
+  const removeLogo = (kind: LogoKind) => setLogos((list) => { const old = list.find((l) => l.kind === kind); if (old) URL.revokeObjectURL(old.url); return list.filter((l) => l.kind !== kind); });
+
+  // Drag a logo on the preview to place it anywhere.
+  const canvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+  const logoAt = (x: number, y: number) => [...logos].reverse().find((l) => { const b = logoBox(l, W, H); return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; });
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (playing || exporting) return;
+    const p = canvasPoint(e); const l = logoAt(p.x, p.y);
+    if (!l) return;
+    dragRef.current = { kind: l.kind, dx: p.x - l.x * W, dy: p.y - l.y * H };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = canvasPoint(e);
+    if (dragRef.current) { const d = dragRef.current; updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H }); }
+    else setHoverLogo(!playing && !exporting && Boolean(logoAt(p.x, p.y)));
+  };
+  const onPointerUp = () => { dragRef.current = null; };
 
   // ---- voice-over ----
   const decodeVoice = async (blob: Blob) => {
@@ -481,7 +532,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     <div className="space-y-4">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
-        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: logo in the corner, offer text, phone number, your voice-over and background music. Everything stays on your device until you download it.</p>
+        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: your logos anywhere on the video, offer text, phone number, your voice-over and background music. Everything stays on your device until you download it.</p>
       </div>
       {msg && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{msg}</p>}
 
@@ -489,7 +540,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
         {/* left: preview */}
         <div className="space-y-3">
           <div className={`${box} flex flex-col items-center`}>
-            <canvas ref={canvasRef} width={W} height={H} className="h-auto max-h-[520px] w-auto max-w-full rounded-lg bg-slate-900" />
+            <canvas ref={canvasRef} width={W} height={H} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+              className={`h-auto max-h-[520px] w-auto max-w-full touch-none rounded-lg bg-slate-900 ${hoverLogo ? 'cursor-grab active:cursor-grabbing' : ''}`} />
+            {logos.length > 0 && !playing && !exporting && <p className="mt-1 text-xs text-slate-500">Tip: drag a logo on the picture to place it anywhere.</p>}
             <div className="mt-3 flex w-full flex-wrap items-center gap-2">
               {!playing ? (
                 <button type="button" onClick={() => run(false)} disabled={busy || !segs.length} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Play className="h-4 w-4" /> Preview</button>
@@ -560,26 +613,47 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           <div className={`${box} space-y-3`}>
             <h2 className="font-bold text-slate-900">Text on the video</h2>
             <label className="block"><span className={label}>Project / company name</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} className={input} placeholder="Vaarahi Heights, Nagole" /></label>
+            <div className="-mt-1 flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
+                <ImagePlus className="h-3.5 w-3.5" /> {logoOf('project') ? 'Change project logo' : 'Have a project logo? Add it'}
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile('project', e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              {logoOf('project') && title.trim() && <button type="button" onClick={() => setTitle('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
+            </div>
             <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
             <div className="flex gap-2 text-xs">{(['top', 'bottom'] as const).map((p) => <button key={p} type="button" onClick={() => setOfferPos(p)} className={chip(offerPos === p)}>Offer at {p}</button>)}</div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
             <div><span className={label}>Colour</span><div className="flex flex-wrap gap-2">{Object.entries(THEMES).map(([k, [a, b, name]]) => <button key={k} type="button" onClick={() => setTheme(k)} title={name} className={`h-8 w-8 rounded-full ring-offset-2 ${theme === k ? 'ring-2 ring-slate-800' : ''}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }} />)}</div></div>
           </div>
 
-          <div className={`${box} space-y-3`}>
-            <h2 className="font-bold text-slate-900">Logo</h2>
-            <div className="flex items-center gap-3">
-              {logoUrl ? <img src={logoUrl} alt="Logo" className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-xs text-slate-400">Logo</div>}
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {logoUrl ? 'Change logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => setLogoFile(e.target.files?.[0])} /></label>
-              {logoUrl && <button type="button" onClick={() => { URL.revokeObjectURL(logoUrl); setLogoUrl(''); setLogoImg(null); }} className="text-sm font-semibold text-red-600">Remove</button>}
+          <div className={`${box} space-y-4`}>
+            <div>
+              <h2 className="font-bold text-slate-900">Logos</h2>
+              <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
             </div>
-            {logoUrl && (
-              <>
-                <div className="flex flex-wrap gap-2">{([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, l]) => <button key={k} type="button" onClick={() => setCorner(k)} className={chip(corner === k)}>{l}</button>)}</div>
-                <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.1} max={0.26} step={0.01} value={logoSize} onChange={(e) => setLogoSize(Number(e.target.value))} className="flex-1 accent-teal-600" /></label>
-                <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={logoBg} onChange={(e) => setLogoBg(e.target.checked)} className="accent-teal-600" /> White box behind the logo</label>
-              </>
-            )}
+            {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
+              const l = logoOf(kind);
+              return (
+                <div key={kind} className="space-y-2 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
+                    <span className="text-sm font-semibold text-slate-800">{name}</span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
+                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove</button>}
+                  </div>
+                  {l && (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        {([['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']] as const).map(([k, lab]) => <button key={k} type="button" onClick={() => updateLogo(kind, cornerXY(l, k, W, H))} className={chip(false)}>{lab}</button>)}
+                        <button type="button" onClick={() => updateLogo(kind, { x: 0.5, y: 0.5 })} className={chip(false)}>Centre</button>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
+                      <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className={`${box} space-y-3`}>
