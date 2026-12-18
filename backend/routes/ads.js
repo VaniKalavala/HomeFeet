@@ -113,6 +113,22 @@ router.get('/music', requireUser, async (_req, res) => {
   } catch (e) { send(res, e); }
 });
 
+// AI voice-over from a typed script (AD Video Maker). Sends back an MP3.
+router.post('/voiceover', requireUser, async (req, res) => {
+  try {
+    const voice = require('../lib/adVoice');
+    const mp3 = await voice.makeVoiceover(req.body || {}, { userId: req.user._id, isAdmin: campaignPlans.isAdminUser(req.user) });
+    res.set('Cache-Control', 'no-store').type('audio/mpeg').send(mp3);
+  } catch (e) { send(res, e); }
+});
+// A short sample of one voice, to hear it before making the voice-over.
+router.get('/voice-sample', requireUser, async (req, res) => {
+  try {
+    const mp3 = await require('../lib/adVoice').voiceSample({ voice: String(req.query.voice || ''), language: String(req.query.language || 'en-IN') });
+    res.set('Cache-Control', 'private, max-age=86400').type('audio/mpeg').send(mp3);
+  } catch (e) { send(res, e); }
+});
+
 // ---------- Social Media Marketing plan (unlocks Promote) ----------
 router.get('/plan', requireUser, (req, res) => {
   res.json({ plan: campaignPlans.planStatus(req.user) });
