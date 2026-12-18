@@ -510,18 +510,44 @@ const OfferPreview: React.FC<{ style: string; pal: Pal; text: string }> = ({ sty
 };
 
 // A settings box that opens and closes; when closed it shows a one-line summary.
-const Section: React.FC<{ title: React.ReactNode; summary?: string; open: boolean; onToggle: () => void; children: React.ReactNode }> = ({ title, summary, open, onToggle, children }) => (
-  <div className={`rounded-lg border bg-white shadow-sm ${open ? 'border-teal-300' : 'border-slate-200'}`}>
-    <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50">
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5 font-bold text-slate-900">{title}</span>
-        {!open && summary && <span className="mt-0.5 block truncate text-xs text-slate-500">{summary}</span>}
-      </span>
-      <ChevronDown className={`h-5 w-5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-    </button>
-    {open && <div className="space-y-3 border-t border-slate-100 px-4 pb-4 pt-3">{children}</div>}
-  </div>
-);
+// Opening it scrolls it to the top of the settings panel (the page on phones) and
+// lights it up for a moment.
+const Section: React.FC<{ title: React.ReactNode; summary?: string; open: boolean; onToggle: () => void; children: React.ReactNode }> = ({ title, summary, open, onToggle, children }) => {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const clicked = useRef(false);
+  const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    if (!open || !clicked.current) return;
+    clicked.current = false;
+    setFlash(true);
+    const t = setTimeout(() => setFlash(false), 900);
+    // wait a frame so the section that closed above has shrunk first
+    const raf = requestAnimationFrame(() => {
+      const el = boxRef.current;
+      if (!el) return;
+      const panel = el.closest('fieldset');
+      const panelScrolls = panel && getComputedStyle(panel).overflowY !== 'visible' && panel.scrollHeight > panel.clientHeight + 1;
+      if (panel && panelScrolls) {
+        panel.scrollTo({ top: panel.scrollTop + el.getBoundingClientRect().top - panel.getBoundingClientRect().top, behavior: 'smooth' });
+      } else {
+        window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - 72, behavior: 'smooth' });
+      }
+    });
+    return () => { clearTimeout(t); cancelAnimationFrame(raf); };
+  }, [open]);
+  return (
+    <div ref={boxRef} className={`rounded-lg border bg-white shadow-sm transition-shadow duration-700 ${open ? `border-teal-500 ${flash ? 'ring-4 ring-teal-400/50' : 'ring-2 ring-teal-500/15'}` : 'border-slate-200'}`}>
+      <button type="button" onClick={() => { clicked.current = !open; onToggle(); }} aria-expanded={open} className={`flex w-full items-center gap-3 px-4 py-3 text-left ${open ? 'rounded-t-lg bg-teal-50' : 'rounded-lg hover:bg-slate-50'}`}>
+        <span className="min-w-0 flex-1">
+          <span className={`flex items-center gap-1.5 font-bold ${open ? 'text-teal-800' : 'text-slate-900'}`}>{title}</span>
+          {!open && summary && <span className="mt-0.5 block truncate text-xs text-slate-500">{summary}</span>}
+        </span>
+        <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180 text-teal-600' : 'text-slate-400'}`} />
+      </button>
+      {open && <div className="space-y-3 border-t border-teal-100 px-4 pb-4 pt-3">{children}</div>}
+    </div>
+  );
+};
 
 const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
