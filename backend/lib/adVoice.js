@@ -1,6 +1,6 @@
 // AI voice-over for the AD Video Maker: turns a typed script into speech with
 // Sarvam's text-to-speech (model bulbul:v3, Indian voices) and returns an MP3.
-// Key: SARVAM_TTS_API_KEY (an API subscription key from dashboard.sarvam.ai); falls back to
+// Key: SARVAM_TTS_API_KEY (an API key from indus.sarvam.ai -> API Keys); falls back to
 // SARVAM_API_KEY. The Sarvam Agents key used for AI calling is not accepted by text-to-speech.
 const SARVAM_TTS_URL = 'https://api.sarvam.ai/text-to-speech';
 const MODEL = 'bulbul:v3';
