@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, Film, ImagePlus, Mic, Music, Pause, Play, Square, Trash2, Upload, Wand2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Download, Film, ImagePlus, Mic, Music, Pause, Play, Square, Trash2, Upload, Wand2 } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 
@@ -500,6 +500,20 @@ const OfferPreview: React.FC<{ style: string; pal: Pal; text: string }> = ({ sty
   return <canvas ref={ref} width={320} height={180} className="block w-full rounded-md" />;
 };
 
+// A settings box that opens and closes; when closed it shows a one-line summary.
+const Section: React.FC<{ title: React.ReactNode; summary?: string; open: boolean; onToggle: () => void; children: React.ReactNode }> = ({ title, summary, open, onToggle, children }) => (
+  <div className={`rounded-lg border bg-white shadow-sm ${open ? 'border-teal-300' : 'border-slate-200'}`}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50">
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 font-bold text-slate-900">{title}</span>
+        {!open && summary && <span className="mt-0.5 block truncate text-xs text-slate-500">{summary}</span>}
+      </span>
+      <ChevronDown className={`h-5 w-5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
+    {open && <div className="space-y-3 border-t border-slate-100 px-4 pb-4 pt-3">{children}</div>}
+  </div>
+);
+
 const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [clips, setClips] = useState<Clip[]>([]);
@@ -511,6 +525,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [theme, setTheme] = useState('teal');
   const [custom, setCustom] = useState<Pal>({ name: 'Your colours', c1: '#0d9488', c2: '#0e7490', accent: '#facc15' });
   const [offerStyle, setOfferStyle] = useState('classic');
+  // which settings box is open (one at a time, so the panel stays short)
+  const [openSec, setOpenSec] = useState('text');
+  const sec = (id: string) => ({ open: openSec === id, onToggle: () => setOpenSec((cur) => (cur === id ? '' : id)) });
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
   const dragRef = useRef<{ kind: LogoKind | 'offer'; dx: number; dy: number } | null>(null);
@@ -940,14 +957,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
         </div>
 
         {/* right: settings */}
-        <fieldset disabled={playing || exporting} className="space-y-4">
-          <div className={box}>
-            <span className={label}>Video size</span>
+        <fieldset disabled={playing || exporting} className="space-y-2.5">
+          <Section title="Video size" summary={SIZES[format][2]} {...sec('size')}>
             <div className="flex flex-wrap gap-2">{(Object.keys(SIZES) as Format[]).map((f) => <button key={f} type="button" onClick={() => setFormat(f)} className={chip(format === f)}>{SIZES[f][2]}</button>)}</div>
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-3`}>
-            <h2 className="font-bold text-slate-900">Text on the video</h2>
+          <Section title="Text on the video" summary={[title, company, offer, phone].map((x) => x.trim()).filter(Boolean).join(' · ') || 'Project name, company, offer, phone'} {...sec('text')}>
             <label className="block"><span className={label}>Project name</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} className={input} placeholder="Golden Leaf, Kokapet" /></label>
             <div className="-mt-1 flex flex-wrap items-center gap-2 text-xs">
               <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
@@ -970,13 +985,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               <button type="button" onClick={() => setOfferPos('free')} className={chip(offerPos === 'free')}>Free – drag it on the picture</button>
             </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-4`}>
-            <div>
-              <h2 className="font-bold text-slate-900">Colours &amp; design</h2>
-              <p className="text-xs text-slate-500">Pick a colour or a designer palette. It colours the offer banner, phone bar and end card.</p>
-            </div>
+          <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]} banner`} {...sec('design')}>
+            <p className="text-xs text-slate-500">Pick a colour or a designer palette. It colours the offer banner, phone bar and end card.</p>
             <div>
               <span className={label}>Colours</span>
               <div className="flex flex-wrap gap-2">{Object.entries(COLOURS).map(([k, p]) => <button key={k} type="button" onClick={() => setTheme(k)} title={p.name} aria-label={p.name} className={`h-8 w-8 rounded-full ring-offset-2 ${theme === k ? 'ring-2 ring-slate-800' : ''}`} style={{ background: `linear-gradient(135deg, ${p.c1}, ${p.c2})` }} />)}</div>
@@ -1016,13 +1028,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </div>
               {!offer.trim() && <p className="mt-1 text-xs text-slate-500">Type your offer text above to see it in each design.</p>}
             </div>
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-3`}>
-            <div>
-              <h2 className="font-bold text-slate-900">Offer animation &amp; effects</h2>
-              <p className="text-xs text-slate-500">How the offer comes in, moves while on screen and goes out. Press Preview to watch it.</p>
-            </div>
+          <Section title="Offer animation &amp; effects" summary={[FX_IN, FX_LOOP, FX_OUT].map((list, i) => (list.find(([k]) => k === [offerIn, offerLoop, offerOut][i]) || list[0])[1]).join(' · ')} {...sec('fx')}>
+            <p className="text-xs text-slate-500">How the offer comes in, moves while on screen and goes out. Press Preview to watch it.</p>
             {([['Comes in with', FX_IN, offerIn, setOfferIn], ['While on screen', FX_LOOP, offerLoop, setOfferLoop], ['Goes out with', FX_OUT, offerOut, setOfferOut]] as const).map(([name, list, value, set]) => (
               <div key={name}>
                 <span className={label}>{name}</span>
@@ -1038,13 +1047,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </label>
             </div>
             {!offer.trim() && <p className="text-xs text-amber-700">Type your offer text above first.</p>}
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-4`}>
-            <div>
-              <h2 className="font-bold text-slate-900">Logos</h2>
-              <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
-            </div>
+          <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
+            <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
             {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
               const l = logoOf(kind);
               return (
@@ -1068,10 +1074,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 </div>
               );
             })}
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-3`}>
-            <h2 className="flex items-center gap-1.5 font-bold text-slate-900"><Mic className="h-4 w-4 text-teal-600" /> Voice-over</h2>
+          <Section title={<><Mic className="h-4 w-4 text-teal-600" /> Voice-over</>} summary={recording ? 'Recording…' : voiceBuf ? `Voice-over ${fmtTime(voiceBuf.duration)}` : 'Record or upload your voice'} open={openSec === 'voice' || recording} onToggle={sec('voice').onToggle}>
             <div className="flex flex-wrap items-center gap-2">
               {!recording ? (
                 <button type="button" onClick={startRec} className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-sm font-bold text-white hover:bg-red-700"><Mic className="h-4 w-4" /> {voiceBuf ? 'Record again' : 'Record voice'}</button>
@@ -1098,10 +1103,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </>
             )}
             {!voiceBuf && !recording && <p className="text-xs text-slate-500">Tip: speak about the project, location, price and offer, then say the phone number. The music gets quieter while you speak.</p>}
-          </div>
+          </Section>
 
-          <div className={`${box} space-y-3`}>
-            <h2 className="flex items-center gap-1.5 font-bold text-slate-900"><Music className="h-4 w-4 text-teal-600" /> Background music</h2>
+          <Section title={<><Music className="h-4 w-4 text-teal-600" /> Background music</>} summary={musicId === 'none' ? 'No music' : (AD_TRACKS.find((t) => t.id === musicId)?.title || uploaded.find((t) => `up:${t.id}` === musicId)?.title || 'Music')} {...sec('music')}>
             <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
               {[{ id: 'none', title: 'No music', mood: '' }, ...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))].map((t) => (
                 <div key={t.id} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${musicId === t.id ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
@@ -1123,17 +1127,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             </div>
             {musicId !== 'none' && <label className="flex items-center gap-2 text-sm text-slate-600">Music volume <input type="range" min={0.05} max={1} step={0.05} value={musicVol} onChange={(e) => setMusicVol(Number(e.target.value))} className="flex-1 accent-teal-600" /></label>}
             <p className="text-xs text-slate-500">All tracks are free to use in your ads.</p>
-          </div>
+          </Section>
 
           {isAdmin && (
-            <div className={`${box} space-y-2`}>
-              <h2 className="font-bold text-slate-900">Music library (admin)</h2>
+            <Section title="Music library (admin)" summary={`${uploaded.length} uploaded track${uploaded.length === 1 ? '' : 's'} · add more`} {...sec('library')}>
               <p className="text-xs text-slate-500">Upload tracks you have the rights to use (bought, or from a free-for-commercial-use site). Every builder and owner can then pick them. MP3, WAV, M4A, AAC or OGG, up to 15 MB.</p>
               <input value={newTrack.title} onChange={(e) => setNewTrack({ ...newTrack, title: e.target.value })} maxLength={80} className={input} placeholder="Track name, e.g. Sunrise Corporate" />
               <input value={newTrack.mood} onChange={(e) => setNewTrack({ ...newTrack, mood: e.target.value })} maxLength={40} className={input} placeholder="Mood, e.g. Calm / Festive / Energetic" />
               <input type="file" accept="audio/*" onChange={(e) => setNewTrack({ ...newTrack, file: e.target.files?.[0] || null })} className="block w-full text-sm" />
               <button type="button" onClick={uploadTrack} disabled={musicBusy === 'upload'} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Upload className="h-4 w-4" /> {musicBusy === 'upload' ? 'Uploading…' : 'Add to library'}</button>
-            </div>
+            </Section>
           )}
         </fieldset>
       </div>
