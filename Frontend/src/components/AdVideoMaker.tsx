@@ -885,7 +885,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     <div className="space-y-4">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
-        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: your logos anywhere on the video, offer text, phone number, your voice-over and background music. Everything stays on your device until you download it.</p>
+        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: your logos anywhere on the video, offer text, phone number,<br />your voice-over and background music. Everything stays on your device until you download it.</p>
       </div>
       {msg && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{msg}</p>}
 
