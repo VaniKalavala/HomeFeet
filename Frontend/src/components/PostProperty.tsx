@@ -3105,13 +3105,13 @@ const PostProperty = () => {
         )}
       </select>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <input
           name="totalArea"
           value={formData.totalArea}
           onChange={handleChange}
           placeholder="Plot Size *"
-          className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
           type="number"
           min="0"
           step="any"
@@ -3121,7 +3121,7 @@ const PostProperty = () => {
           name="areaUnit"
           onChange={handleChange}
           value={formData.areaUnit}
-          className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
         >
           <option value="Sq Yards">Sq Yards</option>
           <option value="Sq Ft">Square Feet</option>
@@ -3137,13 +3137,13 @@ const PostProperty = () => {
       {showDimensions && (
         <div className="space-y-4">
           <h3 className="text-lg font-semibold text-teal-600">Plot Dimensions (in feet)</h3>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
             <input
               name="northSideLength"
               value={formData.northSideLength}
               onChange={handleChange}
-              placeholder="North Side Length (ft)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="North side (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
               type="number"
               min="0"
               step="any"
@@ -3152,8 +3152,8 @@ const PostProperty = () => {
               name="southSideLength"
               value={formData.southSideLength}
               onChange={handleChange}
-              placeholder="South Side Length (ft)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="South side (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
               type="number"
               min="0"
               step="any"
@@ -3162,8 +3162,8 @@ const PostProperty = () => {
               name="eastSideLength"
               value={formData.eastSideLength}
               onChange={handleChange}
-              placeholder="East Side Length (ft)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="East side (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
               type="number"
               min="0"
               step="any"
@@ -3172,8 +3172,8 @@ const PostProperty = () => {
               name="westSideLength"
               value={formData.westSideLength}
               onChange={handleChange}
-              placeholder="West Side Length (ft)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="West side (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
               type="number"
               min="0"
               step="any"
@@ -3186,7 +3186,7 @@ const PostProperty = () => {
         name="facing"
         onChange={handleChange}
         value={formData.facing}
-        className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+        className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
       >
         <option value="">Plot Facing</option>
         {facings.map(f => <option key={f} value={f}>{f}</option>)}
@@ -3194,27 +3194,27 @@ const PostProperty = () => {
 
       {!isApartment && (
         <>
-          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
             <select
               onChange={e => setFormData(prev => ({ ...prev, roadSize: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
             >
-              <option value="">Select Road Size (ft)</option>
+              <option value="">Road size (ft)</option>
               {roadSizes.map(size => <option key={size} value={size}>{size}</option>)}
             </select>
             <input
               name="roadSize"
               value={formData.roadSize}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-              placeholder="Or enter road size (in feet)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              placeholder="Or type size (ft)"
             />
             <input
               name="frontageWidth"
               value={formData.frontageWidth}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-              placeholder="Frontage width (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              placeholder="Frontage (ft)"
               type="number"
               min="0"
               step="any"
@@ -3223,10 +3223,10 @@ const PostProperty = () => {
               name="roadFacingDirection"
               value={formData.roadFacingDirection}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
               required
             >
-              <option value="">Road Facing Direction *</option>
+              <option value="">Road facing *</option>
               {roadFacingDirections.map(direction => (
                 <option key={direction} value={direction}>{direction}</option>
               ))}
