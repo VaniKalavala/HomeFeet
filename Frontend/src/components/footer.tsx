@@ -5,7 +5,7 @@ import BrandName from './BrandName';
 import { API_BASE } from '../lib/api';
 
 export default function Footer() {
-  const [visitorCounts, setVisitorCounts] = useState({ dailyCount: 0, uniqueDailyCount: 0, totalCount: 0 });
+  const [visitorCounts, setVisitorCounts] = useState({ dailyCount: 0, uniqueDailyCount: 0, totalCount: 0, uniqueTotalCount: 0 });
 
   useEffect(() => {
     let cancelled = false;
@@ -23,7 +23,8 @@ export default function Footer() {
           setVisitorCounts({
             dailyCount: Number(data.dailyCount || 0),
             uniqueDailyCount: Number(data.uniqueDailyCount || 0),
-            totalCount: Number(data.totalCount || 0)
+            totalCount: Number(data.totalCount || 0),
+            uniqueTotalCount: Number(data.uniqueTotalCount || 0)
           });
         }
       } catch (error) {
@@ -70,6 +71,10 @@ export default function Footer() {
               <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-slate-200">
                 <Users className="h-4 w-4 text-teal-300" />
                 Total Visitors: <span className="font-bold text-white">{formatCount(visitorCounts.totalCount)}</span>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-slate-200">
+                <Users className="h-4 w-4 text-teal-300" />
+                Total Unique Visitors: <span className="font-bold text-white">{formatCount(visitorCounts.uniqueTotalCount)}</span>
               </div>
             </div>
           </div>

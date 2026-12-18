@@ -102,13 +102,33 @@ const getIndiaDateKey = () => {
   return `${value('year')}-${value('month')}-${value('day')}`;
 };
 
-const getVisitorCounts = (stats) => {
+const VisitorIp = require('./models/VisitorIp');
+// All-time unique visitors. The first time, fill it from the daily lists we already keep.
+let visitorIpsFilled = null;
+const fillVisitorIps = (stats) => {
+  if (!visitorIpsFilled) {
+    visitorIpsFilled = (async () => {
+      if (!stats || await VisitorIp.estimatedDocumentCount() > 0) return;
+      const hashes = [...new Set((stats.dailyCounts || []).flatMap((d) => d.uniqueIpHashes || []))];
+      if (hashes.length) await VisitorIp.insertMany(hashes.map((hash) => ({ hash })), { ordered: false }).catch(() => {});
+    })().catch((err) => { visitorIpsFilled = null; console.error('Visitor backfill error:', err.message); });
+  }
+  return visitorIpsFilled;
+};
+
+const getVisitorCounts = async (stats) => {
   const today = getIndiaDateKey();
   const todayStats = stats?.dailyCounts?.find((item) => item.date === today);
   const todayCount = todayStats?.count || 0;
+  let uniqueTotalCount = 0;
+  try {
+    await fillVisitorIps(stats);
+    uniqueTotalCount = await VisitorIp.estimatedDocumentCount();
+  } catch { /* show 0 rather than fail */ }
   return {
     dailyCount: todayCount,
     uniqueDailyCount: todayStats?.uniqueIpHashes?.length || 0,
+    uniqueTotalCount,
     totalCount: stats?.totalCount || 0,
     date: today
   };
@@ -126,10 +146,10 @@ const getClientIpHash = (req) => {
 app.get('/api/visitors/stats', async (_req, res) => {
   try {
     const stats = await VisitorStats.findOne({ key: 'site' });
-    res.json(getVisitorCounts(stats));
+    res.json(await getVisitorCounts(stats));
   } catch (error) {
     console.error('Visitor stats error:', error);
-    res.json(getVisitorCounts(null));
+    res.json(await getVisitorCounts(null));
   }
 });
 
@@ -162,11 +182,13 @@ app.post('/api/visitors/track', async (req, res) => {
     }
 
     updatedStats = await updatedStats.save();
+    await fillVisitorIps(updatedStats);
+    await VisitorIp.updateOne({ hash: ipHash }, { $setOnInsert: { hash: ipHash, firstSeen: new Date() } }, { upsert: true }).catch(() => {});
 
-    res.json(getVisitorCounts(updatedStats));
+    res.json(await getVisitorCounts(updatedStats));
   } catch (error) {
     console.error('Visitor tracking error:', error);
-    res.json(getVisitorCounts(null));
+    res.json(await getVisitorCounts(null));
   }
 });
 
