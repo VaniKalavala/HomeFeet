@@ -279,8 +279,11 @@ const handleBuilderCampaignReply = async ({ from, text, kind = 'reply', contextI
     return true;
   }
   const recentCampaign = contact.campaignSentAt && now - contact.campaignSentAt < 14 * DAY_MS;
+  // A builder the AI agent called recently (it offers to send the link on WhatsApp)
+  // writing to us is answering that call, not sending in a property.
+  const recentAiCall = contact.aiIntro?.calledAt && now - contact.aiIntro.calledAt < 14 * DAY_MS;
   const repliedToCampaign = contextId && contextId === contact.campaignMessageId;
-  if (!recentCampaign && !repliedToCampaign) return false;
+  if (!recentCampaign && !recentAiCall && !repliedToCampaign) return false;
   // A long text or photos is probably a property being sent in: not ours.
   if (!repliedToCampaign && kind !== 'button' && (hasMedia || t.length >= 120)) return false;
 
@@ -292,7 +295,8 @@ const handleBuilderCampaignReply = async ({ from, text, kind = 'reply', contextI
     contact.campaignInterestedAt = now;
   }
   await contact.save();
-  await alertAdmin(contact, interested ? `Interested in HomeFeet ("${t}")` : t);
+  const head = recentAiCall && !recentCampaign && !repliedToCampaign ? 'Reply after AI call: ' : '';
+  await alertAdmin(contact, head + (interested ? `Interested in HomeFeet ("${t}")` : t));
   return true;
 };
 

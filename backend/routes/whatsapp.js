@@ -5,10 +5,24 @@ const path = require('path');
 const fs = require('fs');
 const { createPendingPropertyFromIntake } = require('../lib/whatsappIntake');
 const { handleLeadReply, handleOtherInteraction } = require('../lib/marketingLeadWhatsApp');
-const { handleBuilderCampaignReply, recordCampaignDelivery } = require('../lib/builderCampaign');
+const { handleBuilderCampaignReply, recordCampaignDelivery, alertAdmin } = require('../lib/builderCampaign');
 const MarketingLead = require('../models/MarketingLead');
 const LeadMessage = require('../models/LeadMessage');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
+
+// A WhatsApp text only becomes a pending property when it reads like one:
+// photos/documents, or a longer message with property words (area, plot, flat,
+// price, facing...). Short notes such as "Phone number: 98..." or "ok" are kept
+// as messages for the admin instead of turning into empty listings.
+const PROPERTY_WORDS = /\b(?:sq\.?\s*(?:ft|feet|yards?|yds?)|sft|syds?|square\s*(?:feet|yards?)|acres?|guntas?|cents?|plots?|flats?|villas?|bhk|land|layout|venture|apartments?|independent\s+house|duplex|commercial|residential|development|joint\s+venture|jv|ratio|lakhs?|lacs?|crores?|cr|per\s+(?:sq|yard|acre)|facing|road|survey|frontage|hmda|dtcp|rera|possession|for\s+sale|sale|rent|lease)\b/i;
+const looksLikePropertyText = (text = '') => {
+  const t = String(text || '').trim();
+  if (t.length < 25) return false;
+  const words = (t.match(new RegExp(PROPERTY_WORDS.source, 'gi')) || []).length;
+  return words >= 2 || (words >= 1 && t.length >= 80);
+};
+// admin alert for such a message: at most once per number every 6 hours
+const lastNoteAlert = new Map();
 const { uploadWhatsAppMedia, submitTemplate, updateTemplate, getTemplates, getTemplateStatus, sendTemplateMessage, sendCampaign } = require('../lib/whatsappCampaign');
 
 // ── Disk storage for WhatsApp template header images ─────────────────────────
@@ -316,7 +330,23 @@ router.post('/webhook', async (req, res) => {
           });
           if (isInteraction) continue;
 
-          // 3. Anything else: a new property sent to HomeFeet on WhatsApp.
+          // 3. Not a property (a short note, a number, "ok"...): keep it as a
+          //    message for the admin instead of making an empty listing.
+          if (!mediaIds.length && !looksLikePropertyText(text)) {
+            if (!message.id || !(await LeadMessage.exists({ messageId: message.id }))) {
+              const phone = '+' + String(ownerPhone).replace(/\D/g, '');
+              await LeadMessage.create({ party: 'unknown', direction: 'in', kind: interaction.kind, phone, name: ownerName, text: String(text).slice(0, 1000), messageId: message.id || '', contextId: interaction.contextId }).catch(() => {});
+              await WhatsAppIntake.create({ source: 'webhook', ownerPhone: phone, ownerName: ownerName || '', summary: String(text).slice(0, 2000), whatsappMessageId: message.id || '', status: 'ignored' }).catch(() => {});
+              const last = lastNoteAlert.get(phone) || 0;
+              if (Date.now() - last > 6 * 3600 * 1000) {
+                lastNoteAlert.set(phone, Date.now());
+                await alertAdmin({ companyName: ownerName || 'New number', mobile: phone }, text, 'WhatsApp message (not a property)').catch(() => {});
+              }
+            }
+            continue;
+          }
+
+          // 4. Anything else: a new property sent to HomeFeet on WhatsApp.
 
           if (message.id) {
             const existing = await WhatsAppIntake.findOne({ whatsappMessageId: message.id }).select('_id');
