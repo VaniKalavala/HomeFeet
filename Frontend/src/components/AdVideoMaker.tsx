@@ -79,7 +79,7 @@ const drawCover = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVid
 // it can sit anywhere (drag it on the preview) and keeps its place in any size.
 type LogoKind = 'company' | 'project';
 type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean };
-type Overlay = { title: string; offer: string; phone: string; theme: string; logos: LogoItem[]; offerPos: 'top' | 'bottom' };
+type Overlay = { title: string; company: string; offer: string; phone: string; theme: string; logos: LogoItem[]; offerPos: 'top' | 'bottom' };
 
 const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
   const m = Math.min(W, H); const size = m * l.size;
@@ -123,16 +123,23 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     ctx.fillText(`📞 Call ${o.phone.trim()}`, W / 2, H - bh / 2);
     bottom = H - bh;
   }
-  // project name above the phone bar
-  if (o.title.trim()) {
-    ctx.font = font(m * 0.06); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    const lines = wrap(ctx, o.title.trim(), W - pad * 2, 2);
+  // project name (large) and "by company" (small) above the phone bar
+  if (o.title.trim() || o.company.trim()) {
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = font(m * 0.06);
+    const lines = o.title.trim() ? wrap(ctx, o.title.trim(), W - pad * 2, 2) : [];
     const lh = m * 0.07;
-    let y = bottom - pad - (lines.length - 1) * lh;
+    const companyH = o.company.trim() ? m * 0.05 : 0;
+    let y = bottom - pad - companyH - Math.max(0, lines.length - 1) * lh;
     if (o.offerPos === 'bottom' && o.offer.trim()) y -= m * 0.16;
     ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = m * 0.02;
     ctx.fillStyle = '#fff';
     lines.forEach((l, k) => ctx.fillText(l, pad, y + k * lh));
+    if (o.company.trim()) {
+      ctx.font = font(m * 0.036, 700);
+      const cy = lines.length ? y + (lines.length - 1) * lh + companyH : y;
+      ctx.fillText(`by ${o.company.trim()}`.slice(0, 70), pad, cy);
+    }
     ctx.shadowBlur = 0;
   }
   // offer banner
@@ -179,6 +186,7 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   if (company) y += boxed(company.img, project ? 0.16 : 0.24, y) / 2 + m * 0.08;
   if (project) { y += logoBox({ img: project.img, size: 0.22, x: 0, y: 0 }, W, H).h / 2; y += boxed(project.img, 0.22, y) / 2 + m * 0.08; }
   else if (o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
+  if (!company && o.company.trim()) { ctx.font = font(m * 0.042, 600); ctx.fillText(`by ${o.company.trim()}`.slice(0, 60), W / 2, y); y += m * 0.08; }
   if (o.offer.trim()) { ctx.font = font(m * 0.05, 700); wrap(ctx, o.offer.trim(), W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.065; }); }
   if (o.phone.trim()) {
     y += m * 0.04;
@@ -195,6 +203,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [clips, setClips] = useState<Clip[]>([]);
   const [format, setFormat] = useState<Format>('square');
   const [title, setTitle] = useState('');
+  const [company, setCompany] = useState(() => localStorage.getItem('builderCompanyName') || '');
   const [offer, setOffer] = useState('');
   const [phone, setPhone] = useState(() => localStorage.getItem('phone') || '');
   const [theme, setTheme] = useState('teal');
@@ -233,7 +242,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, offer, phone, theme, logos, offerPos };
+  const overlay: Overlay = { title, company, offer, phone, theme, logos, offerPos };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -612,13 +621,21 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
           <div className={`${box} space-y-3`}>
             <h2 className="font-bold text-slate-900">Text on the video</h2>
-            <label className="block"><span className={label}>Project / company name</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} className={input} placeholder="Vaarahi Heights, Nagole" /></label>
+            <label className="block"><span className={label}>Project name</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} className={input} placeholder="Golden Leaf, Kokapet" /></label>
             <div className="-mt-1 flex flex-wrap items-center gap-2 text-xs">
               <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
                 <ImagePlus className="h-3.5 w-3.5" /> {logoOf('project') ? 'Change project logo' : 'Have a project logo? Add it'}
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile('project', e.target.files?.[0]); e.target.value = ''; }} />
               </label>
               {logoOf('project') && title.trim() && <button type="button" onClick={() => setTitle('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
+            </div>
+            <label className="block"><span className={label}>Company name</span><input value={company} onChange={(e) => setCompany(e.target.value)} maxLength={60} className={input} placeholder="APR Praveen's Group" /></label>
+            <div className="-mt-1 flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100">
+                <ImagePlus className="h-3.5 w-3.5" /> {logoOf('company') ? 'Change company logo' : 'Have a company logo? Add it'}
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile('company', e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
             </div>
             <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
             <div className="flex gap-2 text-xs">{(['top', 'bottom'] as const).map((p) => <button key={p} type="button" onClick={() => setOfferPos(p)} className={chip(offerPos === p)}>Offer at {p}</button>)}</div>
