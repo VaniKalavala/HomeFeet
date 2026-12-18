@@ -516,6 +516,9 @@ const Section: React.FC<{ title: React.ReactNode; summary?: string; open: boolea
 
 const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // opening the tab scrolls the tool up to just under the site header
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
   const [clips, setClips] = useState<Clip[]>([]);
   const [format, setFormat] = useState<Format>('square');
   const [title, setTitle] = useState('');
@@ -882,10 +885,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-xs font-semibold ${on ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`;
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="scroll-mt-16 space-y-4">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
-        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: your logos anywhere on the video, offer text, phone number,<br />your voice-over and background music. Everything stays on your device until you download it.</p>
+        <p className="text-sm text-slate-500">Make an ad video from your photos and clips: your logos anywhere on the video, offer text, phone number, your voice-over and background music. Everything stays on your device until you download it.</p>
       </div>
       {msg && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{msg}</p>}
 
