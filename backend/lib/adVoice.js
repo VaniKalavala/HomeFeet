@@ -1,6 +1,7 @@
 // AI voice-over for the AD Video Maker: turns a typed script into speech with
 // Sarvam's text-to-speech (model bulbul:v3, Indian voices) and returns an MP3.
-// Uses the same SARVAM_API_KEY as AI calling.
+// Key: SARVAM_TTS_API_KEY (an API subscription key from dashboard.sarvam.ai); falls back to
+// SARVAM_API_KEY. The Sarvam Agents key used for AI calling is not accepted by text-to-speech.
 const SARVAM_TTS_URL = 'https://api.sarvam.ai/text-to-speech';
 const MODEL = 'bulbul:v3';
 const MAX_CHARS = 1500;
@@ -30,6 +31,9 @@ const SAMPLE = {
 const sampleCache = new Map(); // `${voice}|${lang}` -> Buffer
 const usage = new Map(); // userId -> { day, count }
 
+const cleanEnv = (k) => String(process.env[k] ?? '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+const ttsKey = () => cleanEnv('SARVAM_TTS_API_KEY') || cleanEnv('SARVAM_API_KEY');
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 const checkInput = ({ text, language, voice, pace }) => {
@@ -54,7 +58,7 @@ const countUse = (userId, isAdmin) => {
 };
 
 const callSarvam = async ({ text, language, voice, pace }) => {
-  const key = process.env.SARVAM_API_KEY;
+  const key = ttsKey();
   if (!key) throw fail(503, 'The AI voice is not set up yet. Please record or upload your voice instead.');
   let res;
   try {
@@ -75,6 +79,7 @@ const callSarvam = async ({ text, language, voice, pace }) => {
   try { data = JSON.parse(raw); } catch { /* not JSON */ }
   if (!res.ok) {
     console.error('[ad-voice] Sarvam', res.status, raw.slice(0, 300));
+    if (res.status === 401 || res.status === 403) throw fail(503, 'The AI voice is not set up yet (the Sarvam text-to-speech key was not accepted). Please record or upload your voice for now.');
     if (res.status === 429) throw fail(429, 'The AI voice is busy. Please try again in a minute.');
     if (res.status === 402) throw fail(503, 'The AI voice is out of credit. Please record or upload your voice for now.');
     throw fail(502, data?.error?.message ? `AI voice: ${String(data.error.message).slice(0, 200)}` : 'The AI voice could not make this. Please try again.');
