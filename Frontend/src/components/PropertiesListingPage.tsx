@@ -2120,17 +2120,17 @@ const PropertiesListingPage: React.FC = () => {
                               {property.description}
                             </p>
                           )}
-                          <div className="mt-2 flex gap-1.5">
+                          <div className="mt-2 grid w-full grid-cols-2 gap-1.5">
                             <button
                               onClick={() => requireLoginForDetails(property)}
                               disabled={detailLoadingId === property._id}
-                              className="h-7 flex-1 min-w-[112px] rounded-md bg-slate-950 px-4 text-[12px] font-semibold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-70"
+                              className="h-8 min-w-0 truncate rounded-md bg-slate-950 px-2 text-[12px] font-semibold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-70"
                             >
                               {detailLoadingId === property._id ? 'Opening...' : 'View Details'}
                             </button>
                             <button
                               onClick={() => handleCardContact(property)}
-                              className="h-7 flex-1 min-w-[112px] rounded-md border border-teal-600 bg-white px-4 text-[12px] font-semibold text-teal-700 hover:bg-teal-50"
+                              className="h-8 min-w-0 truncate rounded-md border border-teal-600 bg-white px-2 text-[12px] font-semibold text-teal-700 hover:bg-teal-50"
                             >
                               Contact
                             </button>
@@ -2706,19 +2706,19 @@ const PropertiesListingPage: React.FC = () => {
                           </div>
                         </div>
 
-                        <div className="flex gap-2">
+                        <div className="grid w-full grid-cols-2 gap-2">
                           <button
                             type="button"
                             onClick={() => requireLoginForDetails(property)}
                             disabled={detailLoadingId === property._id}
-                            className="flex-1 rounded-lg bg-slate-950 py-3 text-center font-semibold text-white transition-colors hover:bg-teal-800 disabled:cursor-wait disabled:opacity-70"
+                            className="min-w-0 truncate rounded-lg bg-slate-950 px-2 py-3 text-center font-semibold text-white transition-colors hover:bg-teal-800 disabled:cursor-wait disabled:opacity-70"
                           >
                             {detailLoadingId === property._id ? 'Opening...' : 'View Details'}
                           </button>
                           <button
                             type="button"
                             onClick={() => handleCardContact(property)}
-                            className="flex-1 rounded-lg border border-teal-600 bg-white py-3 text-center font-semibold text-teal-700 transition-colors hover:bg-teal-50"
+                            className="min-w-0 truncate rounded-lg border border-teal-600 bg-white px-2 py-3 text-center font-semibold text-teal-700 transition-colors hover:bg-teal-50"
                           >
                             Contact
                           </button>
