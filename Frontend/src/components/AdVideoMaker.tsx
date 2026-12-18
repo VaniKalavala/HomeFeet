@@ -520,7 +520,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => { rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
   const [clips, setClips] = useState<Clip[]>([]);
-  const [format, setFormat] = useState<Format>('square');
+  const [format, setFormat] = useState<Format>('portrait');
   const [title, setTitle] = useState('');
   const [company, setCompany] = useState(() => localStorage.getItem('builderCompanyName') || '');
   const [offer, setOffer] = useState('');
