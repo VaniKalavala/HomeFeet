@@ -56,6 +56,7 @@ import {
 } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser as checkIsAdminUser } from '../lib/admin';
+import { listingProblem } from '../lib/listingChecks';
 
 declare global {
   interface Window {
@@ -285,10 +286,12 @@ const PostProperty = () => {
   const [searchParams] = useSearchParams();
   const isEditMode = Boolean(id);
   const isAdminUser = checkIsAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
+  // Buyer accounts may post only a Buy requirement (the server checks this too).
+  const isBuyerAccount = !isAdminUser && localStorage.getItem('accountType') === 'buyer';
   const isAdminEditMode = isEditMode && searchParams.get('admin') === 'true' && isAdminUser;
   const canUseAssistedUpload = isAdminUser && !isEditMode;
   const [formData, setFormData] = useState({
-    listingIntent: 'sell',
+    listingIntent: isBuyerAccount ? 'buy' : 'sell',
     propertyCategory: 'residential' as 'residential' | 'commercial',
     developmentType: '',
     totalArea: '',
@@ -464,7 +467,7 @@ const PostProperty = () => {
 
     setFormData(prev => ({
       ...prev,
-      listingIntent: prefill.listingIntent || prev.listingIntent,
+      listingIntent: isBuyerAccount ? 'buy' : (prefill.listingIntent || prev.listingIntent),
       developmentType: prefill.developmentType || prev.developmentType,
       totalArea: prefill.totalArea || prev.totalArea,
       areaUnit: prefill.areaUnit || prev.areaUnit,
@@ -2411,9 +2414,10 @@ const PostProperty = () => {
       return;
     }
 
-    // Validation
-    if (!formData.locality) {
-      alert('Please enter a locality');
+    // Validation (the server runs the same checks)
+    const problem = listingProblem(formData as unknown as Record<string, unknown>, { isAdmin: isAdminUser, accountType: localStorage.getItem('accountType') || '' });
+    if (problem) {
+      alert(problem);
       setIsSubmitting(false);
       return;
     }
@@ -2998,7 +3002,7 @@ const PostProperty = () => {
               { value: 'sell', label: 'Sell' },
               { value: 'lease', label: 'Lease (Commercial)' },
               ...(formData.listingIntent === 'development' ? [{ value: 'development', label: 'Development' }] : [])
-            ].map((option) => (
+            ].filter((option) => !isBuyerAccount || option.value === 'buy').map((option) => (
               <label
                 key={option.value}
                 className={`flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm font-semibold transition ${

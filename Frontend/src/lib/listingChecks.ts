@@ -1,0 +1,54 @@
+// Same checks as backend/lib/listingChecks.js (the server runs them too), so the
+// post-property form can tell the person before they submit.
+
+const JUNK_WORDS = /^(g ?mail|g ?mail ?com|email|e-?mail|mail|yahoo|hotmail|outlook|test|tests|testing|test ?property|dummy|sample|fake|demo|asdf\w*|qwer\w*|zxcv\w*|abc+d?|xyz+|a+|aa+|na|n ?\/ ?a|nil|none|null|undefined|no|nothing|hi|hello|ok|okay|nothing|name|project|project ?name|locality|area|city|unknown|not ?known|xxx+)$/i;
+
+// true = not a real name: an email address, a phone number, fewer than 3
+// letters, or a filler word like "gmail" / "test".
+export const looksJunk = (value: unknown) => {
+  const s = String(value ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) return false;
+  if (/@|\.com\b/i.test(s)) return true;
+  if (/^\+?\d[\d\s-]{5,}$/.test(s)) return true;
+  if ((s.match(/\p{L}/gu) || []).length < 3) return true;
+  return JUNK_WORDS.test(s);
+};
+
+const NAME_FIELDS: Array<[string, string]> = [
+  ['projectName', 'project name'],
+  ['companyName', 'company name'],
+  ['societyName', 'society / community name'],
+  ['landmark', 'landmark']
+];
+
+// partial: only check the fields that are present (edits that change a few fields).
+// Returns the message to show, or '' when the listing is fine.
+export const listingProblem = (body: Record<string, unknown> = {}, { partial = false, isAdmin = false, accountType = '' }: { partial?: boolean; isAdmin?: boolean; accountType?: string } = {}) => {
+  const has = (k: string) => body[k] !== undefined;
+  const intent = String(body.listingIntent || '').trim().toLowerCase();
+
+  if (!isAdmin && accountType === 'buyer' && (has('listingIntent') || !partial) && intent !== 'buy') {
+    return 'Buyer accounts can post only a Buy requirement. To list a property for sale, lease or development, please contact HomeFeet to change your account to Owner, Agent or Builder.';
+  }
+
+  if (!partial || has('totalArea')) {
+    const area = Number(String(body.totalArea ?? '').replace(/,/g, ''));
+    if (!Number.isFinite(area) || area <= 0) return 'Please enter the plot / land size (more than 0).';
+  }
+
+  for (const [key, label] of [['state', 'state'], ['city', 'city']]) {
+    if ((!partial || has(key)) && !String(body[key] ?? '').trim()) return `Please select the ${label}.`;
+  }
+
+  if (!partial || has('locality')) {
+    const locality = String(body.locality ?? '').trim();
+    if (!locality) return 'Please enter a locality.';
+    if (looksJunk(locality)) return 'Please enter the real locality / area name (for example Kondapur or Tukkuguda), not an email, phone number or test word.';
+  }
+
+  for (const [key, label] of NAME_FIELDS) {
+    if (has(key) && looksJunk(body[key])) return `Please enter the real ${label}, or leave it empty. "${String(body[key]).trim().slice(0, 40)}" doesn't look like a ${label}.`;
+  }
+  return '';
+};
+

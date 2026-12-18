@@ -1,4 +1,5 @@
 const express = require('express');
+const { listingProblem } = require('../lib/listingChecks');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
@@ -1038,6 +1039,9 @@ router.post('/add', handlePropertyUpload, async (req, res) => {
       return res.status(400).json({ error: 'User contact information not found. Please log in again.' });
     }
 
+    const problem = listingProblem(req.body, { isAdmin: isAdminUser(user), accountType: user.accountType });
+    if (problem) return res.status(400).json({ error: problem });
+
     const { listingOwner, createdAssistedUser } = await resolveListingOwnerForAdminUpload(req, user);
     const isAdminAssistedUpload = req.body.adminAssistedUpload === 'true';
 
@@ -1849,6 +1853,9 @@ router.put('/properties/:id', handlePropertyUpload, async (req, res) => {
     const updates = {
       ...req.body
     };
+
+    const problem = listingProblem(updates, { partial: true, isAdmin: isAdminUser, accountType: user.accountType });
+    if (problem) return res.status(400).json({ error: problem });
 
     if (updates.totalArea !== undefined || updates.areaUnit !== undefined) {
       const normalizedArea = normalizeAreaForStorage(updates.totalArea, updates.areaUnit);
