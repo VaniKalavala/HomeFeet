@@ -117,16 +117,35 @@ router.get('/music', requireUser, async (_req, res) => {
 router.post('/voiceover', requireUser, async (req, res) => {
   try {
     const voice = require('../lib/adVoice');
-    const mp3 = await voice.makeVoiceover(req.body || {}, { userId: req.user._id, isAdmin: campaignPlans.isAdminUser(req.user) });
+    const mp3 = await voice.makeVoiceover(req.body || {}, { userId: req.user._id, isAdmin: campaignPlans.isAdminUser(req.user), user: req.user });
     res.set('Cache-Control', 'no-store').type('audio/mpeg').send(mp3);
   } catch (e) { send(res, e); }
 });
 // A short sample of one voice, to hear it before making the voice-over.
 router.get('/voice-sample', requireUser, async (req, res) => {
   try {
-    const mp3 = await require('../lib/adVoice').voiceSample({ voice: String(req.query.voice || ''), language: String(req.query.language || 'en-IN') });
+    const mp3 = await require('../lib/adVoice').voiceSample({ voice: String(req.query.voice || ''), language: String(req.query.language || 'en-IN'), pitch: Number(req.query.pitch) || 0 });
     res.set('Cache-Control', 'private, max-age=86400').type('audio/mpeg').send(mp3);
   } catch (e) { send(res, e); }
+});
+
+// The user's own voice for AI voice-overs (Sarvam voice cloning): status, create from a
+// 10-15 second recording (needs consent), delete.
+const voiceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file');
+router.get('/my-voice', requireUser, (req, res) => {
+  res.json({ voice: require('../lib/adVoice').myVoiceInfo(req.user) });
+});
+router.post('/my-voice', requireUser, (req, res) => {
+  voiceUpload(req, res, async (err) => {
+    try {
+      if (err) throw Object.assign(new Error(err.code === 'LIMIT_FILE_SIZE' ? 'The recording is too big. Please keep it under 10 MB.' : 'Could not read the recording.'), { status: 400 });
+      const voice = await require('../lib/adVoice').createMyVoice(User, req.user, req.file, { language: String(req.body?.language || 'en-IN'), consent: req.body?.consent, isAdmin: campaignPlans.isAdminUser(req.user) });
+      res.json({ voice });
+    } catch (e) { send(res, e); }
+  });
+});
+router.delete('/my-voice', requireUser, async (req, res) => {
+  try { await require('../lib/adVoice').deleteMyVoice(User, req.user); res.json({ ok: true }); } catch (e) { send(res, e); }
 });
 
 // ---------- Social Media Marketing plan (unlocks Promote) ----------

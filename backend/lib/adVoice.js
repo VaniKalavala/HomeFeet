@@ -35,21 +35,28 @@ const cleanEnv = (k) => String(process.env[k] ?? '').trim().replace(/^["'`]+|["'
 const ttsKey = () => cleanEnv('SARVAM_TTS_API_KEY') || cleanEnv('SARVAM_API_KEY');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const CLONE_MAX_CHARS = 1000; // Sarvam's limit for a cloned voice
+const CLONE_URL = 'https://api.sarvam.ai/voices';
+const CREATES_PER_DAY = 3; // new "my voice" recordings per user per day (admins: no limit)
+const today = () => new Date().toISOString().slice(0, 10);
 
-const checkInput = ({ text, language, voice, pace }) => {
+const checkInput = ({ text, language, voice, pace, pitch }) => {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  const mine = voice === 'mine';
+  const max = mine ? CLONE_MAX_CHARS : MAX_CHARS;
   if (!clean) throw fail(400, 'Please type the script for the voice-over.');
-  if (clean.length > MAX_CHARS) throw fail(400, `The script is too long. Please keep it under ${MAX_CHARS} characters.`);
+  if (clean.length > max) throw fail(400, `The script is too long. Please keep it under ${max} characters${mine ? ' for your own voice' : ''}.`);
   if (!LANGUAGES.includes(language)) throw fail(400, 'Please pick a language.');
-  if (!VOICE_IDS.has(voice)) throw fail(400, 'Please pick a voice.');
+  if (!mine && !VOICE_IDS.has(voice)) throw fail(400, 'Please pick a voice.');
   const p = Number(pace) || 1;
-  return { text: clean, language, voice, pace: Math.min(1.5, Math.max(0.7, p)) };
+  const pt = Number(pitch) || 0;
+  return { text: clean, language, voice, pace: Math.min(1.5, Math.max(0.7, p)), pitch: Math.min(0.3, Math.max(-0.3, pt)) };
 };
 
 // One more voice-over for this user today? Throws when the day's limit is used up.
 const countUse = (userId, isAdmin) => {
   if (isAdmin) return;
-  const day = new Date().toISOString().slice(0, 10);
+  const day = today();
   const u = usage.get(String(userId));
   const cur = u && u.day === day ? u : { day, count: 0 };
   if (cur.count >= DAILY_LIMIT) throw fail(429, `You have made ${DAILY_LIMIT} voice-overs today. Please try again tomorrow.`);
@@ -57,52 +64,130 @@ const countUse = (userId, isAdmin) => {
   usage.set(String(userId), cur);
 };
 
-const callSarvam = async ({ text, language, voice, pace }) => {
+const needKey = () => {
   const key = ttsKey();
   if (!key) throw fail(503, 'The AI voice is not set up yet. Please record or upload your voice instead.');
+  return key;
+};
+
+// Calls Sarvam; returns the response when OK, otherwise throws a readable error.
+const sarvam = async (url, init, timeoutMs = 45000) => {
   let res;
   try {
-    res = await fetch(SARVAM_TTS_URL, {
-      method: 'POST',
-      headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text, language_code: language, model: MODEL, speaker: voice, pace,
-        output_audio_codec: 'mp3', speech_sample_rate: 24000, enable_preprocessing: true
-      }),
-      signal: AbortSignal.timeout(45000)
-    });
-  } catch {
+    res = await fetch(url, { ...init, headers: { 'api-subscription-key': needKey(), ...(init.headers || {}) }, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    if (e && e.status) throw e;
     throw fail(502, 'The AI voice service did not answer. Please try again.');
   }
-  const raw = await res.text();
+  if (res.ok) return res;
+  const raw = await res.text().catch(() => '');
   let data = null;
   try { data = JSON.parse(raw); } catch { /* not JSON */ }
-  if (!res.ok) {
-    console.error('[ad-voice] Sarvam', res.status, raw.slice(0, 300));
-    if (res.status === 401 || res.status === 403) throw fail(503, 'The AI voice is not set up yet (the Sarvam text-to-speech key was not accepted). Please record or upload your voice for now.');
-    if (res.status === 429) throw fail(429, 'The AI voice is busy. Please try again in a minute.');
-    if (res.status === 402) throw fail(503, 'The AI voice is out of credit. Please record or upload your voice for now.');
-    throw fail(502, data?.error?.message ? `AI voice: ${String(data.error.message).slice(0, 200)}` : 'The AI voice could not make this. Please try again.');
+  console.error('[ad-voice] Sarvam', res.status, raw.slice(0, 400));
+  const msg = String(data?.error?.message || data?.message || data?.detail || '');
+  const code = String(data?.error?.code || data?.code || '');
+  if (/TIER_LIMIT/i.test(code + msg)) throw fail(503, 'All voice slots on the AI voice account are in use. Please tell the HomeFeet team.');
+  if (res.status === 401 || res.status === 403) throw fail(503, 'The AI voice is not set up yet (the Sarvam text-to-speech key was not accepted). Please record or upload your voice for now.');
+  if (res.status === 429) throw fail(429, 'The AI voice is busy. Please try again in a minute.');
+  if (res.status === 402) throw fail(503, 'The AI voice is out of credit. Please record or upload your voice for now.');
+  if (res.status === 422 && /VALIDATION|quality|volume|noise|duration/i.test(code + msg + raw)) {
+    throw fail(422, 'Your recording could not be used (too short, too quiet or too noisy). Please record 10 to 15 seconds in a quiet room, close to the microphone.');
   }
+  throw fail(502, msg ? `AI voice: ${msg.slice(0, 200)}` : 'The AI voice could not make this. Please try again.');
+};
+
+// A standard Sarvam voice (Priya, Shubh, ...).
+const callSarvam = async ({ text, language, voice, pace, pitch = 0 }) => {
+  const res = await sarvam(SARVAM_TTS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text, language_code: language, model: MODEL, speaker: voice, pace, pitch,
+      output_audio_codec: 'mp3', speech_sample_rate: 24000, enable_preprocessing: true
+    })
+  });
+  const data = await res.text().then((t) => JSON.parse(t)).catch(() => null);
   const parts = Array.isArray(data?.audios) ? data.audios : [];
   if (!parts.length) throw fail(502, 'The AI voice sent back no audio. Please try again.');
   return Buffer.concat(parts.map((b64) => Buffer.from(String(b64), 'base64')));
 };
 
+// The user's own cloned voice (Sarvam voice cloning, streaming endpoint returns raw MP3).
+const callClone = async ({ text, language, pace }, voiceId) => {
+  const fd = new FormData();
+  fd.append('voice_id', voiceId);
+  fd.append('text', text);
+  fd.append('language_code', language);
+  fd.append('pace', String(pace));
+  fd.append('output_audio_codec', 'mp3');
+  fd.append('speech_sample_rate', '24000');
+  fd.append('enable_text_normalization', 'true');
+  const res = await sarvam(`${CLONE_URL}/clone/stream`, { method: 'POST', body: fd }, 90000);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!buf.length) throw fail(502, 'The AI voice sent back no audio. Please try again.');
+  return buf;
+};
+
 // The voice-over for a script. Returns an MP3 Buffer.
-const makeVoiceover = async (input, { userId, isAdmin }) => {
+const makeVoiceover = async (input, { userId, isAdmin, user }) => {
   const args = checkInput(input);
+  if (args.voice === 'mine' && !user?.adVoice?.id) throw fail(400, 'Please record your voice first (My voice).');
   countUse(userId, isAdmin);
-  return callSarvam(args);
+  return args.voice === 'mine' ? callClone(args, user.adVoice.id) : callSarvam(args);
 };
 
 // A short sample of a voice in a language (cached).
-const voiceSample = async ({ voice, language }) => {
+const voiceSample = async ({ voice, language, pitch }) => {
   const lang = LANGUAGES.includes(language) ? language : 'en-IN';
-  const args = checkInput({ text: SAMPLE[lang] || SAMPLE['en-IN'], language: SAMPLE[lang] ? lang : 'en-IN', voice, pace: 1 });
-  const key = `${args.voice}|${args.language}`;
+  const args = checkInput({ text: SAMPLE[lang] || SAMPLE['en-IN'], language: SAMPLE[lang] ? lang : 'en-IN', voice, pace: 1, pitch });
+  if (args.voice === 'mine') throw fail(400, 'Please pick a voice.');
+  const key = `${args.voice}|${args.language}|${args.pitch}`;
   if (!sampleCache.has(key)) sampleCache.set(key, await callSarvam(args));
   return sampleCache.get(key);
 };
 
-module.exports = { VOICES, LANGUAGES, MAX_CHARS, DAILY_LIMIT, makeVoiceover, voiceSample, checkInput, countUse, _usage: usage };
+const AUDIO_TYPES = /^audio\/(wav|x-wav|wave|mpeg|mp3|flac|x-flac|ogg|opus|aac|mp4|x-m4a|webm)$/;
+const setVoice = (User, userId, adVoice) => User.updateOne({ _id: userId }, { $set: { adVoice } });
+const removeAtSarvam = async (voiceId) => {
+  if (!voiceId) return;
+  try { await sarvam(`${CLONE_URL}/delete/${encodeURIComponent(voiceId)}`, { method: 'DELETE' }, 20000); } catch (e) { console.error('[ad-voice] delete voice', voiceId, e.message); }
+};
+
+// Make (or replace) the user's own voice from a 10-15 second recording.
+const createMyVoice = async (User, user, file, { language, consent, isAdmin }) => {
+  if (String(consent) !== 'true') throw fail(400, 'Please confirm that this is your own voice, or that you have permission to use it.');
+  if (!file || !file.buffer?.length) throw fail(400, 'Please record or upload your voice.');
+  if (file.size > 10 * 1024 * 1024) throw fail(400, 'The recording is too big. Please keep it under 10 MB (10 to 15 seconds is enough).');
+  const type = String(file.mimetype || '').toLowerCase();
+  if (!AUDIO_TYPES.test(type)) throw fail(400, 'Please use a WAV, MP3, M4A or OGG voice recording.');
+  const lang = LANGUAGES.includes(language) ? language : 'en-IN';
+  const old = user.adVoice || {};
+  const day = today();
+  const createsToday = old.createsDay === day ? old.createsToday || 0 : 0;
+  if (!isAdmin && createsToday >= CREATES_PER_DAY) throw fail(429, `You have recorded your voice ${CREATES_PER_DAY} times today. Please try again tomorrow.`);
+  const fd = new FormData();
+  fd.append('name', `homefeet-${String(user._id)}-${Date.now()}`.slice(0, 100));
+  fd.append('language', lang);
+  fd.append('remove_background_noise', 'true');
+  fd.append('file', new Blob([file.buffer], { type: type === 'audio/x-wav' || type === 'audio/wave' ? 'audio/wav' : type }), file.originalname || 'voice.wav');
+  const res = await sarvam(`${CLONE_URL}/create`, { method: 'POST', body: fd }, 90000);
+  const data = await res.text().then((t) => JSON.parse(t)).catch(() => null);
+  const id = String(data?.data?.voice_id || data?.voice_id || '');
+  if (!id) throw fail(502, 'The AI voice could not save your voice. Please try again.');
+  await setVoice(User, user._id, { id, language: lang, createdAt: new Date(), createsToday: createsToday + 1, createsDay: day });
+  if (old.id && old.id !== id) await removeAtSarvam(old.id);
+  return { language: lang, createdAt: new Date() };
+};
+
+const deleteMyVoice = async (User, user) => {
+  const old = user.adVoice || {};
+  await removeAtSarvam(old.id);
+  await setVoice(User, user._id, { id: '', language: '', createdAt: null, createsToday: old.createsToday || 0, createsDay: old.createsDay || '' });
+};
+
+const myVoiceInfo = (user) => (user.adVoice?.id ? { language: user.adVoice.language, createdAt: user.adVoice.createdAt } : null);
+
+module.exports = {
+  VOICES, LANGUAGES, MAX_CHARS, CLONE_MAX_CHARS, DAILY_LIMIT, makeVoiceover, voiceSample, checkInput, countUse,
+  createMyVoice, deleteMyVoice, myVoiceInfo, _usage: usage
+};

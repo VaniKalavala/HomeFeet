@@ -154,6 +154,14 @@ const userSchema = new mongoose.Schema({
     pendingTier: { type: String, default: '' },
     payments: [{ _id: false, tier: String, amount: Number, orderId: String, paymentId: String, paidAt: Date, by: String, refunded: Number, refundedAt: Date }]
   },
+  // AD Video Maker: the user's own cloned voice at Sarvam (voice id svc-...).
+  adVoice: {
+    id: { type: String, default: '' },
+    language: { type: String, default: '' },
+    createdAt: { type: Date, default: null },
+    createsToday: { type: Number, default: 0 },
+    createsDay: { type: String, default: '' }
+  },
   freeContactCredits: {
     type: Number,
     default: 2

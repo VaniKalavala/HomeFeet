@@ -79,6 +79,29 @@ const AI_VOICES: Record<'female' | 'male', [string, string][]> = {
 };
 const AI_LANGS: [string, string][] = [['en-IN', 'English'], ['hi-IN', 'Hindi'], ['te-IN', 'Telugu'], ['ta-IN', 'Tamil'], ['kn-IN', 'Kannada'], ['ml-IN', 'Malayalam'], ['mr-IN', 'Marathi'], ['bn-IN', 'Bengali'], ['gu-IN', 'Gujarati'], ['pa-IN', 'Punjabi'], ['od-IN', 'Odia']];
 const SCRIPT_MAX = 1500;
+const MY_SCRIPT_MAX = 1000; // the AI's limit for your own (cloned) voice
+const PITCHES: [number, string][] = [[-0.15, 'Deeper'], [0, 'Normal'], [0.15, 'Higher']];
+// Line to read aloud when recording your voice for the AI (10-15 seconds).
+const READ_LINE: Record<string, string> = {
+  'en-IN': 'Welcome to our new project. Beautiful homes in a great location, with parks, a clubhouse and easy loans. Visit our site office this weekend and book your dream home today.',
+  'hi-IN': 'हमारे नए प्रोजेक्ट में आपका स्वागत है। शानदार लोकेशन पर सुंदर घर, पार्क, क्लबहाउस और आसान लोन के साथ। इस वीकेंड हमारे साइट ऑफिस आइए और आज ही अपना सपनों का घर बुक कीजिए।',
+  'te-IN': 'మా కొత్త ప్రాజెక్ట్‌కు స్వాగతం. మంచి లొకేషన్‌లో అందమైన ఇళ్ళు, పార్కులు, క్లబ్‌హౌస్ మరియు సులభమైన లోన్లతో. ఈ వీకెండ్ మా సైట్ ఆఫీస్‌కు రండి, ఈరోజే మీ కలల ఇంటిని బుక్ చేసుకోండి.'
+};
+// AudioBuffer -> mono 16-bit WAV (at most maxSec seconds), for the voice sample upload.
+const toWav = (buf: AudioBuffer, maxSec: number) => {
+  const sr = buf.sampleRate, n = Math.min(buf.length, Math.floor(sr * maxSec));
+  const out = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); out.setUint32(16, 16, true);
+  out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true);
+  out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, n * 2, true);
+  const ch = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    let v = 0; for (const d of ch) v += d[i]; v /= ch.length;
+    v = Math.max(-1, Math.min(1, v)); out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+  }
+  return new Blob([out.buffer], { type: 'audio/wav' });
+};
 const SIZE_LABELS: Record<Format, [string, string]> = { square: ['Square 1:1', 'Feed'], portrait: ['Vertical 9:16', 'Reels, Stories, Status'], landscape: ['Wide 16:9', 'YouTube'] };
 const XFADE = 0.6;
 const MAX_CLIPS = 20;
@@ -590,7 +613,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   // AI voice-over from a typed script
   const [script, setScript] = useState('');
   const [aiLang, setAiLang] = useState('en-IN');
-  const [aiGender, setAiGender] = useState<'female' | 'male'>('female');
+  const [aiGender, setAiGender] = useState<'female' | 'male' | 'mine'>('female');
+  const [aiPitch, setAiPitch] = useState(0);
+  // your own voice for the AI: null = not made yet, undefined = still checking
+  const [myVoice, setMyVoice] = useState<{ language: string; createdAt: string } | null | undefined>(undefined);
+  const [mvSample, setMvSample] = useState<{ blob: Blob; url: string; secs: number } | null>(null);
+  const [mvRecording, setMvRecording] = useState(false);
+  const [mvSecs, setMvSecs] = useState(0);
+  const [mvConsent, setMvConsent] = useState(false);
+  const [mvRedo, setMvRedo] = useState(false);
+  const mvRecRef = useRef<MediaRecorder | null>(null);
   const [aiVoice, setAiVoice] = useState('priya');
   const [aiPace, setAiPace] = useState(1);
   const [aiBusy, setAiBusy] = useState('');
@@ -789,7 +821,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const playSample = async (voice: string) => {
     setMsg(''); setAiBusy('sample:' + voice);
     try {
-      const r = await fetch(`${API_BASE}/ads/voice-sample?voice=${voice}&language=${aiLang}`, { headers: authHeader() });
+      const r = await fetch(`${API_BASE}/ads/voice-sample?voice=${voice}&language=${aiLang}&pitch=${aiPitch}`, { headers: authHeader() });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not play the sample.');
       const url = URL.createObjectURL(await r.blob());
       sampleRef.current?.pause();
@@ -799,11 +831,70 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not play the sample.'); }
     setAiBusy('');
   };
+  // ---- your own voice for the AI ----
+  useEffect(() => {
+    fetch(`${API_BASE}/ads/my-voice`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { voice: null })).then((d) => setMyVoice(d.voice || null)).catch(() => setMyVoice(null));
+  }, []);
+  const takeSample = async (blob: Blob) => {
+    try {
+      const buf = await ac().decodeAudioData(await blob.arrayBuffer());
+      if (buf.duration < 6) { setMsg('Please record at least 10 seconds (read the whole line).'); return; }
+      const wav = toWav(buf, 30);
+      if (mvSample) URL.revokeObjectURL(mvSample.url);
+      setMvSample({ blob: wav, url: URL.createObjectURL(wav), secs: Math.min(30, buf.duration) });
+    } catch { setMsg('Could not read that recording. Please try again.'); }
+  };
+  const startMvRec = async () => {
+    setMsg('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => { stream.getTracks().forEach((t) => t.stop()); setMvRecording(false); takeSample(new Blob(chunks, { type: rec.mimeType })); };
+      rec.start(); mvRecRef.current = rec; setMvRecording(true); setMvSecs(0);
+    } catch { setMsg('Microphone not available. Allow microphone access in the browser, or upload a voice file.'); }
+  };
+  useEffect(() => {
+    if (!mvRecording) return;
+    const t = setInterval(() => setMvSecs((x) => { if (x >= 19) mvRecRef.current?.stop(); return x + 1; }), 1000);
+    return () => clearInterval(t);
+  }, [mvRecording]);
+  const createMyVoice = async () => {
+    if (!mvSample) return;
+    if (!mvConsent) { setMsg('Please tick the box to confirm this is your own voice.'); return; }
+    setMsg(''); setAiBusy('create');
+    try {
+      const fd = new FormData();
+      fd.append('file', mvSample.blob, 'my-voice.wav'); fd.append('language', aiLang); fd.append('consent', 'true');
+      const r = await fetch(`${API_BASE}/ads/my-voice`, { method: 'POST', headers: authHeader(), body: fd });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not save your voice. Please try again.');
+      setMyVoice((await r.json()).voice); setMvRedo(false); setMvConsent(false);
+      URL.revokeObjectURL(mvSample.url); setMvSample(null);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save your voice.'); }
+    setAiBusy('');
+  };
+  const deleteMyVoice = async () => {
+    if (!window.confirm('Delete your voice from the AI? You can record it again any time.')) return;
+    setAiBusy('delete');
+    try {
+      const r = await fetch(`${API_BASE}/ads/my-voice`, { method: 'DELETE', headers: authHeader() });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not delete your voice.');
+      setMyVoice(null); setMvRedo(false);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not delete your voice.'); }
+    setAiBusy('');
+  };
+  const mine = aiGender === 'mine';
+  const scriptMax = mine ? MY_SCRIPT_MAX : SCRIPT_MAX;
+  const showRecorder = mine && myVoice !== undefined && (!myVoice || mvRedo);
+
   const makeAiVoice = async () => {
     if (!script.trim()) { setMsg('Type the script first, or press "Write it for me".'); return; }
+    if (mine && !myVoice) { setMsg('Record your voice first (below), then make the voice-over.'); return; }
+    if (script.length > scriptMax) { setMsg(`With your own voice the script can be up to ${scriptMax} characters. Please shorten it.`); return; }
     setMsg(''); setAiBusy('make');
     try {
-      const r = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: script, language: aiLang, voice: aiVoice, pace: aiPace }) });
+      const r = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: script, language: aiLang, voice: mine ? 'mine' : aiVoice, pace: aiPace, pitch: mine ? 0 : aiPitch }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not make the voice-over. Please try again.');
       await decodeVoice(await r.blob());
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); }
@@ -1179,31 +1270,77 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <button type="button" onClick={writeScript} className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:underline"><Wand2 className="h-3.5 w-3.5" /> Write it for me</button>
               </div>
               <textarea value={script} onChange={(e) => setScript(e.target.value.slice(0, SCRIPT_MAX))} rows={4} className={input} placeholder="Introducing Green Meadows by APR Group. 2 and 3 BHK flats near the metro. Special offer: free car parking. Call 9 8 7 6 5 4 3 2 1 0." />
-              <div className="flex justify-between text-[11px] text-slate-500"><span>Write in the language you pick. Space out phone digits so they are read one by one.</span><span className="shrink-0 pl-2">{script.length}/{SCRIPT_MAX}</span></div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex justify-between text-[11px] text-slate-500"><span>Write in the language you pick. Space out phone digits so they are read one by one.</span><span className={`shrink-0 pl-2 ${script.length > scriptMax ? 'font-bold text-red-600' : ''}`}>{script.length}/{scriptMax}</span></div>
+              <div className={`grid gap-2 ${mine ? 'grid-cols-2' : 'grid-cols-3'}`}>
                 <label className="block"><span className={label}>Language</span>
                   <select value={aiLang} onChange={(e) => setAiLang(e.target.value)} className={input}>{AI_LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
                 <label className="block"><span className={label}>Speed</span>
                   <select value={aiPace} onChange={(e) => setAiPace(Number(e.target.value))} className={input}><option value={0.85}>Slow</option><option value={1}>Normal</option><option value={1.15}>Fast</option></select></label>
+                {!mine && <label className="block"><span className={label}>Pitch</span>
+                  <select value={aiPitch} onChange={(e) => setAiPitch(Number(e.target.value))} className={input}>{PITCHES.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>}
               </div>
               <div>
                 <span className={label}>Voice</span>
-                <div className="mb-1.5 grid grid-cols-2 gap-1.5">
-                  {(['female', 'male'] as const).map((g) => <button key={g} type="button" onClick={() => { setAiGender(g); setAiVoice(AI_VOICES[g][0][0]); }} className={opt(aiGender === g)}>{g === 'female' ? 'Female voices' : 'Male voices'}</button>)}
+                <div className="mb-1.5 grid grid-cols-3 gap-1.5">
+                  {(['female', 'male', 'mine'] as const).map((g) => <button key={g} type="button" onClick={() => { setAiGender(g); if (g !== 'mine') setAiVoice(AI_VOICES[g][0][0]); }} className={opt(aiGender === g)}>{g === 'female' ? 'Female voices' : g === 'male' ? 'Male voices' : 'My voice'}</button>)}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {AI_VOICES[aiGender].map(([id, n]) => (
-                    <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
-                      <button type="button" onClick={() => setAiVoice(id)} className="min-w-0 flex-1 py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
-                      <button type="button" onClick={() => playSample(id)} disabled={!!aiBusy} title={`Listen to ${n}`} aria-label={`Listen to ${n}`} className="px-1.5 py-1.5 disabled:opacity-50">
-                        {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
-                      </button>
+                {!mine && <>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {AI_VOICES[aiGender as 'female' | 'male'].map(([id, n]) => (
+                      <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+                        <button type="button" onClick={() => setAiVoice(id)} className="min-w-0 flex-1 py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
+                        <button type="button" onClick={() => playSample(id)} disabled={!!aiBusy} title={`Listen to ${n}`} aria-label={`Listen to ${n}`} className="px-1.5 py-1.5 disabled:opacity-50">
+                          {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">Press ▶ to hear a voice before you choose.</p>
+                </>}
+                {mine && myVoice === undefined && <p className="text-xs text-slate-500">Checking your voice…</p>}
+                {mine && myVoice && !mvRedo && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-white px-2.5 py-2 text-xs ring-1 ring-teal-200">
+                    <span className="font-bold text-teal-800">✓ Your voice is ready</span>
+                    <span className="text-slate-500">recorded {new Date(myVoice.createdAt).toLocaleDateString()}</span>
+                    <span className="ml-auto flex gap-3">
+                      <button type="button" onClick={() => setMvRedo(true)} className="font-semibold text-teal-700 underline">Record again</button>
+                      <button type="button" onClick={deleteMyVoice} disabled={!!aiBusy} className="font-semibold text-red-600 underline">Delete</button>
+                    </span>
+                  </div>
+                )}
+                {showRecorder && (
+                  <div className="space-y-2 rounded-lg bg-white p-2.5 text-xs ring-1 ring-slate-200">
+                    <p className="font-semibold text-slate-700">Record 10–15 seconds of your voice once. The AI then speaks any script in your voice, in any of the languages.</p>
+                    <p className="text-slate-500">In a quiet room, close to the microphone, read this aloud{READ_LINE[aiLang] ? '' : ' (or say the same in your language)'}:</p>
+                    <p className="rounded bg-slate-50 px-2 py-1.5 text-sm leading-snug text-slate-800">{READ_LINE[aiLang] || READ_LINE['en-IN']}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {mvRecording ? (
+                        <>
+                          <span className="h-3 w-3 animate-pulse rounded-full bg-red-600" />
+                          <span className="font-bold text-red-700">Recording {fmtTime(mvSecs)}</span>
+                          <button type="button" onClick={() => mvRecRef.current?.stop()} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 font-bold text-white"><Square className="h-3.5 w-3.5" /> Stop</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" onClick={startMvRec} disabled={recording || !!aiBusy} className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 font-bold text-white hover:bg-red-700 disabled:opacity-50"><Mic className="h-3.5 w-3.5" /> {mvSample ? 'Record again' : 'Start recording'}</button>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-3.5 w-3.5" /> Upload a clip<input type="file" accept="audio/*" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; if (fl) takeSample(fl); e.target.value = ''; }} /></label>
+                          {mvRedo && <button type="button" onClick={() => setMvRedo(false)} className="font-semibold text-slate-500 underline">Cancel</button>}
+                        </>
+                      )}
                     </div>
-                  ))}
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">Press ▶ to hear a voice before you choose.</p>
+                    {mvSample && !mvRecording && (
+                      <>
+                        <audio src={mvSample.url} controls className="h-9 w-full" />
+                        <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" checked={mvConsent} onChange={(e) => setMvConsent(e.target.checked)} className="mt-0.5 accent-teal-600" /> This is my own voice, or I have the person's permission to use it.</label>
+                        <button type="button" onClick={createMyVoice} disabled={!mvConsent || !!aiBusy} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50">
+                          {aiBusy === 'create' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Saving your voice…</> : 'Save my voice'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-              <button type="button" onClick={makeAiVoice} disabled={!!aiBusy || recording || !script.trim()} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">
+              <button type="button" onClick={makeAiVoice} disabled={!!aiBusy || recording || mvRecording || !script.trim() || (mine && !myVoice)} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">
                 {aiBusy === 'make' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making the voice-over…</> : <><Mic className="h-4 w-4" /> {voiceBuf ? 'Make the voice-over again' : 'Make voice-over'}</>}
               </button>
             </div>
