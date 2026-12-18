@@ -957,7 +957,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
         </div>
 
         {/* right: settings */}
-        <fieldset disabled={playing || exporting} className="space-y-2.5">
+        <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
           <Section title="Video size" summary={SIZES[format][2]} {...sec('size')}>
             <div className="flex flex-wrap gap-2">{(Object.keys(SIZES) as Format[]).map((f) => <button key={f} type="button" onClick={() => setFormat(f)} className={chip(format === f)}>{SIZES[f][2]}</button>)}</div>
           </Section>
