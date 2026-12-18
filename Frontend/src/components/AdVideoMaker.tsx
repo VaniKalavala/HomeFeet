@@ -523,13 +523,17 @@ const OfferPreview: React.FC<{ style: string; pal: Pal; text: string }> = ({ sty
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
-    const W = 320, H = 180;
-    const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#94a3b8'); g.addColorStop(1, '#334155');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // drawn as on a 320x180 frame, cropped to the middle 240x96 so the banner fills the tile
+    const W = 320, H = 180, CW = 240, CH = 96;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const g = ctx.createLinearGradient(0, 0, CW, CH); g.addColorStop(0, '#94a3b8'); g.addColorStop(1, '#334155');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH);
+    ctx.translate(-(W - CW) / 2, -(H - CH) / 2);
     const o: Overlay = { title: '', company: '', offer: text, phone: '', pal, logos: [], offerPos: 'free', offerStyle: style, offerX: 0.5, offerY: 0.5, offerIn: 'none', offerLoop: 'none', offerOut: 'none', offerFrom: 0, offerTill: 0 };
     drawOfferFx(ctx, W, H, o, 0, Infinity, true);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }, [style, pal, text]);
-  return <canvas ref={ref} width={320} height={180} className="block w-full rounded-md" />;
+  return <canvas ref={ref} width={240} height={96} className="block w-full rounded" />;
 };
 
 // A settings box that opens and closes; when closed it shows a one-line summary.
@@ -588,6 +592,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [offerStyle, setOfferStyle] = useState('classic');
   // which settings box is open (one at a time, so the panel stays short)
   const [openSec, setOpenSec] = useState('text');
+  const [palOpen, setPalOpen] = useState(false);
   const sec = (id: string) => ({ open: openSec === id, onToggle: () => setOpenSec((cur) => (cur === id ? '' : id)) });
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
@@ -1208,14 +1213,24 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             </div>
             <div>
               <span className={label}>Designer palettes</span>
-              <div className="grid grid-cols-2 gap-2">
-                {Object.entries(PALETTES).map(([k, p]) => (
-                  <button key={k} type="button" onClick={() => setTheme(k)} className={`flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs font-semibold ${theme === k ? 'border-slate-800 bg-slate-50 ring-1 ring-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}>
-                    <span className="flex h-7 w-14 shrink-0 overflow-hidden rounded">{[p.c1, p.c2, p.accent].map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</span>
-                    <span className="text-slate-700">{p.name}</span>
-                  </button>
-                ))}
-              </div>
+              {/* dropdown: the chosen palette, opens to the full list */}
+              <button type="button" onClick={() => setPalOpen((x) => !x)} aria-expanded={palOpen} className={`flex w-full items-center gap-2 rounded-lg border bg-white p-1.5 text-left text-sm font-semibold ${palOpen ? 'border-teal-500 ring-2 ring-teal-500/20' : 'border-slate-300 hover:border-teal-400'}`}>
+                {PALETTES[theme]
+                  ? <><span className="flex h-6 w-12 shrink-0 overflow-hidden rounded">{[PALETTES[theme].c1, PALETTES[theme].c2, PALETTES[theme].accent].map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</span><span className="min-w-0 flex-1 truncate text-slate-800">{PALETTES[theme].name}</span></>
+                  : <span className="min-w-0 flex-1 truncate px-1 font-normal text-slate-500">Choose a palette ({Object.keys(PALETTES).length} designs)</span>}
+                <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${palOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {palOpen && (
+                <div className="mt-1 max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+                  {Object.entries(PALETTES).map(([k, p]) => (
+                    <button key={k} type="button" onClick={() => { setTheme(k); setPalOpen(false); }} className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-semibold ${theme === k ? 'bg-teal-50 text-teal-800' : 'text-slate-700 hover:bg-slate-50'}`}>
+                      <span className="flex h-5 w-12 shrink-0 overflow-hidden rounded">{[p.c1, p.c2, p.accent].map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</span>
+                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                      {theme === k && <span className="text-teal-700">✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
               <span className={label}>Your own colours {theme === 'custom' && <span className="font-normal text-teal-700">(in use)</span>}</span>
@@ -1231,11 +1246,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             </div>
             <div>
               <span className={label}>Offer banner design</span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {OFFER_STYLES.map(([k, name]) => (
-                  <button key={k} type="button" onClick={() => setOfferStyle(k)} className={`rounded-lg border p-1 text-xs font-semibold ${offerStyle === k ? 'border-slate-800 ring-1 ring-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}>
+                  <button key={k} type="button" onClick={() => setOfferStyle(k)} className={`min-w-0 rounded-lg border p-0.5 text-[11px] font-semibold leading-tight ${offerStyle === k ? 'border-slate-800 ring-1 ring-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}>
                     <OfferPreview style={k} pal={pal} text={offer.trim() || '₹2 Lakh Off + Free Parking'} />
-                    <span className="mt-1 block text-slate-700">{name}</span>
+                    <span className="mt-0.5 block truncate px-0.5 pb-0.5 text-slate-700">{name}</span>
                   </button>
                 ))}
               </div>
