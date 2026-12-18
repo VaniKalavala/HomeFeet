@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Download, Film, ImagePlus, Mic, Music,
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 
-type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number };
+type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string };
 type Seg = { kind: 'image' | 'video' | 'end'; clip?: Clip; start: number; duration: number; index: number };
 type Format = 'square' | 'portrait' | 'landscape';
 type Corner = 'tl' | 'tr' | 'bl' | 'br';
@@ -155,6 +155,50 @@ const drawCover = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVid
   const x = (W - dw) / 2 + panX * (dw - W) / 2;
   const y = (H - dh) / 2 + panY * (dh - H) / 2;
   ctx.drawImage(el, x, y, dw, dh);
+};
+
+// ---- camera moves on photos (drone / walkthrough feel) ----
+const CAM_MOVES: Array<[string, string, string]> = [
+  ['auto', 'Auto mix', 'A different move for each photo'],
+  ['flyin', 'Drone fly-in', 'Slow push towards the building from above, with a slight turn'],
+  ['reveal', 'Drone reveal', 'Starts close, then pulls back and rises to show the whole site'],
+  ['flyover', 'Fly over', 'Smooth sweep across - good for aerial views and master plans'],
+  ['walk', 'Walk in', 'Moves forward at eye level with a soft step - entrances, lobbies, rooms'],
+  ['look', 'Look around', 'Slow turn left or right - interiors and amenities'],
+  ['gentle', 'Gentle zoom', 'Slight zoom and pan'],
+  ['still', 'No movement', 'The photo stays still']
+];
+const AUTO_ORDER = ['flyin', 'flyover', 'walk', 'reveal', 'look'];
+const CAM_SPEEDS: Array<[number, string]> = [[0.6, 'Slow'], [1, 'Normal'], [1.5, 'Fast']];
+const ease = (p: number) => p * p * (3 - 2 * p);
+type Cam = { zoom: number; panX: number; panY: number; rot: number; dy: number };
+// Where the camera is at progress p (0..1) through a photo. speed scales how far it travels.
+const camAt = (move: string, p: number, index: number, speed: number): Cam => {
+  const m = move === 'auto' ? AUTO_ORDER[index % AUTO_ORDER.length] : move;
+  const e = ease(Math.min(1, Math.max(0, p))), k = speed;
+  const dir = index % 2 ? 1 : -1;
+  switch (m) {
+    case 'flyin': return { zoom: 1.04 + 0.32 * k * e, panX: 0, panY: 0.35 * (1 - e), rot: dir * 0.025 * k * e, dy: 0 };
+    case 'reveal': return { zoom: 1.04 + 0.42 * k * (1 - e), panX: 0, panY: -0.5 + 0.7 * e, rot: dir * 0.02 * k * (1 - e), dy: 0 };
+    case 'flyover': return { zoom: 1.12 + 0.14 * k, panX: dir * (-0.75 + 1.5 * e), panY: 0.25 - 0.5 * e, rot: 0, dy: 0 };
+    case 'walk': return { zoom: 1.06 + 0.3 * k * p, panX: 0, panY: 0, rot: 0, dy: Math.sin(p * Math.PI * 2 * Math.max(2, Math.round(3 * k))) * 0.006 * k };
+    case 'look': return { zoom: 1.22 + 0.06 * k, panX: dir * (-0.7 + 1.4 * e), panY: 0, rot: dir * 0.008 * (e - 0.5), dy: 0 };
+    case 'still': return { zoom: 1, panX: 0, panY: 0, rot: 0, dy: 0 };
+    default: return { zoom: 1.02 + 0.08 * k * (index % 2 ? 1 - p : p), panX: (index % 3 === 0 ? -0.6 : index % 3 === 1 ? 0.6 : 0) * (p - 0.5), panY: 0, rot: 0, dy: 0 };
+  }
+};
+// Draws a photo with a camera: zoom + pan, a small turn (extra zoom keeps the corners
+// covered) and a small up/down step (share of the height).
+const drawCam = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVideoElement, W: number, H: number, c: Cam) => {
+  if (!c.rot && !c.dy) { drawCover(ctx, el, W, H, c.zoom, c.panX, c.panY); return; }
+  const a = Math.abs(c.rot);
+  const cover = Math.cos(a) + Math.sin(a) * Math.max(W / H, H / W) + Math.abs(c.dy) * 2.2;
+  ctx.save();
+  ctx.translate(W / 2, H / 2 + c.dy * H);
+  ctx.rotate(c.rot);
+  ctx.translate(-W / 2, -H / 2);
+  drawCover(ctx, el, W, H, c.zoom * cover, c.panX, c.panY);
+  ctx.restore();
 };
 
 // A logo on the video. x, y = its centre as a share of the width / height, so
@@ -592,6 +636,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [offerStyle, setOfferStyle] = useState('classic');
   // which settings box is open (one at a time, so the panel stays short)
   const [openSec, setOpenSec] = useState('text');
+  const [allMove, setAllMove] = useState('auto'); // camera move for all photos ('mixed' = set per photo)
+  const [camSpeed, setCamSpeed] = useState(1);
   const [palOpen, setPalOpen] = useState(false);
   const sec = (id: string) => ({ open: openSec === id, onToggle: () => setOpenSec((cur) => (cur === id ? '' : id)) });
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
@@ -716,7 +762,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       try {
         if (f.type.startsWith('image/')) {
           const img = new Image(); img.src = url; await img.decode();
-          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10 });
+          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10, move: allMove === 'mixed' ? 'auto' : allMove });
         } else if (f.type.startsWith('video/')) {
           const v = document.createElement('video');
           v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
@@ -733,6 +779,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   };
   const move = (i: number, d: number) => setClips((c) => { const n = [...c]; const j = i + d; if (j < 0 || j >= n.length) return c; [n[i], n[j]] = [n[j], n[i]]; return n; });
   const remove = (i: number) => setClips((c) => { URL.revokeObjectURL(c[i].url); return c.filter((_, k) => k !== i); });
+  const setMove = (i: number, mv: string) => setClips((c) => c.map((x, k) => (k === i ? { ...x, move: mv } : x)));
+  const setAllMoves = (mv: string) => { setAllMove(mv); setClips((c) => c.map((x) => (x.kind === 'image' ? { ...x, move: mv } : x))); };
   const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d } : x)));
 
   const logoOf = (kind: LogoKind) => logos.find((l) => l.kind === kind);
@@ -951,9 +999,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       if (s.kind === 'end') { drawEndCard(ctx, cv.width, cv.height, o); endShown = true; }
       else if (s.clip) {
         const p = local / s.duration;
-        const zoom = s.kind === 'image' ? 1.02 + 0.08 * (s.index % 2 ? 1 - p : p) : 1;
-        const pan = s.kind === 'image' ? (s.index % 3 === 0 ? -0.6 : s.index % 3 === 1 ? 0.6 : 0) * (p - 0.5) : 0;
-        drawCover(ctx, s.clip.el, cv.width, cv.height, zoom, pan, 0);
+        if (s.kind === 'image') drawCam(ctx, s.clip.el, cv.width, cv.height, camAt(s.clip.move || 'auto', p, s.index, camSpeed));
+        else drawCover(ctx, s.clip.el, cv.width, cv.height, 1, 0, 0);
       }
       ctx.restore();
     }
@@ -1110,7 +1157,25 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               </label>
             </div>
-            {clips.length === 0 ? <p className="text-sm text-slate-500">Add project photos, walkthrough clips or drone shots. They play in this order with a smooth fade between them.</p> : (
+            {clips.length === 0 ? <p className="text-sm text-slate-500">Add project photos, walkthrough clips or drone shots. They play in this order with a smooth fade between them. Photos get a camera move - drone fly-in, fly over, walk in and more.</p> : (
+              <>
+              {clips.some((c) => c.kind === 'image') && (
+                <div className="mb-2 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-[1fr_auto]">
+                  <label className="flex min-w-0 items-center gap-2 text-xs font-semibold text-slate-600">
+                    <Film className="h-4 w-4 shrink-0 text-teal-600" /> <span className="shrink-0">Camera move for all photos</span>
+                    <select value={allMove} disabled={busy} onChange={(e) => setAllMoves(e.target.value)} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm font-normal text-slate-800">
+                      {allMove === 'mixed' && <option value="mixed">Set per photo</option>}
+                      {CAM_MOVES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                    Speed
+                    <select value={camSpeed} disabled={busy} onChange={(e) => setCamSpeed(Number(e.target.value))} className="flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm font-normal text-slate-800 sm:flex-none">
+                      {CAM_SPEEDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
               <ul className="space-y-2">
                 {clips.map((c, i) => (
                   <li key={c.id} className="flex items-center gap-3 rounded-lg border border-slate-200 p-2">
@@ -1122,6 +1187,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                         <input type="range" min={1} max={Math.max(1, Math.floor(c.maxDuration))} step={0.5} value={c.duration} disabled={busy} onChange={(e) => setDur(i, Number(e.target.value))} className="w-28 accent-teal-600" />
                         <b>{c.duration}s</b>
                       </label>
+                      {c.kind === 'image' && (
+                        <select value={c.move || 'auto'} disabled={busy} onChange={(e) => { setMove(i, e.target.value); setAllMove('mixed'); }} title={(CAM_MOVES.find(([k]) => k === (c.move || 'auto')) || CAM_MOVES[0])[2]} aria-label="Camera move" className="mt-1 max-w-full rounded border border-slate-300 px-1 py-0.5 text-xs text-slate-700">
+                          {CAM_MOVES.map(([k, n]) => <option key={k} value={k}>🎥 {n}</option>)}
+                        </select>
+                      )}
                     </div>
                     <button type="button" title="Move up" disabled={busy || i === 0} onClick={() => move(i, -1)} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
                     <button type="button" title="Move down" disabled={busy || i === clips.length - 1} onClick={() => move(i, 1)} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
@@ -1129,6 +1199,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                   </li>
                 ))}
               </ul>
+              </>
             )}
             <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={endCard} disabled={busy} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" />
