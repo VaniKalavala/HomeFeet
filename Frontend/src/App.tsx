@@ -133,12 +133,12 @@ const DEFAULT_SEO: SeoConfig = {
 
 const seoByPath: Record<string, SeoConfig> = {
   '/': {
-    title: 'HomeFeet | Verified Marketplace for Apartments, Commercial Space & Buyers',
+    title: 'HomeFeet – Flats, Villas & Plots for Sale | Direct from Owners & Builders, No Brokerage',
     description:
-      'Discover verified owner listings, apartment sales, commercial space, buyer requirements, and builder contacts across Hyderabad, Bengaluru, Mumbai, and India.'
+      'Buy flats, villas, independent houses, plots and commercial space for sale in Hyderabad and across India. Verified listings, contact owners and builders directly – no brokerage.'
   },
   '/properties': {
-    title: 'Verified Apartments, Flats & Commercial Space | HomeFeet',
+    title: 'Flats, Villas, Plots & Homes for Sale – No Brokerage | HomeFeet',
     description:
       'Explore verified apartment sales, sale flats, commercial space, and buyer requirements with map view, filters, and controlled owner contact access.',
     keywords: PROPERTIES_KEYWORDS
@@ -232,10 +232,12 @@ const privateSeoPaths = [
 
 const getSeoConfig = (pathname: string): SeoConfig => {
   if (pathname.startsWith('/property/') || pathname.startsWith('/project/')) {
+    // The full page needs a login; Google reads the public /share/property/<id> page instead.
     return {
       title: 'Property Details | HomeFeet',
       description:
-        'View verified property details, development terms, location, area, road access, and controlled owner contact access on HomeFeet.'
+        'View verified property details, development terms, location, area, road access, and controlled owner contact access on HomeFeet.',
+      noIndex: true
     };
   }
 

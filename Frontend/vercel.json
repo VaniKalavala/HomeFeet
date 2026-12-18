@@ -1,6 +1,18 @@
 {
   "rewrites": [
     {
+      "source": "/sitemap.xml",
+      "destination": "https://homefeet.onrender.com/sitemap.xml"
+    },
+    {
+      "source": "/homes",
+      "destination": "https://homefeet.onrender.com/homes"
+    },
+    {
+      "source": "/homes/:slug",
+      "destination": "https://homefeet.onrender.com/homes/:slug"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://homefeet.onrender.com/api/:path*"
     },

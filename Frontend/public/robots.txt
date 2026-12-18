@@ -8,5 +8,8 @@ Disallow: /interest-shown
 Disallow: /interested-in-your-properties
 Disallow: /user-posted-properties
 Disallow: /compare
+Disallow: /dashboard
+Disallow: /billing
+Disallow: /post-property-summary
 
 Sitemap: https://www.homefeet.in/sitemap.xml

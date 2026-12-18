@@ -290,6 +290,7 @@ app.get('/share/property/:id', async (req, res) => {
       : `${price} | ${plotSize} | ${location || 'Location available'}`;
     const shareUrl = `${frontendOrigin}/share/property/${property._id}`;
     const landmark = property.landmark ? `Near ${property.landmark}` : '';
+    const seo = await require('./lib/seoPages').shareExtras(property, { title, description, imageUrl, price }).catch(() => ({ head: '', body: '', seoTitle: title }));
     const intent = property.listingIntent === 'sell'
       ? 'Sell Plot'
       : property.listingIntent === 'buy'
@@ -302,8 +303,9 @@ app.get('/share/property/:id', async (req, res) => {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(title)}</title>
+    <title>${escapeHtml(seo.seoTitle)}</title>
     <meta name="description" content="${escapeHtml(description)}" />
+    ${seo.head}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="HomeFeet" />
     <meta property="og:title" content="${escapeHtml(title)}" />
@@ -488,12 +490,38 @@ ${fileMatch ? '    <meta property="og:image:width" content="1200" />\n    <meta 
         </div>
       </section>
     </main>
+    ${seo.body}
   </body>
 </html>`);
   } catch (err) {
     console.error('Share preview error:', err);
     res.status(500).send('Unable to create property preview');
   }
+});
+
+// Search-engine pages (www.homefeet.in forwards /homes and /sitemap.xml here).
+const seoSend = (res, html, status = 200) => {
+  res.set('Content-Type', 'text/html; charset=utf-8');
+  res.set('Cache-Control', 'public, max-age=300, s-maxage=600');
+  res.status(status).send(html);
+};
+app.get('/homes', async (_req, res) => {
+  try { seoSend(res, await require('./lib/seoPages').renderHomesIndex()); }
+  catch (err) { console.error('SEO homes error:', err); res.status(500).send('Please try again shortly'); }
+});
+app.get('/homes/:slug', async (req, res) => {
+  try {
+    const seo = require('./lib/seoPages');
+    const html = await seo.renderLanding(req.params.slug);
+    if (html) seoSend(res, html); else seoSend(res, seo.notFoundPage(), 404);
+  } catch (err) { console.error('SEO landing error:', err); res.status(500).send('Please try again shortly'); }
+});
+app.get('/sitemap.xml', async (_req, res) => {
+  try {
+    res.set('Content-Type', 'application/xml; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=1800, s-maxage=3600');
+    res.send(await require('./lib/seoPages').renderSitemap());
+  } catch (err) { console.error('Sitemap error:', err); res.status(500).send('Sitemap unavailable'); }
 });
 
 // Health check endpoint
