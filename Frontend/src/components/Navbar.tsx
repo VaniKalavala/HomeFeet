@@ -296,11 +296,12 @@ const Navbar: React.FC = () => {
             ) : (
               <button
                 type="button"
+                aria-label="Account menu"
                 onClick={() => setMobileOpen((prev) => !prev)}
                 className="inline-flex max-w-24 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-sm font-bold text-slate-800 hover:bg-teal-50 hover:text-teal-700"
               >
                 <User className="h-4 w-4 shrink-0" />
-                <span className="truncate">{userName.split(' ')[0] || 'Account'}</span>
+                <span className="hidden truncate min-[420px]:inline">{userName.split(' ')[0] || 'Account'}</span>
               </button>
             )}
             <button onClick={() => setMobileOpen((prev) => !prev)} className="rounded-lg border border-slate-200 p-2 text-slate-800">

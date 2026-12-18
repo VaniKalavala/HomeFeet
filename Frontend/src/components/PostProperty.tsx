@@ -2838,11 +2838,11 @@ const PostProperty = () => {
           </div>
         </aside>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5 shadow-sm sm:p-6">
       {currentStep === 0 && (
       <>
       {canUseAssistedUpload && (
-        <section className="space-y-4 rounded-lg border border-teal-200 bg-teal-50/60 p-5 shadow-sm sm:p-6">
+        <section className="space-y-4 rounded-lg border border-teal-200 bg-teal-50/60 p-4 shadow-sm sm:p-6">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">Admin-assisted property upload</p>
             <h2 className="mt-1 text-xl font-bold text-slate-900">Owner, mediator, or builder registration</h2>
@@ -2993,14 +2993,14 @@ const PostProperty = () => {
         </section>
       )}
       
-      <section className="space-y-5 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="space-y-5 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-5 flex items-center gap-3">
           <Building2 className="h-6 w-6 text-teal-700" />
           <h2 className="text-xl font-bold text-slate-900">Property Details</h2>
         </div>
         <div className="mb-5">
           <p className="mb-2 text-sm font-semibold text-slate-800">Post Property For *</p>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-2 gap-3">
             {[
               { value: 'buy', label: 'Buy' },
               { value: 'sell', label: 'Sell' },
@@ -3009,7 +3009,7 @@ const PostProperty = () => {
             ].filter((option) => !isBuyerAccount || option.value === 'buy').map((option) => (
               <label
                 key={option.value}
-                className={`flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm font-semibold transition ${
+                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-3 text-sm font-semibold transition sm:gap-3 sm:px-4 ${
                   formData.listingIntent === option.value
                     ? 'border-teal-600 bg-teal-50 text-teal-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300'
@@ -3039,7 +3039,7 @@ const PostProperty = () => {
             ].map((option) => (
               <label
                 key={option.value}
-                className={`flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm font-semibold transition ${
+                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-3 text-sm font-semibold transition sm:gap-3 sm:px-4 ${
                   formData.propertyCategory === option.value
                     ? 'border-teal-600 bg-teal-50 text-teal-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300'
@@ -3068,7 +3068,7 @@ const PostProperty = () => {
         name="developmentType"
         value={formData.developmentType}
         onChange={handleChange}
-        className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+        className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
         required
       >
         <option value="">{formData.listingIntent === 'development' ? 'Select Development Type *' : 'Select Property Type *'}</option>
@@ -3111,7 +3111,7 @@ const PostProperty = () => {
           value={formData.totalArea}
           onChange={handleChange}
           placeholder="Plot Size *"
-          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           type="number"
           min="0"
           step="any"
@@ -3121,7 +3121,7 @@ const PostProperty = () => {
           name="areaUnit"
           onChange={handleChange}
           value={formData.areaUnit}
-          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
         >
           <option value="Sq Yards">Sq Yards</option>
           <option value="Sq Ft">Square Feet</option>
@@ -3143,7 +3143,7 @@ const PostProperty = () => {
               value={formData.northSideLength}
               onChange={handleChange}
               placeholder="North side (ft)"
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="any"
@@ -3153,7 +3153,7 @@ const PostProperty = () => {
               value={formData.southSideLength}
               onChange={handleChange}
               placeholder="South side (ft)"
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="any"
@@ -3163,7 +3163,7 @@ const PostProperty = () => {
               value={formData.eastSideLength}
               onChange={handleChange}
               placeholder="East side (ft)"
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="any"
@@ -3173,7 +3173,7 @@ const PostProperty = () => {
               value={formData.westSideLength}
               onChange={handleChange}
               placeholder="West side (ft)"
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="any"
@@ -3186,7 +3186,7 @@ const PostProperty = () => {
         name="facing"
         onChange={handleChange}
         value={formData.facing}
-        className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+        className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
       >
         <option value="">Plot Facing</option>
         {facings.map(f => <option key={f} value={f}>{f}</option>)}
@@ -3197,7 +3197,7 @@ const PostProperty = () => {
           <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
             <select
               onChange={e => setFormData(prev => ({ ...prev, roadSize: e.target.value }))}
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             >
               <option value="">Road size (ft)</option>
               {roadSizes.map(size => <option key={size} value={size}>{size}</option>)}
@@ -3206,14 +3206,14 @@ const PostProperty = () => {
               name="roadSize"
               value={formData.roadSize}
               onChange={handleChange}
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               placeholder="Or type size (ft)"
             />
             <input
               name="frontageWidth"
               value={formData.frontageWidth}
               onChange={handleChange}
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               placeholder="Frontage (ft)"
               type="number"
               min="0"
@@ -3223,7 +3223,7 @@ const PostProperty = () => {
               name="roadFacingDirection"
               value={formData.roadFacingDirection}
               onChange={handleChange}
-              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 text-sm focus:ring-2 focus:ring-teal-500 sm:p-3 sm:text-base"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               required
             >
               <option value="">Road facing *</option>
@@ -3252,19 +3252,19 @@ const PostProperty = () => {
       )}
 
       {currentStep === 1 && (
-      <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-5 flex items-center gap-3">
           <Building2 className="h-6 w-6 text-teal-700" />
           <h2 className="text-xl font-bold text-slate-900">{isVilla ? 'Villa Details' : 'Apartment Details'}</h2>
         </div>
         {isApartmentOrVilla ? (
-          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-2 items-start gap-3 sm:gap-4">
             <input
               name="projectName"
               value={formData.projectName}
               onChange={handleChange}
               placeholder="Project Name"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="text"
             />
             <input
@@ -3272,20 +3272,20 @@ const PostProperty = () => {
               value={formData.companyName}
               onChange={handleChange}
               placeholder="Company Name"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="text"
             />
             <select
               name="propertyShareOption"
               value={formData.propertyShareOption}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             >
-              <option value="">Property Share Options</option>
+              <option value="">Property share</option>
               <option value="builder">Builder</option>
               <option value="owner">Owner (Land Lord)</option>
             </select>
-            <label className="block rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 md:col-span-2">
+            <label className="block rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 col-span-2">
               <span className="mb-1 flex items-center gap-2 font-semibold text-slate-800">
                 <Image className="h-5 w-5 text-teal-700" />Company Logo
               </span>
@@ -3305,8 +3305,8 @@ const PostProperty = () => {
               name="projectTotalUnits"
               value={formData.projectTotalUnits}
               onChange={handleChange}
-              placeholder="Project Total Units"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="Total units"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="1"
@@ -3315,8 +3315,8 @@ const PostProperty = () => {
               name="floorToFloorHeight"
               value={formData.floorToFloorHeight}
               onChange={handleChange}
-              placeholder="Floor to Floor Height (ft)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="Floor height (ft)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="0.1"
@@ -3325,13 +3325,13 @@ const PostProperty = () => {
               name="flatSize"
               value={formData.flatSize}
               onChange={handleChange}
-              placeholder={isVilla ? 'Villa Built-up Area (Sq Ft)' : 'Flat Size (Sq Ft)'}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder={isVilla ? 'Villa size (sq ft)' : 'Flat size (sq ft)'}
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               type="number"
               min="0"
               step="any"
             />
-            <div className="md:col-span-2">
+            <div className="col-span-2">
               <p className="mb-2 text-sm font-semibold text-slate-700">{isVilla ? 'Villa Facing' : 'Flat Facing'}</p>
               <div className="flex flex-wrap gap-3">
                 {flatFacingOptions.map(f => (
@@ -3350,13 +3350,13 @@ const PostProperty = () => {
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4 md:col-span-2">
+            <div className="col-span-2 grid grid-cols-2 gap-3 sm:gap-4">
               <input
                 name="flatSizeMin"
                 value={formData.flatSizeMin}
                 onChange={handleChange}
-                placeholder={isVilla ? 'Min Villa Area (Sq Ft) - if range' : 'Min Flat Size (Sq Ft) - if range'}
-                className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+                placeholder="Min size (sq ft)"
+                className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
                 type="number"
                 min="0"
                 step="any"
@@ -3365,14 +3365,14 @@ const PostProperty = () => {
                 name="flatSizeMax"
                 value={formData.flatSizeMax}
                 onChange={handleChange}
-                placeholder={isVilla ? 'Max Villa Area (Sq Ft) - if range' : 'Max Flat Size (Sq Ft) - if range'}
-                className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+                placeholder="Max size (sq ft)"
+                className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
                 type="number"
                 min="0"
                 step="any"
               />
             </div>
-            <div className="md:col-span-2">
+            <div className="col-span-2">
               <p className="mb-2 text-sm font-semibold text-slate-700">{isVilla ? 'Bedrooms (BHK)' : 'Bedrooms (BHK) *'}</p>
               <div className="flex flex-wrap gap-3">
                 {bedroomOptions.map(option => (
@@ -3389,7 +3389,7 @@ const PostProperty = () => {
               </div>
             </div>
             {selectedBedroomOptions.length > 1 ? (
-              <div className="md:col-span-2">
+              <div className="col-span-2">
                 <p className="mb-2 text-sm font-semibold text-slate-700">Bathrooms per BHK *</p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {selectedBedroomOptions.map(option => (
@@ -3398,7 +3398,7 @@ const PostProperty = () => {
                       <select
                         value={formData.bhkBathrooms[option] || ''}
                         onChange={(e) => updateBhkBathrooms(option, e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+                        className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
                       >
                         <option value="">Bathrooms</option>
                         {bathroomOptions.map(bOption => <option key={bOption} value={bOption}>{bOption}</option>)}
@@ -3412,7 +3412,7 @@ const PostProperty = () => {
                 name="bathrooms"
                 value={formData.bathrooms}
                 onChange={handleChange}
-                className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+                className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               >
                 <option value="">Bathrooms</option>
                 {bathroomOptions.map(option => <option key={option} value={option}>{option}</option>)}
@@ -3423,7 +3423,7 @@ const PostProperty = () => {
               name="floorNumber"
               value={formData.floorNumber}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               placeholder="Floor No. (e.g. 4)"
               type="number"
               min="0"
@@ -3434,8 +3434,8 @@ const PostProperty = () => {
               name="totalFloors"
               value={formData.totalFloors}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-              placeholder={isVilla ? 'Number of Floors in Villa (e.g. 2)' : 'Total Floors (e.g. 12)'}
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
+              placeholder={isVilla ? 'Villa floors' : 'Total floors'}
               type="number"
               min="0"
               step="1"
@@ -3444,18 +3444,18 @@ const PostProperty = () => {
               name="furnishingStatus"
               value={formData.furnishingStatus}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             >
-              <option value="">Furnishing Status</option>
+              <option value="">Furnishing</option>
               {furnishingOptions.map(option => <option key={option} value={option}>{option}</option>)}
             </select>
             <select
               name="possessionStatus"
               value={formData.possessionStatus}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             >
-              <option value="">Possession Status</option>
+              <option value="">Possession</option>
               {possessionOptions.map(option => <option key={option} value={option}>{option}</option>)}
             </select>
           </div>
@@ -3467,7 +3467,7 @@ const PostProperty = () => {
 
       {currentStep === 2 && (
       <>
-      <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-3 flex items-center justify-between">
           <p className="text-sm font-semibold text-slate-800">Amenities Details</p>
           {formData.selectedAmenities.length > 0 && (
@@ -3530,7 +3530,7 @@ const PostProperty = () => {
         </div>
       </section>
 
-      <section className="space-y-5 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="space-y-5 rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <div className="mb-5 flex items-center gap-3">
         <Ruler className="h-6 w-6 text-teal-700" />
         <h2 className="text-xl font-bold text-slate-900">Commercial Terms</h2>
@@ -3539,7 +3539,7 @@ const PostProperty = () => {
         <select
           value={ratios.includes(formData.developerRatio) ? formData.developerRatio : ''}
           onChange={e => setFormData(prev => ({ ...prev, developerRatio: e.target.value }))}
-          className="w-full min-w-0 rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
         >
           <option value="">Select Development Ratio (Owner : Builder)</option>
           {ratios.map(r => <option key={r} value={r}>{r}</option>)}
@@ -3548,18 +3548,18 @@ const PostProperty = () => {
           name="developerRatio"
           value={formData.developerRatio}
           onChange={handleChange}
-          className="w-full min-w-0 rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           placeholder="Or enter custom ratio"
         />
       </div>
       {formData.listingIntent === 'development' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4">
           <input
             name="goodwill"
             onChange={handleChange}
             value={formData.goodwill}
             placeholder="Goodwill (₹)"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
           />
           <input
@@ -3567,20 +3567,20 @@ const PostProperty = () => {
             onChange={handleChange}
             value={formData.advance}
             placeholder="Advance (₹)"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
           />
         </div>
       )}
       {formData.listingIntent === 'development' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <select
             name="partlySale"
             value={formData.partlySale}
             onChange={handleChange}
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           >
-            <option value="">Partly sale required?</option>
+            <option value="">Partly sale?</option>
             <option value="yes">Yes</option>
             <option value="no">No</option>
           </select>
@@ -3588,7 +3588,7 @@ const PostProperty = () => {
             name="partlySaleUnit"
             value={formData.partlySaleUnit}
             onChange={handleChange}
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           >
             <option value="Square Yard">Square Yard</option>
             <option value="Square Feet">Square Feet</option>
@@ -3598,8 +3598,8 @@ const PostProperty = () => {
             name="partlySaleValue"
             value={formData.partlySaleValue}
             onChange={handleChange}
-            placeholder="Partly sale value"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Partly sale area"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
             min="0"
             step="any"
@@ -3608,19 +3608,19 @@ const PostProperty = () => {
             name="partlySalePrice"
             value={formData.partlySalePrice}
             onChange={handleChange}
-            placeholder="Expected sale price"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Expected price"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           />
         </div>
       )}
       {formData.listingIntent === 'lease' && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4">
           <input
             name="rentPerSqFt"
             onChange={handleChange}
             value={formData.rentPerSqFt}
-            placeholder="Rent per Sq Ft per Month (Rs) *"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Rent/sq ft/month *"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
             min="0"
             step="any"
@@ -3630,8 +3630,8 @@ const PostProperty = () => {
             name="leaseDurationYears"
             onChange={handleChange}
             value={formData.leaseDurationYears}
-            placeholder="Lease Duration (Years)"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Lease (years)"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
             min="0"
             step="any"
@@ -3640,8 +3640,8 @@ const PostProperty = () => {
             name="securityDeposit"
             onChange={handleChange}
             value={formData.securityDeposit}
-            placeholder="Security Deposit (Rs)"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Deposit (Rs)"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
             min="0"
             step="any"
@@ -3650,8 +3650,8 @@ const PostProperty = () => {
             name="depositDuration"
             onChange={handleChange}
             value={formData.depositDuration}
-            placeholder="Deposit Duration - e.g. 6 months rent"
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            placeholder="Deposit (months)"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="text"
           />
         </div>
@@ -3664,7 +3664,7 @@ const PostProperty = () => {
             onChange={handleChange}
             value={formData.squareFeetPrice}
             placeholder={formData.listingIntent === 'buy' ? 'Budget per Sq Ft (Rs) *' : 'Square Feet Price (Rs) *'}
-            className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+            className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             type="number"
             min="0"
             step="any"
@@ -3676,8 +3676,8 @@ const PostProperty = () => {
                 name="totalBudget"
                 onChange={handleChange}
                 value={formData.totalBudget}
-                placeholder={formData.listingIntent === 'buy' ? 'Total Budget — e.g. 72 Lakhs or 7200000' : 'Expected Price — e.g. 72 Lakhs or 7200000'}
-                className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+                placeholder={formData.listingIntent === 'buy' ? 'Total budget, e.g. 72 L' : 'Expected price, e.g. 72 L'}
+                className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
                 type="text"
               />
               <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50">
@@ -3705,16 +3705,16 @@ const PostProperty = () => {
           name="amenitiesChargeExtra"
           onChange={handleChange}
           value={formData.amenitiesChargeExtra}
-          placeholder="Amenities Charge Extra — e.g. ₹50,000 or 2500/month (optional)"
-          className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          placeholder="Amenities charge extra (optional)"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           type="text"
         />
         <input
           name="priceRange"
           onChange={handleChange}
           value={formData.priceRange}
-          placeholder="Price Range — e.g. 50 Lakhs to 1.2 Crore (optional)"
-          className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+          placeholder="Price range, e.g. 50 L to 1.2 Cr (optional)"
+          className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
           type="text"
         />
         </>
@@ -3743,7 +3743,7 @@ const PostProperty = () => {
       )}
 
       {currentStep === 3 && (
-      <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-5 flex items-center gap-3">
           <Upload className="h-6 w-6 text-teal-700" />
           <h2 className="text-xl font-bold text-slate-900">Media Uploads</h2>
@@ -3907,7 +3907,7 @@ const PostProperty = () => {
                   ))}
                 </select>
                 {/* Every box has a label, so a filled-in value still says what it is. */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-2 gap-3">
                   <label className="block text-xs font-semibold text-slate-600">
                     {isApartment ? 'Flat Size (Sq Ft, built-up)' : isVilla ? 'Villa Built-up Size (Sq Ft)' : 'Unit Size (Sq Ft)'}
                     <input
@@ -4065,7 +4065,7 @@ const PostProperty = () => {
             {formData.propertyForm && <p className="mt-2 text-sm font-semibold text-teal-700">Selected: {formData.propertyForm.name}</p>}
           </label>
         </div>
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
           <div>
             <label className="mb-2 block text-sm font-semibold text-slate-800">Possession Date</label>
             <input
@@ -4073,7 +4073,7 @@ const PostProperty = () => {
               value={formData.possessionDate}
               onChange={handleChange}
               type="date"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             />
           </div>
           <div>
@@ -4084,18 +4084,18 @@ const PostProperty = () => {
               onChange={handleChange}
               type="text"
               placeholder="RERA registration ID (if applicable)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             />
           </div>
-          <div>
+          <div className="col-span-2 sm:col-span-1">
             <label className="mb-2 block text-sm font-semibold text-slate-800">Permission No.</label>
             <input
               name="permissionNo"
               value={formData.permissionNo}
               onChange={handleChange}
               type="text"
-              placeholder="Layout/building permission number (if applicable)"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="Permission number (if any)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             />
           </div>
         </div>
@@ -4108,7 +4108,7 @@ const PostProperty = () => {
               onChange={handleChange}
               placeholder="e.g. Close to metro, schools, hospitals, IT parks"
               rows={3}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             />
           </div>
           <div>
@@ -4119,7 +4119,7 @@ const PostProperty = () => {
               onChange={handleChange}
               placeholder="e.g. Clubhouse, swimming pool, gated community, power backup"
               rows={3}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
             />
           </div>
         </div>
@@ -4127,21 +4127,21 @@ const PostProperty = () => {
       )}
 
       {currentStep === 4 && (
-      <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <div className="mb-5 flex items-center gap-3">
         <MapPin className="h-6 w-6 text-teal-700" />
         <h2 className="text-xl font-bold text-slate-900">Location Details</h2>
       </div>
 
       <div className="space-y-4">
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">State *</label>
             <select
               name="state"
               value={formData.state}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               required
             >
               {states.map(state => (
@@ -4155,7 +4155,7 @@ const PostProperty = () => {
               name="city"
               value={formData.city}
               onChange={handleChange}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               required
             >
               {cities.map(city => (
@@ -4237,15 +4237,15 @@ const PostProperty = () => {
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Pincode</label>
             <input
               name="pincode"
               value={formData.pincode}
               onChange={(e) => setFormData(prev => ({ ...prev, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
-              placeholder="Pincode auto-fills from locality when available"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
+              placeholder="Auto-fills"
             />
           </div>
 
@@ -4255,8 +4255,8 @@ const PostProperty = () => {
               name="landmark"
               value={formData.landmark}
               onChange={handleChange}
-              placeholder="e.g., Near Metro Station, Main Road"
-              className="w-full rounded-lg border border-slate-300 p-3 focus:ring-2 focus:ring-teal-500"
+              placeholder="e.g. Near Metro"
+              className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
               required
             />
           </div>
@@ -4444,7 +4444,7 @@ const PostProperty = () => {
           <button
             type="button"
             onClick={() => setCurrentStep((step) => step - 1)}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 px-8 py-4 font-semibold text-slate-700 hover:bg-slate-50"
+            className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 px-5 py-4 font-semibold text-slate-700 hover:bg-slate-50 sm:w-full sm:shrink sm:px-8"
           >
             Back
           </button>
@@ -4462,7 +4462,7 @@ const PostProperty = () => {
           <button
             key="wizard-submit-button"
             type="submit"
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0AA6A6] px-8 py-4 font-semibold text-white shadow-lg hover:bg-[#088f8f] disabled:cursor-not-allowed disabled:bg-gray-400"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0AA6A6] px-4 py-4 font-semibold text-white shadow-lg hover:bg-[#088f8f] disabled:cursor-not-allowed sm:px-8 disabled:bg-gray-400"
             disabled={isSubmitting}
           >
             <ShieldCheck className="h-5 w-5" />
