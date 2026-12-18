@@ -17,10 +17,60 @@ const SIZES: Record<Format, [number, number, string]> = {
   portrait: [1080, 1920, 'Vertical 9:16 (Reels, Stories, WhatsApp Status)'],
   landscape: [1920, 1080, 'Wide 16:9 (YouTube)']
 };
-const THEMES: Record<string, [string, string, string]> = {
-  teal: ['#0d9488', '#0e7490', 'Teal'], gold: ['#b45309', '#d97706', 'Gold'], red: ['#be123c', '#e11d48', 'Red'],
-  blue: ['#1d4ed8', '#0369a1', 'Blue'], dark: ['#0f172a', '#334155', 'Dark']
+// c1 → c2 is the gradient of the bars and boxes; accent is the highlight
+// colour used by the ribbon, tag, star burst, labels and the end-card phone.
+type Pal = { name: string; c1: string; c2: string; accent: string };
+const COLOURS: Record<string, Pal> = {
+  teal: { name: 'Teal', c1: '#0d9488', c2: '#0e7490', accent: '#facc15' },
+  emerald: { name: 'Emerald', c1: '#047857', c2: '#059669', accent: '#fbbf24' },
+  green: { name: 'Green', c1: '#15803d', c2: '#65a30d', accent: '#fde047' },
+  cyan: { name: 'Cyan', c1: '#0e7490', c2: '#06b6d4', accent: '#fef08a' },
+  blue: { name: 'Blue', c1: '#1d4ed8', c2: '#0369a1', accent: '#facc15' },
+  navy: { name: 'Navy', c1: '#172554', c2: '#1e3a8a', accent: '#fbbf24' },
+  indigo: { name: 'Indigo', c1: '#3730a3', c2: '#4f46e5', accent: '#f9a8d4' },
+  purple: { name: 'Purple', c1: '#6d28d9', c2: '#7c3aed', accent: '#fde047' },
+  magenta: { name: 'Pink', c1: '#be185d', c2: '#db2777', accent: '#fde68a' },
+  red: { name: 'Red', c1: '#be123c', c2: '#e11d48', accent: '#facc15' },
+  maroon: { name: 'Maroon', c1: '#7f1d1d', c2: '#991b1b', accent: '#fbbf24' },
+  orange: { name: 'Orange', c1: '#c2410c', c2: '#ea580c', accent: '#fef3c7' },
+  gold: { name: 'Gold', c1: '#b45309', c2: '#d97706', accent: '#111827' },
+  brown: { name: 'Brown', c1: '#78350f', c2: '#92400e', accent: '#fde68a' },
+  slate: { name: 'Grey', c1: '#334155', c2: '#64748b', accent: '#38bdf8' },
+  dark: { name: 'Dark', c1: '#0f172a', c2: '#334155', accent: '#f59e0b' },
+  black: { name: 'Black', c1: '#000000', c2: '#1f2937', accent: '#ffffff' }
 };
+const PALETTES: Record<string, Pal> = {
+  luxury: { name: 'Luxury Black & Gold', c1: '#0b0b0b', c2: '#2a2a2a', accent: '#d4af37' },
+  royal: { name: 'Royal Purple & Gold', c1: '#3b0764', c2: '#6b21a8', accent: '#fbbf24' },
+  sunset: { name: 'Sunset Glow', c1: '#e11d48', c2: '#f97316', accent: '#fde047' },
+  ocean: { name: 'Ocean Breeze', c1: '#0369a1', c2: '#14b8a6', accent: '#fef9c3' },
+  mint: { name: 'Fresh Mint', c1: '#065f46', c2: '#10b981', accent: '#ffffff' },
+  festive: { name: 'Festive Diwali', c1: '#7c2d12', c2: '#ea580c', accent: '#facc15' },
+  rose: { name: 'Wedding Rose', c1: '#9f1239', c2: '#ec4899', accent: '#fff1f2' },
+  terracotta: { name: 'Earthy Terracotta', c1: '#7c2d12', c2: '#b45309', accent: '#fef3c7' },
+  corporate: { name: 'Corporate Navy & Sky', c1: '#0f172a', c2: '#1e40af', accent: '#38bdf8' },
+  nature: { name: 'Nature Green & Sand', c1: '#14532d', c2: '#4d7c0f', accent: '#fde68a' },
+  berry: { name: 'Berry Punch', c1: '#701a75', c2: '#db2777', accent: '#fde047' },
+  neon: { name: 'Midnight Neon', c1: '#020617', c2: '#1e1b4b', accent: '#22d3ee' },
+  sky: { name: 'Blue Sky & Sun', c1: '#0284c7', c2: '#38bdf8', accent: '#facc15' },
+  peach: { name: 'Soft Peach', c1: '#fed7aa', c2: '#fecdd3', accent: '#9a3412' },
+  ivory: { name: 'Ivory & Brown', c1: '#fefce8', c2: '#fde68a', accent: '#78350f' },
+  coffee: { name: 'Coffee & Cream', c1: '#3f2a1d', c2: '#6f4e37', accent: '#f5deb3' }
+};
+const palOf = (key: string, custom: Pal): Pal => (key === 'custom' ? custom : COLOURS[key] || PALETTES[key] || COLOURS.teal);
+const lum = (hex: string) => {
+  const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16) || 0;
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+};
+// white text on dark colours, near-black text on light ones
+const inkOn = (...hex: string[]) => (hex.reduce((s, h) => s + lum(h), 0) / hex.length > 0.35 ? '#111827' : '#ffffff');
+const adFont = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
+
+const OFFER_STYLES: Array<[string, string]> = [
+  ['classic', 'Classic box'], ['strip', 'Full-width strip'], ['ribbon', 'Ribbon'], ['tag', 'Price tag'],
+  ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow']
+];
 const XFADE = 0.6;
 const MAX_CLIPS = 20;
 
@@ -79,7 +129,10 @@ const drawCover = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVid
 // it can sit anywhere (drag it on the preview) and keeps its place in any size.
 type LogoKind = 'company' | 'project';
 type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean };
-type Overlay = { title: string; company: string; offer: string; phone: string; theme: string; logos: LogoItem[]; offerPos: 'top' | 'bottom' };
+type Overlay = { title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
+  // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
+  offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number };
+type OfferPos = 'top' | 'bottom' | 'free';
 
 const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
   const m = Math.min(W, H); const size = m * l.size;
@@ -105,13 +158,258 @@ const drawLogo = (ctx: CanvasRenderingContext2D, l: LogoItem, W: number, H: numb
   ctx.drawImage(l.img, b.x, b.y, b.w, b.h);
 };
 
-const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number) => {
-  const [c1, c2] = THEMES[o.theme] || THEMES.teal;
+// Offer banner designs. layoutOffer measures the banner; drawOffer paints it
+// with its top-left corner at (x, y); offerFx then animates it.
+type OfferLayout = { lines: string[]; w: number; h: number; fs: number; lh: number };
+const layoutOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay): OfferLayout | null => {
+  const text = o.offer.trim();
+  if (!text) return null;
+  const m = Math.min(W, H), pad = m * 0.035;
+  const widest = (lines: string[]) => Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+  if (o.offerStyle === 'burst') {
+    // shrink the letters until the whole offer fits in 5 lines
+    let fs = m * 0.044, lines: string[] = [];
+    for (; fs > m * 0.026; fs *= 0.92) {
+      ctx.font = adFont(fs, 900);
+      lines = wrap(ctx, text, fs * 6, 99);
+      if (lines.length <= 5) break;
+    }
+    lines = lines.slice(0, 5);
+    const lh = fs * 1.18;
+    const d = Math.min(m * 0.52, Math.max(m * 0.28, Math.hypot(widest(lines), lines.length * lh) * 1.12));
+    return { lines, w: d, h: d, fs, lh };
+  }
+  const fs = m * 0.05, lh = m * 0.062;
+  ctx.font = adFont(fs);
+  const lines = wrap(ctx, text, o.offerStyle === 'strip' ? W - pad * 4 : W * 0.8, 2);
+  const tw = widest(lines);
+  const extra: Record<string, number> = { ribbon: m * 0.12, tag: m * 0.15, glass: m * 0.11 };
+  const w = o.offerStyle === 'strip' ? W : Math.min(W - pad * 2 - (o.offerStyle === 'ribbon' ? m * 0.08 : 0), tw + (extra[o.offerStyle] ?? m * 0.08));
+  const h = lines.length * lh + m * 0.04 + (o.offerStyle === 'card' ? m * 0.03 : 0) + (o.offerStyle === 'strip' ? m * 0.02 : 0);
+  return { lines, w, h, fs, lh };
+};
+
+// Paints the banner, still, with its top-left corner at (x, y). chars >= 0
+// shows only that many letters (typewriter effect).
+const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, L: OfferLayout, x: number, y: number, chars = -1) => {
+  const { c1, c2, accent } = o.pal;
+  const m = Math.min(W, H);
+  const { w, h, lines, fs, lh } = L;
+  const ink = inkOn(c1, c2), accInk = inkOn(accent);
+  const grad = () => { const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, c1); g.addColorStop(1, c2); return g; };
+  const text = (cx: number, cy: number, color: string, weight = 800) => {
+    ctx.font = adFont(fs, weight); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+    let left = chars < 0 ? Infinity : chars;
+    lines.forEach((l, k) => {
+      const ly = cy + (k - (lines.length - 1) / 2) * lh;
+      if (left >= l.length) { ctx.fillText(l, cx, ly); left -= l.length + 1; return; }
+      if (left > 0) { ctx.textAlign = 'left'; ctx.fillText(l.slice(0, left), cx - ctx.measureText(l).width / 2, ly); ctx.textAlign = 'center'; }
+      left = 0;
+    });
+  };
+  const shadow = (on: boolean) => { ctx.shadowColor = on ? 'rgba(0,0,0,.4)' : 'transparent'; ctx.shadowBlur = on ? m * 0.025 : 0; ctx.shadowOffsetY = on ? m * 0.006 : 0; };
+  const st = o.offerStyle;
+
+  ctx.save();
+  if (st === 'burst') { const cx = x + w / 2, cy = y + h / 2; ctx.translate(cx, cy); ctx.rotate(-0.12); ctx.translate(-cx, -cy); }
+
+  if (st === 'strip') {
+    ctx.globalAlpha = 0.94; ctx.fillStyle = grad(); ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 1; ctx.fillStyle = accent;
+    ctx.fillRect(x, y, w, m * 0.008); ctx.fillRect(x, y + h - m * 0.008, w, m * 0.008);
+    text(x + w / 2, y + h / 2, ink);
+  } else if (st === 'ribbon') {
+    // classic banner ribbon: two notched tails tucked behind the band, with a
+    // darker fold where each tail meets it
+    const tail = m * 0.07, drop = h * 0.28, fold = m * 0.03;
+    [-1, 1].forEach((side) => {
+      const inner = side < 0 ? x + fold : x + w - fold, outer = side < 0 ? x - tail : x + w + tail;
+      ctx.beginPath(); ctx.moveTo(inner, y + drop); ctx.lineTo(outer, y + drop); ctx.lineTo(outer + side * -tail * 0.35, y + drop + h / 2); ctx.lineTo(outer, y + drop + h); ctx.lineTo(inner, y + drop + h); ctx.closePath();
+      ctx.fillStyle = accent; ctx.fill(); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fill();
+      const edge = side < 0 ? x : x + w;
+      ctx.beginPath(); ctx.moveTo(edge, y + h); ctx.lineTo(edge + side * -fold, y + h); ctx.lineTo(edge + side * -fold, y + h + drop); ctx.closePath();
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill();
+    });
+    shadow(true); ctx.fillStyle = accent; ctx.fillRect(x, y, w, h); shadow(false);
+    ctx.setLineDash([m * 0.012, m * 0.008]); ctx.lineWidth = m * 0.003; ctx.strokeStyle = accInk; ctx.globalAlpha = 0.5;
+    ctx.beginPath(); ctx.moveTo(x + m * 0.015, y + m * 0.012); ctx.lineTo(x + w - m * 0.015, y + m * 0.012); ctx.moveTo(x + m * 0.015, y + h - m * 0.012); ctx.lineTo(x + w - m * 0.015, y + h - m * 0.012); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    text(x + w / 2, y + h / 2, accInk, 900);
+  } else if (st === 'tag') {
+    const tip = h * 0.45;
+    shadow(true);
+    ctx.beginPath(); ctx.moveTo(x, y + h / 2); ctx.lineTo(x + tip, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h); ctx.lineTo(x + tip, y + h); ctx.closePath();
+    ctx.lineJoin = 'round'; ctx.lineWidth = m * 0.012; ctx.strokeStyle = accent; ctx.fillStyle = accent; ctx.fill(); ctx.stroke(); shadow(false);
+    ctx.beginPath(); ctx.arc(x + tip * 0.75, y + h / 2, m * 0.013, 0, Math.PI * 2); ctx.fillStyle = c1; ctx.fill();
+    ctx.lineWidth = m * 0.004; ctx.strokeStyle = '#fff'; ctx.stroke();
+    text(x + tip + (w - tip) / 2, y + h / 2, accInk, 900);
+  } else if (st === 'burst') {
+    const cx = x + w / 2, cy = y + h / 2, R = w / 2, spikes = 26;
+    shadow(true);
+    ctx.beginPath();
+    for (let k = 0; k < spikes * 2; k++) { const r = k % 2 ? R * 0.86 : R; const a = (k / (spikes * 2)) * Math.PI * 2; ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+    ctx.closePath(); ctx.fillStyle = accent; ctx.fill(); shadow(false);
+    ctx.setLineDash([m * 0.01, m * 0.007]); ctx.lineWidth = m * 0.004; ctx.strokeStyle = accInk; ctx.globalAlpha = 0.45;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    text(cx, cy, accInk, 900);
+  } else if (st === 'card') {
+    const tabH = m * 0.05, top = y + tabH * 0.6;
+    shadow(true); roundRect(ctx, x, top, w, h - tabH * 0.6, m * 0.022); ctx.fillStyle = 'rgba(255,255,255,.97)'; ctx.fill(); shadow(false);
+    ctx.font = adFont(m * 0.027, 900);
+    const label = 'SPECIAL OFFER', tw = ctx.measureText(label).width + m * 0.05;
+    roundRect(ctx, x + m * 0.03, y, tw, tabH, tabH / 2); ctx.fillStyle = accent; ctx.fill();
+    ctx.fillStyle = accInk; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x + m * 0.03 + tw / 2, y + tabH / 2);
+    text(x + w / 2, top + (h - tabH * 0.6) / 2 + m * 0.008, inkOn(c1) === '#ffffff' ? c1 : '#111827', 900);
+  } else if (st === 'glass') {
+    roundRect(ctx, x, y, w, h, m * 0.02); ctx.fillStyle = 'rgba(15,23,42,.62)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = m * 0.003; ctx.stroke();
+    ctx.save(); roundRect(ctx, x, y, w, h, m * 0.02); ctx.clip(); ctx.fillStyle = accent; ctx.fillRect(x, y, m * 0.018, h); ctx.restore();
+    text(x + w / 2 + m * 0.009, y + h / 2, '#ffffff');
+  } else if (st === 'neon') {
+    roundRect(ctx, x, y, w, h, m * 0.025); ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill();
+    ctx.shadowColor = accent; ctx.shadowBlur = m * 0.035; ctx.strokeStyle = accent; ctx.lineWidth = m * 0.006; ctx.stroke(); ctx.stroke();
+    ctx.shadowBlur = m * 0.02; text(x + w / 2, y + h / 2, '#ffffff'); ctx.shadowBlur = 0;
+  } else {
+    roundRect(ctx, x, y, w, h, m * 0.025); ctx.fillStyle = grad(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = m * 0.004; ctx.stroke();
+    text(x + w / 2, y + h / 2, ink);
+  }
+  ctx.restore();
+};
+
+// ---- offer effects ----
+const FX_IN: Array<[string, string]> = [
+  ['slide', 'Slide in'], ['fade', 'Dissolve'], ['flash', 'Flash'], ['zoom', 'Zoom in'], ['pop', 'Bounce pop'], ['drop', 'Drop & bounce'],
+  ['left', 'From left'], ['right', 'From right'], ['spin', 'Spin in'], ['wipe', 'Wipe'], ['type', 'Typewriter'], ['none', 'No effect']
+];
+const FX_LOOP: Array<[string, string]> = [['none', 'Stay still'], ['pulse', 'Pulse'], ['shine', 'Shine sweep'], ['blink', 'Blink'], ['shake', 'Shake'], ['float', 'Float']];
+const FX_OUT: Array<[string, string]> = [['none', 'Stay till end'], ['fade', 'Dissolve out'], ['flash', 'Flash out'], ['zoom', 'Zoom out'], ['shrink', 'Shrink away'], ['slide', 'Slide out']];
+const FX_IN_SECS = 0.8, FX_OUT_SECS = 0.6;
+const easeOut = (p: number) => 1 - (1 - p) ** 3;
+const backOut = (p: number) => { const c = 1.9; return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2; };
+const bounceOut = (p: number) => {
+  if (p < 1 / 2.75) return 7.5625 * p * p;
+  if (p < 2 / 2.75) { p -= 1.5 / 2.75; return 7.5625 * p * p + 0.75; }
+  if (p < 2.5 / 2.75) { p -= 2.25 / 2.75; return 7.5625 * p * p + 0.9375; }
+  p -= 2.625 / 2.75; return 7.5625 * p * p + 0.984375;
+};
+
+// Where the offer banner sits (top-left corner) for its position setting.
+const offerRect = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay) => {
+  const L = layoutOffer(ctx, W, H, o);
+  if (!L) return null;
+  const m = Math.min(W, H), pad = m * 0.035;
+  const bottom = o.phone.trim() ? H - m * 0.11 : H;
+  const burst = o.offerStyle === 'burst';
+  const side = o.offerStyle === 'ribbon' ? m * 0.07 : 0; // ribbon tails stick out
+  if (o.offerPos === 'free') {
+    const x = Math.min(W - L.w - side, Math.max(side, o.offerX * W - L.w / 2));
+    const y = Math.min(H - L.h, Math.max(0, o.offerY * H - L.h / 2));
+    return { L, x, y };
+  }
+  // keep the top banner below any logo placed near the top
+  const logoBottom = Math.max(0, ...o.logos.map((l) => logoBox(l, W, H)).filter((b) => b.y < H * 0.3 && (!burst || b.x + b.w > W - pad - L.w)).map((b) => b.y + b.h + m * 0.012));
+  const y = o.offerPos === 'top' ? Math.max(pad, logoBottom + pad * 0.6) : bottom - pad - L.h;
+  const x = burst ? W - pad - L.w : (W - L.w) / 2;
+  return { L, x, y };
+};
+
+let fxCanvas: HTMLCanvasElement | null = null;
+// Draws the offer at video time t with its effects: the banner is painted on
+// a small canvas of its own, then moved / scaled / faded / wiped onto the frame.
+const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number, tEnd: number, still: boolean) => {
+  const r = offerRect(ctx, W, H, o);
+  if (!r) return;
+  const { L, x, y } = r;
+  const m = Math.min(W, H);
+  const from = Math.max(0, o.offerFrom);
+  const till = o.offerTill > 0 ? Math.min(tEnd, from + o.offerTill) : tEnd;
+  if (!still && (t < from || t > till)) return;
+  const local = still ? 99 : t - from;
+  const left = still ? 99 : till - t;
+  const totalChars = L.lines.join(' ').length;
+  const typeSecs = Math.max(FX_IN_SECS, totalChars * 0.06);
+  const inSecs = o.offerIn === 'type' ? typeSecs : FX_IN_SECS;
+  const p = Math.min(1, local / inSecs), e = easeOut(p);
+  const q = o.offerOut !== 'none' ? Math.min(1, Math.max(0, 1 - left / FX_OUT_SECS)) : 0;
+  const cx = x + L.w / 2, cy = y + L.h / 2;
+  const fromTop = cy < H / 2;
+  let alpha = 1, dx = 0, dy = 0, scale = 1, rot = 0, wipe = 1, flash = 0, screenFlash = 0, shine = -1, chars = -1;
+
+  switch (o.offerIn) {
+    case 'slide': dy = (1 - e) * (fromTop ? -(y + L.h + m * 0.05) : H - y); alpha = Math.min(1, p * 2); break;
+    case 'fade': alpha = p; break;
+    case 'flash': flash = 1 - p; screenFlash = p < 0.35 ? 0.7 * (1 - p / 0.35) : 0; alpha = Math.min(1, p * 5); break;
+    case 'zoom': scale = 0.2 + 0.8 * e; alpha = e; break;
+    case 'pop': scale = Math.max(0, backOut(p)); alpha = Math.min(1, p * 4); break;
+    case 'drop': dy = -(1 - bounceOut(p)) * (y + L.h + m * 0.05); break;
+    case 'left': dx = -(1 - e) * (x + L.w + m * 0.08); break;
+    case 'right': dx = (1 - e) * (W - x + m * 0.08); break;
+    case 'spin': rot = -(1 - e) * Math.PI * 2; scale = 0.1 + 0.9 * e; alpha = e; break;
+    case 'wipe': wipe = e; break;
+    case 'type': chars = p >= 1 ? -1 : Math.floor(p * totalChars); break;
+    default: break;
+  }
+  // while on screen (after it has come in)
+  const on = local - inSecs;
+  if (on > 0 && q === 0) {
+    switch (o.offerLoop) {
+      case 'pulse': scale *= 1 + 0.045 * Math.sin(on * Math.PI * 2 * 0.9); break;
+      case 'blink': alpha *= on % 1.2 < 0.9 ? 1 : 0.25; break;
+      case 'shake': { const k = on % 2.2; if (k < 0.5) rot += 0.07 * Math.sin(k * 45) * (1 - k / 0.5); break; }
+      case 'float': dy += Math.sin(on * Math.PI * 2 * 0.5) * m * 0.012; break;
+      case 'shine': { const k = on % 2.4; if (k < 0.9) shine = k / 0.9; break; }
+      default: break;
+    }
+  }
+  // going out
+  if (q > 0) {
+    switch (o.offerOut) {
+      case 'fade': alpha *= 1 - q; break;
+      case 'flash': flash = Math.max(flash, Math.min(1, q * 2)); alpha *= q < 0.5 ? 1 : (1 - q) * 2; screenFlash = Math.max(screenFlash, 0.6 * Math.sin(q * Math.PI)); break;
+      case 'zoom': scale *= 1 + q * 0.8; alpha *= 1 - q; break;
+      case 'shrink': scale *= Math.max(0, 1 - easeOut(q)); break;
+      case 'slide': dy += q * q * (fromTop ? -(y + L.h + m * 0.05) : H - y); break;
+      default: break;
+    }
+  }
+  if (alpha <= 0.001 || scale <= 0.001) return;
+
+  // paint the banner on its own canvas (room for shadows, tails and the tilt)
+  const marg = Math.round(m * 0.1);
+  const ow = Math.ceil(L.w + marg * 2), oh = Math.ceil(L.h + marg * 2);
+  if (!fxCanvas) fxCanvas = document.createElement('canvas');
+  if (fxCanvas.width !== ow || fxCanvas.height !== oh) { fxCanvas.width = ow; fxCanvas.height = oh; } else fxCanvas.getContext('2d')!.clearRect(0, 0, ow, oh);
+  const fc = fxCanvas.getContext('2d')!;
+  fc.save();
+  drawOffer(fc, W, H, o, L, marg, marg, chars);
+  fc.restore();
+  fc.save();
+  fc.globalCompositeOperation = 'source-atop';
+  if (shine >= 0) {
+    const sx = -ow * 0.3 + shine * ow * 1.6;
+    const g = fc.createLinearGradient(sx - m * 0.12, 0, sx + m * 0.12, oh);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,.65)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    fc.fillStyle = g; fc.fillRect(0, 0, ow, oh);
+  }
+  if (flash > 0) { fc.fillStyle = `rgba(255,255,255,${flash})`; fc.fillRect(0, 0, ow, oh); }
+  fc.restore();
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.translate(cx + dx, cy + dy); ctx.rotate(rot); ctx.scale(scale, scale);
+  if (wipe < 1) { ctx.beginPath(); ctx.rect(-ow / 2, -oh / 2, ow * wipe, oh); ctx.clip(); }
+  ctx.drawImage(fxCanvas, -ow / 2, -oh / 2);
+  ctx.restore();
+  if (screenFlash > 0) { ctx.save(); ctx.fillStyle = `rgba(255,255,255,${screenFlash})`; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+};
+
+const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay, t: number, tEnd = Infinity, still = false) => {
+  const { c1, c2 } = o.pal;
   const m = Math.min(W, H);
   const pad = m * 0.035;
-  const font = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
+  const font = adFont;
   const grad = (y0: number, y1: number) => { const g = ctx.createLinearGradient(0, y0, W, y1); g.addColorStop(0, c1); g.addColorStop(1, c2); return g; };
-  const ease = Math.min(1, Math.max(0, t / 0.6));
 
   // phone bar at the bottom
   let bottom = H;
@@ -119,19 +417,23 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     const bh = m * 0.11;
     ctx.fillStyle = grad(H - bh, H);
     ctx.fillRect(0, H - bh, W, bh);
-    ctx.fillStyle = '#fff'; ctx.font = font(m * 0.055); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = inkOn(c1, c2); ctx.font = font(m * 0.055); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(`📞 Call ${o.phone.trim()}`, W / 2, H - bh / 2);
     bottom = H - bh;
   }
+  const L = layoutOffer(ctx, W, H, o);
+  const burst = L && o.offerStyle === 'burst';
   // project name (large) and "by company" (small) above the phone bar
   if (o.title.trim() || o.company.trim()) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.font = font(m * 0.06);
-    const lines = o.title.trim() ? wrap(ctx, o.title.trim(), W - pad * 2, 2) : [];
+    // a star burst at the bottom sits to the right of the name
+    const maxW = W - pad * 2 - (burst && o.offerPos === 'bottom' ? L.w + pad : 0);
+    const lines = o.title.trim() ? wrap(ctx, o.title.trim(), maxW, 2) : [];
     const lh = m * 0.07;
     const companyH = o.company.trim() ? m * 0.05 : 0;
     let y = bottom - pad - companyH - Math.max(0, lines.length - 1) * lh;
-    if (o.offerPos === 'bottom' && o.offer.trim()) y -= m * 0.16;
+    if (o.offerPos === 'bottom' && L && !burst) y -= L.h + pad * 0.9;
     ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = m * 0.02;
     ctx.fillStyle = '#fff';
     lines.forEach((l, k) => ctx.fillText(l, pad, y + k * lh));
@@ -142,36 +444,20 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     }
     ctx.shadowBlur = 0;
   }
-  // offer banner
-  if (o.offer.trim()) {
-    ctx.font = font(m * 0.05); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const lines = wrap(ctx, o.offer.trim(), W * 0.8, 2);
-    const lh = m * 0.062;
-    const bw = Math.min(W - pad * 2, Math.max(...lines.map((l) => ctx.measureText(l).width)) + m * 0.08);
-    const bh = lines.length * lh + m * 0.04;
-    // keep the top banner below any logo placed near the top
-    const logoBottom = Math.max(0, ...o.logos.map((l) => logoBox(l, W, H)).filter((b) => b.y < H * 0.3).map((b) => b.y + b.h + m * 0.012));
-    const yTop = o.offerPos === 'top' ? Math.max(pad, logoBottom + pad * 0.6) : bottom - pad - bh;
-    const slide = (1 - ease) * (o.offerPos === 'top' ? -bh - yTop : bh + pad);
-    ctx.save(); ctx.globalAlpha = ease; ctx.translate(0, slide);
-    roundRect(ctx, (W - bw) / 2, yTop, bw, bh, m * 0.025);
-    ctx.fillStyle = grad(yTop, yTop + bh); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = m * 0.004; ctx.stroke();
-    ctx.fillStyle = '#fff';
-    lines.forEach((l, k) => ctx.fillText(l, W / 2, yTop + m * 0.02 + lh / 2 + k * lh));
-    ctx.restore();
-  }
+  // offer banner, with its effects
+  drawOfferFx(ctx, W, H, o, t, tEnd, still);
   // logos, wherever they were placed
   o.logos.forEach((l) => drawLogo(ctx, l, W, H));
 };
 
 const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay) => {
-  const [c1, c2] = THEMES[o.theme] || THEMES.teal;
+  const { c1, c2, accent } = o.pal;
   const m = Math.min(W, H);
+  const ink = inkOn(c1, c2);
   const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, c1); g.addColorStop(1, c2);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const font = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = ink;
   const company = o.logos.find((l) => l.kind === 'company');
   const project = o.logos.find((l) => l.kind === 'project');
   const boxed = (img: HTMLImageElement, size: number, cy: number) => {
@@ -179,7 +465,7 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     roundRect(ctx, b.x - m * 0.02, b.y - m * 0.02, b.w + m * 0.04, b.h + m * 0.04, m * 0.03);
     ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
     ctx.drawImage(img, b.x, b.y, b.w, b.h);
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = ink;
     return b.h;
   };
   let y = H * (project && company ? 0.2 : 0.28);
@@ -193,9 +479,25 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     ctx.font = font(m * 0.065);
     const text = `📞 ${o.phone.trim()}`;
     const bw = ctx.measureText(text).width + m * 0.1, bh = m * 0.12;
-    roundRect(ctx, (W - bw) / 2, y - bh / 2, bw, bh, bh / 2); ctx.fillStyle = '#fff'; ctx.fill();
-    ctx.fillStyle = c1; ctx.fillText(text, W / 2, y);
+    roundRect(ctx, (W - bw) / 2, y - bh / 2, bw, bh, bh / 2); ctx.fillStyle = accent; ctx.fill();
+    ctx.fillStyle = inkOn(accent); ctx.fillText(text, W / 2, y);
   }
+};
+
+// Small picture of one offer-banner design, drawn with the real drawing code
+// in the chosen colours, so the picker shows exactly what the video will get.
+const OfferPreview: React.FC<{ style: string; pal: Pal; text: string }> = ({ style, pal, text }) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext('2d');
+    if (!ctx) return;
+    const W = 320, H = 180;
+    const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#94a3b8'); g.addColorStop(1, '#334155');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const o: Overlay = { title: '', company: '', offer: text, phone: '', pal, logos: [], offerPos: 'free', offerStyle: style, offerX: 0.5, offerY: 0.5, offerIn: 'none', offerLoop: 'none', offerOut: 'none', offerFrom: 0, offerTill: 0 };
+    drawOfferFx(ctx, W, H, o, 0, Infinity, true);
+  }, [style, pal, text]);
+  return <canvas ref={ref} width={320} height={180} className="block w-full rounded-md" />;
 };
 
 const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
@@ -207,10 +509,19 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [offer, setOffer] = useState('');
   const [phone, setPhone] = useState(() => localStorage.getItem('phone') || '');
   const [theme, setTheme] = useState('teal');
+  const [custom, setCustom] = useState<Pal>({ name: 'Your colours', c1: '#0d9488', c2: '#0e7490', accent: '#facc15' });
+  const [offerStyle, setOfferStyle] = useState('classic');
+  const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
-  const dragRef = useRef<{ kind: LogoKind; dx: number; dy: number } | null>(null);
+  const dragRef = useRef<{ kind: LogoKind | 'offer'; dx: number; dy: number } | null>(null);
   const [hoverLogo, setHoverLogo] = useState(false);
-  const [offerPos, setOfferPos] = useState<'top' | 'bottom'>('top');
+  const [offerPos, setOfferPos] = useState<OfferPos>('top');
+  const [offerXY, setOfferXY] = useState({ x: 0.5, y: 0.5 });
+  const [offerIn, setOfferIn] = useState('slide');
+  const [offerLoop, setOfferLoop] = useState('none');
+  const [offerOut, setOfferOut] = useState('none');
+  const [offerFrom, setOfferFrom] = useState(0);
+  const [offerTill, setOfferTill] = useState(0);
   const [endCard, setEndCard] = useState(true);
   const [endDur, setEndDur] = useState(3);
 
@@ -242,7 +553,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, company, offer, phone, theme, logos, offerPos };
+  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -347,17 +658,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
   };
   const logoAt = (x: number, y: number) => [...logos].reverse().find((l) => { const b = logoBox(l, W, H); return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; });
+  // the offer banner's box on the preview, for dragging it
+  const offerBoxAt = (x: number, y: number) => {
+    const ctx = canvasRef.current?.getContext('2d');
+    const r = ctx && offerRect(ctx, W, H, overlay);
+    if (!r) return null;
+    const grow = Math.min(W, H) * 0.02;
+    return x >= r.x - grow && x <= r.x + r.L.w + grow && y >= r.y - grow && y <= r.y + r.L.h + grow ? r : null;
+  };
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (playing || exporting) return;
     const p = canvasPoint(e); const l = logoAt(p.x, p.y);
-    if (!l) return;
-    dragRef.current = { kind: l.kind, dx: p.x - l.x * W, dy: p.y - l.y * H };
+    if (l) dragRef.current = { kind: l.kind, dx: p.x - l.x * W, dy: p.y - l.y * H };
+    else {
+      const r = offerBoxAt(p.x, p.y);
+      if (!r) return;
+      const c = { x: r.x + r.L.w / 2, y: r.y + r.L.h / 2 };
+      setOfferXY({ x: c.x / W, y: c.y / H }); setOfferPos('free');
+      dragRef.current = { kind: 'offer', dx: p.x - c.x, dy: p.y - c.y };
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = canvasPoint(e);
-    if (dragRef.current) { const d = dragRef.current; updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H }); }
-    else setHoverLogo(!playing && !exporting && Boolean(logoAt(p.x, p.y)));
+    const d = dragRef.current;
+    if (d && d.kind === 'offer') setOfferXY({ x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
+    else if (d) updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H });
+    else setHoverLogo(!playing && !exporting && Boolean(logoAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
   };
   const onPointerUp = () => { dragRef.current = null; };
 
@@ -434,10 +761,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       ctx.restore();
     }
     const endSeg = list.find((s) => s.kind === 'end');
-    if (!endShown || (endSeg && t - endSeg.start < XFADE)) drawOverlays(ctx, cv.width, cv.height, o, t);
+    if (!endShown || (endSeg && t - endSeg.start < XFADE)) drawOverlays(ctx, cv.width, cv.height, o, t, endSeg ? endSeg.start : list[list.length - 1].start + list[list.length - 1].duration, !live);
   };
 
-  // Still preview: a moment in, so the offer banner has slid in.
+  // Still preview: a moment in; the offer is shown in place without effects.
   useEffect(() => { if (!playing && !exporting) drawAt(Math.min(1, total), false); });
 
   // Plays the video from the start (preview) or records it (export).
@@ -551,7 +878,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           <div className={`${box} flex flex-col items-center`}>
             <canvas ref={canvasRef} width={W} height={H} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
               className={`h-auto max-h-[520px] w-auto max-w-full touch-none rounded-lg bg-slate-900 ${hoverLogo ? 'cursor-grab active:cursor-grabbing' : ''}`} />
-            {logos.length > 0 && !playing && !exporting && <p className="mt-1 text-xs text-slate-500">Tip: drag a logo on the picture to place it anywhere.</p>}
+            {(logos.length > 0 || offer.trim()) && !playing && !exporting && <p className="mt-1 text-xs text-slate-500">Tip: drag the {logos.length ? 'logos and the ' : ''}offer banner on the picture to place {logos.length ? 'them' : 'it'} anywhere.</p>}
             <div className="mt-3 flex w-full flex-wrap items-center gap-2">
               {!playing ? (
                 <button type="button" onClick={() => run(false)} disabled={busy || !segs.length} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Play className="h-4 w-4" /> Preview</button>
@@ -638,9 +965,79 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
             </div>
             <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
-            <div className="flex gap-2 text-xs">{(['top', 'bottom'] as const).map((p) => <button key={p} type="button" onClick={() => setOfferPos(p)} className={chip(offerPos === p)}>Offer at {p}</button>)}</div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              {(['top', 'bottom'] as const).map((p) => <button key={p} type="button" onClick={() => setOfferPos(p)} className={chip(offerPos === p)}>Offer at {p}</button>)}
+              <button type="button" onClick={() => setOfferPos('free')} className={chip(offerPos === 'free')}>Free – drag it on the picture</button>
+            </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
-            <div><span className={label}>Colour</span><div className="flex flex-wrap gap-2">{Object.entries(THEMES).map(([k, [a, b, name]]) => <button key={k} type="button" onClick={() => setTheme(k)} title={name} className={`h-8 w-8 rounded-full ring-offset-2 ${theme === k ? 'ring-2 ring-slate-800' : ''}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }} />)}</div></div>
+          </div>
+
+          <div className={`${box} space-y-4`}>
+            <div>
+              <h2 className="font-bold text-slate-900">Colours &amp; design</h2>
+              <p className="text-xs text-slate-500">Pick a colour or a designer palette. It colours the offer banner, phone bar and end card.</p>
+            </div>
+            <div>
+              <span className={label}>Colours</span>
+              <div className="flex flex-wrap gap-2">{Object.entries(COLOURS).map(([k, p]) => <button key={k} type="button" onClick={() => setTheme(k)} title={p.name} aria-label={p.name} className={`h-8 w-8 rounded-full ring-offset-2 ${theme === k ? 'ring-2 ring-slate-800' : ''}`} style={{ background: `linear-gradient(135deg, ${p.c1}, ${p.c2})` }} />)}</div>
+            </div>
+            <div>
+              <span className={label}>Designer palettes</span>
+              <div className="grid grid-cols-2 gap-2">
+                {Object.entries(PALETTES).map(([k, p]) => (
+                  <button key={k} type="button" onClick={() => setTheme(k)} className={`flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs font-semibold ${theme === k ? 'border-slate-800 bg-slate-50 ring-1 ring-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}>
+                    <span className="flex h-7 w-14 shrink-0 overflow-hidden rounded">{[p.c1, p.c2, p.accent].map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</span>
+                    <span className="text-slate-700">{p.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <span className={label}>Your own colours {theme === 'custom' && <span className="font-normal text-teal-700">(in use)</span>}</span>
+              <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+                {([['c1', 'Main'], ['c2', 'Second'], ['accent', 'Highlight']] as const).map(([key, name]) => (
+                  <label key={key} className="flex items-center gap-1.5">
+                    <input type="color" value={custom[key]} onChange={(e) => { const v = e.target.value; setCustom((c) => ({ ...c, [key]: v })); setTheme('custom'); }} className="h-8 w-10 cursor-pointer rounded border border-slate-300 bg-white p-0.5" />
+                    {name}
+                  </label>
+                ))}
+                {theme !== 'custom' && <button type="button" onClick={() => { setCustom({ ...pal, name: 'Your colours' }); setTheme('custom'); }} className="font-semibold text-teal-700 underline">Start from current</button>}
+              </div>
+            </div>
+            <div>
+              <span className={label}>Offer banner design</span>
+              <div className="grid grid-cols-2 gap-2">
+                {OFFER_STYLES.map(([k, name]) => (
+                  <button key={k} type="button" onClick={() => setOfferStyle(k)} className={`rounded-lg border p-1 text-xs font-semibold ${offerStyle === k ? 'border-slate-800 ring-1 ring-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}>
+                    <OfferPreview style={k} pal={pal} text={offer.trim() || '₹2 Lakh Off + Free Parking'} />
+                    <span className="mt-1 block text-slate-700">{name}</span>
+                  </button>
+                ))}
+              </div>
+              {!offer.trim() && <p className="mt-1 text-xs text-slate-500">Type your offer text above to see it in each design.</p>}
+            </div>
+          </div>
+
+          <div className={`${box} space-y-3`}>
+            <div>
+              <h2 className="font-bold text-slate-900">Offer animation &amp; effects</h2>
+              <p className="text-xs text-slate-500">How the offer comes in, moves while on screen and goes out. Press Preview to watch it.</p>
+            </div>
+            {([['Comes in with', FX_IN, offerIn, setOfferIn], ['While on screen', FX_LOOP, offerLoop, setOfferLoop], ['Goes out with', FX_OUT, offerOut, setOfferOut]] as const).map(([name, list, value, set]) => (
+              <div key={name}>
+                <span className={label}>{name}</span>
+                <div className="flex flex-wrap gap-1.5">{list.map(([k, n]) => <button key={k} type="button" onClick={() => set(k)} className={chip(value === k)}>{n}</button>)}</div>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-4 text-sm text-slate-700">
+              <label className="flex items-center gap-2">Show from
+                <select value={offerFrom} onChange={(e) => setOfferFrom(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15].map((n) => <option key={n} value={n}>{n === 0 ? 'the start' : `${n}s`}</option>)}</select>
+              </label>
+              <label className="flex items-center gap-2">Show for
+                <select value={offerTill} onChange={(e) => setOfferTill(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20].map((n) => <option key={n} value={n}>{n === 0 ? 'till the end' : `${n}s`}</option>)}</select>
+              </label>
+            </div>
+            {!offer.trim() && <p className="text-xs text-amber-700">Type your offer text above first.</p>}
           </div>
 
           <div className={`${box} space-y-4`}>
