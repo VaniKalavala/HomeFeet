@@ -24,6 +24,7 @@ import {
   Users,
   X
 } from 'lucide-react';
+import LeadBuyerCards from './LeadBuyerCards';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { getPropertyNumber } from '../lib/propertyNumber';
 import { fetchHappeningProjects, getBuilderInitial, getBuilderLabel, getBuilderLogo, getProjectConfiguration, getProjectImage, getProjectPriceRange } from '../lib/happeningProjects';
@@ -1004,6 +1005,7 @@ const PropertiesListingPage: React.FC = () => {
       ? properties.filter((property) => {
           const x = property as any;
           if (getPropertyNumber(property, listingIntent).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)) return true;
+          if (x.bedrooms && String(x.bedrooms).toLowerCase().replace(/[^a-z0-9]/g, '').includes(normalizedPropertyNumber)) return true; // "2bhk", "3 BHK"
           return [x.projectName, x.companyName, x.agentCompanyName, x.societyName, x.locality, x.landmark]
             .some((v) => String(v || '').toLowerCase().includes(query));
         })
@@ -1956,6 +1958,9 @@ const PropertiesListingPage: React.FC = () => {
             </div>
             <div className="rounded-2xl bg-white p-2.5 shadow-sm sm:p-3 md:h-[1150px] md:overflow-y-auto">
             <div className="flex flex-wrap content-start gap-3">
+              {listingIntent === 'buy' && (
+                <LeadBuyerCards query={propertyNumberQuery} buyPack={handleBuyPack} loadingPack={loadingPack} packMessage={packPurchaseMessage} />
+              )}
               {loading && Array.from({ length: 6 }).map((_, index) => (
                 <div key={index} className="h-44 w-full animate-pulse rounded-xl bg-white shadow-sm sm:w-[calc(50%-6px)]" />
               ))}
