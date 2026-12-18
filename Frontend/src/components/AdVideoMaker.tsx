@@ -71,6 +71,8 @@ const OFFER_STYLES: Array<[string, string]> = [
   ['classic', 'Classic box'], ['strip', 'Full-width strip'], ['ribbon', 'Ribbon'], ['tag', 'Price tag'],
   ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow']
 ];
+// short names for the size buttons (name, where to use it)
+const SIZE_LABELS: Record<Format, [string, string]> = { square: ['Square 1:1', 'Feed'], portrait: ['Vertical 9:16', 'Reels, Stories, Status'], landscape: ['Wide 16:9', 'YouTube'] };
 const XFADE = 0.6;
 const MAX_CLIPS = 20;
 
@@ -963,7 +965,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
         {/* right: settings */}
         <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
           <Section title="Video size" summary={SIZES[format][2]} {...sec('size')}>
-            <div className="flex flex-wrap gap-2">{(Object.keys(SIZES) as Format[]).map((f) => <button key={f} type="button" onClick={() => setFormat(f)} className={chip(format === f)}>{SIZES[f][2]}</button>)}</div>
+            <div className="grid grid-cols-3 gap-2">
+              {(Object.keys(SIZES) as Format[]).map((f) => {
+                const [name, use] = SIZE_LABELS[f];
+                return (
+                  <button key={f} type="button" onClick={() => setFormat(f)} title={SIZES[f][2]} className={`rounded-lg border px-2 py-2 text-center ${format === f ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`}>
+                    <span className="block text-sm font-bold">{name}</span>
+                    <span className={`block text-[11px] leading-tight ${format === f ? 'text-teal-50' : 'text-slate-500'}`}>{use}</span>
+                  </button>
+                );
+              })}
+            </div>
           </Section>
 
           <Section title="Text on the video" summary={[title, company, offer, phone].map((x) => x.trim()).filter(Boolean).join(' · ') || 'Project name, company, offer, phone'} {...sec('text')}>
