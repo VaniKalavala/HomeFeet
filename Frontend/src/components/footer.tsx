@@ -4,6 +4,25 @@ import { Building2, Mail, MapPin, Phone, ShieldCheck, Users } from 'lucide-react
 import BrandName from './BrandName';
 import { API_BASE } from '../lib/api';
 
+// Where this visit came from, for the admin's Site Visits list.
+const visitSource = () => {
+  const q = new URLSearchParams(window.location.search);
+  if (q.get('gclid') || q.get('gbraid') || q.get('wbraid')) return 'Google Ads';
+  if (q.get('fbclid')) return 'Facebook / Instagram';
+  const utm = q.get('utm_source');
+  if (utm) return utm.slice(0, 60);
+  try {
+    const host = document.referrer ? new URL(document.referrer).hostname.replace(/^www\./, '') : '';
+    if (!host || host === window.location.hostname.replace(/^www\./, '')) return 'Direct';
+    if (/google\./.test(host)) return 'Google search';
+    if (/facebook\.|fb\.|instagram\./.test(host)) return 'Facebook / Instagram';
+    if (/whatsapp/.test(host)) return 'WhatsApp';
+    return host;
+  } catch {
+    return 'Direct';
+  }
+};
+
 export default function Footer() {
   const [visitorCounts, setVisitorCounts] = useState({ dailyCount: 0, uniqueDailyCount: 0, totalCount: 0, uniqueTotalCount: 0 });
 
@@ -13,8 +32,11 @@ export default function Footer() {
     const loadVisitorCounts = async () => {
       try {
         const hasTrackedThisSession = sessionStorage.getItem('homefeetVisitorTracked') === 'true';
-        const response = await fetch(`${API_BASE}/visitors/${hasTrackedThisSession ? 'stats' : 'track'}`, {
-          method: hasTrackedThisSession ? 'GET' : 'POST'
+        const token = localStorage.getItem('token');
+        const response = await fetch(`${API_BASE}/visitors/${hasTrackedThisSession ? 'stats' : 'track'}`, hasTrackedThisSession ? { method: 'GET' } : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ path: window.location.pathname, source: visitSource(), referrer: document.referrer })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Unable to load visitor counts');

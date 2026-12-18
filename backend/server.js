@@ -184,6 +184,8 @@ app.post('/api/visitors/track', async (req, res) => {
     updatedStats = await updatedStats.save();
     await fillVisitorIps(updatedStats);
     await VisitorIp.updateOne({ hash: ipHash }, { $setOnInsert: { hash: ipHash, firstSeen: new Date() } }, { upsert: true }).catch(() => {});
+    // Admin "Site Visits" list: IP, city and page of this visit.
+    require('./lib/siteVisits').recordSiteVisit(req);
 
     res.json(await getVisitorCounts(updatedStats));
   } catch (error) {

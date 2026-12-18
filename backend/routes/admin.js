@@ -592,6 +592,17 @@ router.post('/lead-buyers/sync', isAdmin, async (req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Site Visits: each visit's IP address, city / region / country, page and device.
+router.get('/site-visits', isAdmin, async (req, res) => {
+  try {
+    const { range, date, q, limit } = req.query;
+    res.json(await require('../lib/siteVisits').listSiteVisits({ range: String(range || '7'), date: String(date || ''), q: String(q || ''), limit }));
+  } catch (err) {
+    console.error('Site visits error:', err);
+    res.status(500).json({ error: 'Failed to load site visits' });
+  }
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

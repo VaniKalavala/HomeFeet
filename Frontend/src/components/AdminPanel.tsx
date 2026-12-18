@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Bot, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { BadgeCheck, Bot, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Filter, Globe, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { getPropertyNumber, normalizePropertyNumber } from '../lib/propertyNumber';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
 import WhatsAppConversations from './WhatsAppConversations';
 import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import AdminBalances from './AdminBalances';
+import AdminSiteVisits from './AdminSiteVisits';
 import { AdminAiCallingPanel } from './AiCalling';
 import { AdminAiOutreachPanel, AiIntroBadge, AiIntroCallButton, AiIntroCallCityButton, AiIntroSummary, type AiIntro } from './AdminAiOutreach';
 import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
@@ -1167,7 +1168,7 @@ const AdminPanel: React.FC = () => {
     }
   };
   const [aiAdminView, setAiAdminView] = useState<'leads' | 'intro'>('leads');
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling'>('properties');
+  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling' | 'siteVisits'>('properties');
   // Ad campaigns waiting for review, for the count on the Ad Campaigns tab.
   const [adReviewCount, setAdReviewCount] = useState(0);
   useEffect(() => {
@@ -2351,6 +2352,7 @@ const AdminPanel: React.FC = () => {
             { key: 'testimonials', label: 'Testimonials', icon: Star, count: testimonials.filter((t) => t.status === 'pending').length },
             { key: 'inquiries', label: 'Inquiries', icon: Mail, count: inquiries.filter((q) => (q.status || 'new') === 'new').length },
             { key: 'loginHistory', label: 'Logins', icon: History, count: 0 },
+            { key: 'siteVisits', label: 'Site Visits', icon: Globe, count: 0 },
             { key: 'ownerContactAccess', label: 'Owner Access', icon: KeyRound, count: 0 },
             { key: 'plans', label: 'Plans', icon: CreditCard, count: 0 },
             { key: 'adCampaigns', label: 'Ad Campaigns', icon: Megaphone, count: adReviewCount },
@@ -4529,6 +4531,8 @@ const AdminPanel: React.FC = () => {
         {activeAdminPage === 'metaFunds' && (
           <div className="mb-6"><MetaFundsPanel /></div>
         )}
+
+        {activeAdminPage === 'siteVisits' && <AdminSiteVisits />}
 
         {activeAdminPage === 'aiCalling' && (
           <div className="mb-6">
