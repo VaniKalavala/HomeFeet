@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, ClipboardList, FileText } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { isAdminUser as checkIsAdminUser } from '../lib/admin';
 
 const PostPropertyChoice = () => {
   const navigate = useNavigate();
@@ -20,6 +21,9 @@ const PostPropertyChoice = () => {
       action: () => navigate('/post-property')
     }
   ];
+
+  // Posting is only for owners, agents and builders: buyers fill the Buyer Requirement form.
+  if (!checkIsAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email')) && localStorage.getItem('accountType') === 'buyer') return <Navigate to="/buyer-requirement?from=post" replace />;
 
   return (
     <main className="bg-white px-3 py-6 sm:px-4 sm:py-10 lg:py-14">

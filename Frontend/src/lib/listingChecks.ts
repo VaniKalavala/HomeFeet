@@ -14,6 +14,8 @@ export const looksJunk = (value: unknown) => {
   return JUNK_WORDS.test(s);
 };
 
+export const BUYER_POST_MESSAGE = 'Posting a property is only for Owners, Agents and Builders. As a buyer, please fill the Buyer Requirement form so we can share matching properties with you.';
+
 const NAME_FIELDS: Array<[string, string]> = [
   ['projectName', 'project name'],
   ['companyName', 'company name'],
@@ -25,18 +27,18 @@ const NAME_FIELDS: Array<[string, string]> = [
 // Returns the message to show, or '' when the listing is fine.
 export const listingProblem = (body: Record<string, unknown> = {}, { partial = false, isAdmin = false, accountType = '' }: { partial?: boolean; isAdmin?: boolean; accountType?: string } = {}) => {
   const has = (k: string) => body[k] !== undefined;
-  const intent = String(body.listingIntent || '').trim().toLowerCase();
 
-  if (!isAdmin && accountType === 'buyer' && (has('listingIntent') || !partial) && intent !== 'buy') {
-    return 'Buyer accounts can post only a Buy requirement. To list a property for sale, lease or development, please contact HomeFeet to change your account to Owner, Agent or Builder.';
-  }
+  // Buyer requirements ("Buy" listings) come from the Buyer Requirement form:
+  // area is a range ("500 - 5000") and state may be empty.
+  const isBuyRequirement = String(body.listingIntent ?? '').trim().toLowerCase() === 'buy';
+  if (!isAdmin && accountType === 'buyer' && (!partial || has('listingIntent')) && !isBuyRequirement) return BUYER_POST_MESSAGE;
 
   if (!partial || has('totalArea')) {
-    const area = Number(String(body.totalArea ?? '').replace(/,/g, ''));
+    const area = isBuyRequirement ? parseFloat(String(body.totalArea ?? '').replace(/,/g, '')) : Number(String(body.totalArea ?? '').replace(/,/g, ''));
     if (!Number.isFinite(area) || area <= 0) return 'Please enter the plot / land size (more than 0).';
   }
 
-  for (const [key, label] of [['state', 'state'], ['city', 'city']]) {
+  for (const [key, label] of (isBuyRequirement ? [['city', 'city']] : [['state', 'state'], ['city', 'city']]) as Array<[string, string]>) {
     if ((!partial || has(key)) && !String(body[key] ?? '').trim()) return `Please select the ${label}.`;
   }
 

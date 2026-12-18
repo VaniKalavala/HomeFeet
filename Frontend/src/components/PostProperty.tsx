@@ -1,5 +1,5 @@
 import React, { useState, ChangeEvent, FormEvent, useEffect, useRef } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Armchair,
@@ -2736,6 +2736,9 @@ const PostProperty = () => {
       </div>
     );
   }
+
+  // Posting is only for owners, agents and builders: buyers fill the Buyer Requirement form.
+  if (isBuyerAccount) return <Navigate to="/buyer-requirement?from=post" replace />;
 
   return (
     <form

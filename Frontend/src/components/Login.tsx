@@ -67,7 +67,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
     if (!stayOnPage) {
       if (localStorage.getItem('redirectToPost')) {
         localStorage.removeItem('redirectToPost');
-        navigate('/post-property');
+        navigate(localStorage.getItem('accountType') === 'buyer' ? '/buyer-requirement?from=post' : '/post-property');
       } else {
         navigate('/profile');
       }
@@ -134,6 +134,11 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
       if (!res.ok) throw new Error(data.message || 'Signup failed');
 
       storeUserSession(data.token, data.user);
+      if (data.user?.accountType === 'buyer' && !localStorage.getItem('redirectToPost')) {
+        onSuccess();
+        navigate('/buyer-requirement?welcome=1');
+        return;
+      }
       afterAuthSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Signup failed');
@@ -231,7 +236,7 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
         if (!stayOnPage) {
           if (localStorage.getItem('redirectToPost')) {
             localStorage.removeItem('redirectToPost');
-            navigate('/post-property');
+            navigate(localStorage.getItem('accountType') === 'buyer' ? '/buyer-requirement?from=post' : '/post-property');
           } else {
             navigate("/profile");
           }
@@ -283,10 +288,13 @@ const Login: React.FC<LoginProps> = ({ onSuccess, stayOnPage = false }) => {
       storeUserSession(data.token, data.user);
 
       onSuccess();
-      if (!stayOnPage) {
+      if (data.user?.accountType === 'buyer' && !localStorage.getItem('redirectToPost')) {
+        // New buyer: ask what they want to buy (also when signing up from a pop-up).
+        navigate('/buyer-requirement?welcome=1');
+      } else if (!stayOnPage) {
         if (localStorage.getItem('redirectToPost')) {
           localStorage.removeItem('redirectToPost');
-          navigate('/post-property');
+          navigate(localStorage.getItem('accountType') === 'buyer' ? '/buyer-requirement?from=post' : '/post-property');
         } else {
           navigate('/');
         }

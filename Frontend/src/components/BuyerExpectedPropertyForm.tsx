@@ -1,8 +1,9 @@
 import React, { ChangeEvent, FormEvent, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Image, IndianRupee, MapPin, Ruler, Search, Upload } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
+import { BUYER_POST_MESSAGE } from '../lib/listingChecks';
 import LoginModal from './LoginModal';
 
 const cityOptions = [
@@ -48,6 +49,7 @@ const normalizeAssistedPhone = (value = '') => value.replace(/\D/g, '').slice(-1
 
 const BuyerExpectedPropertyForm: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [areaMode, setAreaMode] = useState<'sqYards' | 'acres' | 'sqft'>('sqft');
@@ -320,6 +322,13 @@ const BuyerExpectedPropertyForm: React.FC = () => {
             </div>
             <Search className="h-10 w-10 text-teal-700" />
           </div>
+
+          {searchParams.get('from') === 'post' && (
+            <p className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">{BUYER_POST_MESSAGE}</p>
+          )}
+          {searchParams.get('welcome') === '1' && (
+            <p className="mt-5 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900"><b>Welcome to HomeFeet!</b> Tell us what you are looking for. Owners, agents and builders with matching properties can then reach you.</p>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-6 grid gap-5">
             {canUseAssistedUpload && (
