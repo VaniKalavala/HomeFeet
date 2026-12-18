@@ -8,7 +8,9 @@
 // - ad budgets (per campaign)  - ad spend + its 15% fee + GST   unspent part, once the ad is stopped
 // - AI calling minutes         - minutes used                   minutes left, at the price paid
 // - top-ups (HomeFeet balance) - WhatsApp ₹0.80 a message,      what is left
-//                                design / voice-over charges
+//                                design / voice-over charges,
+//                                AI minutes added by admin without
+//                                a payment (charged as used)
 // A balance below zero (WhatsApp / design used more than the top-ups) is
 // taken off the other refundable money.
 const crypto = require('crypto');
@@ -25,6 +27,8 @@ const REFUND_DAYS = 14;
 const WHATSAPP_RATE = Number(process.env.WHATSAPP_MESSAGE_RATE) || 0.8; // INR per message to a lead
 // WhatsApp messages are charged from the day this went live (no back-charging).
 const WHATSAPP_FROM = new Date(process.env.WHATSAPP_CHARGE_FROM || '2026-12-17T00:00:00+05:30');
+const AI_RATE = 3.5;  // INR per AI calling minute before GST (when no price is set for the builder)
+const AI_GST = 0.18;
 const TOPUP_MIN = 100;
 const TOPUP_MAX = 200000;
 const DAY = 24 * 3600 * 1000;
@@ -108,8 +112,18 @@ const aiPart = (settings, purchases) => {
   const perMinute = last ? r2(last.total / last.units) : 0; // price paid per minute, with GST
   const left = Number(settings?.minutesBalance) || 0;
   const refundableMinutes = Math.max(0, Math.floor(Math.min(left, boughtMinutes - refundedMinutes)));
+  const minutesUsed = Number(settings?.minutesUsed) || 0;
+  // Minutes HomeFeet (admin) added without a payment are charged from the
+  // HomeFeet balance as they are used, at the builder's price per minute + GST.
+  // They count as used first (unused paid minutes stay refundable).
+  const creditMinutes = (settings?.topUps || []).filter((t) => t.by === 'admin' && Number(t.minutes) > 0 && !(Number(t.amount) > 0)).reduce((t, x) => t + Number(x.minutes), 0);
+  const creditUsed = Math.min(minutesUsed, creditMinutes);
+  const creditRate = r2((Number(settings?.pricePerMinute) || AI_RATE) * (1 + AI_GST));
+  const creditCharge = r2(creditUsed * creditRate);
   return {
-    paid: sum(purchases, (p) => p.total), minutesBought: boughtMinutes, minutesUsed: Number(settings?.minutesUsed) || 0,
+    paid: sum(purchases, (p) => p.total), minutesBought: boughtMinutes, minutesUsed,
+    paidMinutesUsed: minutesUsed - creditUsed, usedValue: r2((minutesUsed - creditUsed) * perMinute),
+    creditMinutes, creditUsed, creditRate, creditCharge,
     minutesLeft: left, perMinute, refundableMinutes, refundable: r2(refundableMinutes * perMinute),
     payments: purchases.map((p) => ({ paymentId: p.paymentId, purchaseId: String(p._id), amount: r2(p.total - (p.refunded || 0)) })).filter((p) => p.paymentId && p.amount > 0)
   };
@@ -145,7 +159,7 @@ const statement = async (userId) => {
   const toppedUp = sum(topups, (e) => e.amount);
   const topupRefunded = sum(topups, (e) => e.refunded);
   const charged = sum(charges, (e) => e.amount);
-  const balance = r2(toppedUp + settled - topupRefunded - charged - whatsapp.amount);
+  const balance = r2(toppedUp + settled - topupRefunded - charged - whatsapp.amount - ai.creditCharge);
   const refundableNow = Math.max(0, r2(plan.refundable + ads.refundable + ai.refundable + balance));
   const refunds = entries.filter((e) => e.kind === 'refund');
   return {
@@ -154,10 +168,10 @@ const statement = async (userId) => {
     topups: { paid: toppedUp, refunded: topupRefunded, list: topups.map((e) => ({ id: String(e._id), amount: e.amount, at: e.createdAt, refunded: e.refunded || 0, paymentId: e.paymentId })) },
     charges: { total: charged, list: charges.map((e) => ({ id: String(e._id), service: e.service, label: SERVICES[e.service] || e.service, amount: e.amount, note: e.note, at: e.createdAt })) },
     settled,
-    balance,                                   // HomeFeet balance (top-ups - WhatsApp - design/voice-over); below 0 = due
+    balance,                                   // HomeFeet balance (top-ups - WhatsApp - design/voice-over - admin-added AI minutes used); below 0 = due
     totals: {
       paid: r2(plan.paid + ads.paid + ai.paid + toppedUp),
-      used: r2(ads.used + r2(ai.minutesUsed * ai.perMinute) + whatsapp.amount + charged)
+      used: r2(ads.used + ai.usedValue + ai.creditCharge + whatsapp.amount + charged)
     },
     refundableNow,
     pendingRefund: refunds.find((e) => e.status === 'requested' || e.status === 'partial') || null,

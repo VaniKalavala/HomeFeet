@@ -2082,32 +2082,32 @@ const Dashboard: React.FC = () => {
                   <div key={`m-${plan.value}`} className={`rounded-xl bg-white p-4 shadow-sm ${plan.mostPopular ? 'ring-2 ring-[#0AA6A6]' : 'ring-1 ring-slate-200'}`}>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-lg font-black text-slate-950">{plan.label}</p>
-                        <p className="text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
+                        <p className="text-[16.2px] font-black text-slate-950">{plan.label}</p>
+                        <p className="text-[10.8px] font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
-                        <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
-                        {plan.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">Most Popular</span>}
+                        <p className="text-[18px] font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-[10.8px] font-bold text-slate-500">+ GST</span></p>
+                        <p className="text-[10px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
+                        {plan.mostPopular && <span className="mt-1 inline-block rounded-full bg-pink-100 px-2 py-0.5 text-[9px] font-bold uppercase text-pink-600">Most Popular</span>}
                       </div>
                     </div>
                     {campaignPlan.active && campaignPlan.status === 'active' && campaignPlan.tier === plan.value && (
-                      <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Your plan</span>
+                      <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[10px] font-bold uppercase text-white">Your plan</span>
                     )}
                     {campaignPlan.nextTier === plan.value && (
-                      <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
+                      <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[10px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
                     )}
                     <button
                       type="button"
                       onClick={() => togglePlanCard(`sm-${plan.value}`)}
                       aria-expanded={Boolean(openPlanCards[`sm-${plan.value}`])}
-                      className="mt-3 flex w-full items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-teal-700 hover:bg-teal-50"
+                      className="mt-3 flex w-full items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-[12.6px] font-bold text-teal-700 hover:bg-teal-50"
                     >
                       {openPlanCards[`sm-${plan.value}`] ? 'Hide plan details' : 'Show plan details'}
                       <ChevronDown className={`h-4 w-4 transition-transform ${openPlanCards[`sm-${plan.value}`] ? 'rotate-180' : ''}`} />
                     </button>
                     {openPlanCards[`sm-${plan.value}`] && (
-                    <dl className="mt-2 divide-y divide-slate-100 border-t border-slate-100 text-sm">
+                    <dl className="mt-2 divide-y divide-slate-100 border-t border-slate-100 text-[12.6px]">
                       {CAMPAIGN_FEATURE_ROWS.map((row) => (
                         <div key={row.label} className="flex items-start justify-between gap-3 py-2">
                           <dt className="text-slate-500">{row.label}</dt>
@@ -2126,26 +2126,26 @@ const Dashboard: React.FC = () => {
                   {CAMPAIGN_PLANS.map((plan) => (
                     <div key={plan.value} className={`relative bg-white p-4 text-center ${plan.mostPopular ? 'ring-2 ring-[#0AA6A6]' : ''}`}>
                       {plan.mostPopular && (
-                        <span className="absolute left-1/2 top-2 -translate-x-1/2 rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold uppercase text-pink-600">
+                        <span className="absolute left-1/2 top-2 -translate-x-1/2 rounded-full bg-pink-100 px-2 py-0.5 text-[9px] font-bold uppercase text-pink-600">
                           Most Popular
                         </span>
                       )}
-                      <p className="mt-3 text-lg font-black text-slate-950">{plan.label}</p>
-                      <p className="mt-1 text-xs font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
+                      <p className="mt-3 text-[16.2px] font-black text-slate-950">{plan.label}</p>
+                      <p className="mt-1 text-[10.8px] font-semibold text-teal-700">{plan.months === 1 ? 'per month' : `for ${plan.months} months`}</p>
                       {campaignPlan.active && campaignPlan.status === 'active' && campaignPlan.tier === plan.value && (
-                        <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Your plan</span>
+                        <span className="mt-2 inline-block rounded-full bg-teal-600 px-3 py-0.5 text-[10px] font-bold uppercase text-white">Your plan</span>
                       )}
                       {campaignPlan.nextTier === plan.value && (
-                        <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[11px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
+                        <span className="mt-2 inline-block rounded-full bg-amber-500 px-3 py-0.5 text-[10px] font-bold uppercase text-white">Starts {fmtDate(campaignPlan.nextStartsAt)}</span>
                       )}
                     </div>
                   ))}
 
                   {CAMPAIGN_FEATURE_ROWS.map((row) => (
                     <React.Fragment key={row.label}>
-                      <div className="bg-white p-4 text-sm font-semibold text-slate-700">{row.label}</div>
+                      <div className="bg-white p-4 text-[12.6px] font-semibold text-slate-700">{row.label}</div>
                       {CAMPAIGN_PLANS.map((plan) => (
-                        <div key={`${row.label}-${plan.value}`} className="bg-white p-4 text-center text-sm text-slate-700">
+                        <div key={`${row.label}-${plan.value}`} className="bg-white p-4 text-center text-[12.6px] text-slate-700">
                           {row.render(plan)}
                         </div>
                       ))}
@@ -2155,8 +2155,8 @@ const Dashboard: React.FC = () => {
                   <div className="bg-white p-4" />
                   {CAMPAIGN_PLANS.map((plan) => (
                     <div key={`${plan.value}-price`} className="bg-white p-4 text-center">
-                      <p className="text-xl font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-xs font-bold text-slate-500">+ GST</span></p>
-                      <p className="text-[11px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
+                      <p className="text-[18px] font-black text-slate-950">Rs. {plan.price.toLocaleString('en-IN')} <span className="text-[10.8px] font-bold text-slate-500">+ GST</span></p>
+                      <p className="text-[10px] font-semibold text-slate-500">Rs. {withPlanGst(plan.price).toLocaleString('en-IN')} with 18% GST</p>
                       {renderCampaignPlanActions(plan)}
                     </div>
                   ))}

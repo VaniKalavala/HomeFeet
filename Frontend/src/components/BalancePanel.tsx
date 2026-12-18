@@ -11,7 +11,7 @@ export interface BalanceStatement {
     paid: number; used: number; refundable: number; heldWhileRunning: number; waiting?: number; running?: number;
     campaigns: Array<{ campaignId: string; projectName: string; status: string; running: boolean; stopped?: boolean; stopReason?: string; stoppedAt?: string | null; stopMode?: string; refunded?: boolean; endDate?: string | null; refundableFrom?: string | null; paid: number; used: number; left: number; refundable: number }>;
   };
-  ai: { paid: number; minutesBought: number; minutesUsed: number; minutesLeft: number; perMinute: number; refundableMinutes: number; refundable: number };
+  ai: { paid: number; minutesBought: number; minutesUsed: number; minutesLeft: number; perMinute: number; refundableMinutes: number; refundable: number; paidMinutesUsed?: number; usedValue?: number; creditMinutes?: number; creditUsed?: number; creditRate?: number; creditCharge?: number };
   whatsapp: { messages: number; rate: number; amount: number; from: string };
   topups: { paid: number; refunded: number; list: Array<{ id: string; amount: number; at: string; refunded: number }> };
   charges: { total: number; list: Array<{ id: string; service: string; label: string; amount: number; note: string; at: string }> };
@@ -56,7 +56,10 @@ export const BalanceStatementView: React.FC<{ s: BalanceStatement }> = ({ s }) =
       <div className="rounded-lg bg-slate-50 p-3">
         <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">Used</p>
         <Row label="Facebook / Instagram / Google ads" note="spend + fee + GST" value={s.ads.used} minus />
-        <Row label={`AI calling (${s.ai.minutesUsed.toLocaleString('en-IN')} min)`} value={Math.round(s.ai.minutesUsed * s.ai.perMinute * 100) / 100} minus />
+        {(s.ai.paidMinutesUsed ?? s.ai.minutesUsed) > 0 || !s.ai.creditUsed
+          ? <Row label={`AI calling (${(s.ai.paidMinutesUsed ?? s.ai.minutesUsed).toLocaleString('en-IN')} min)`} note={s.ai.creditUsed ? 'paid minutes' : undefined} value={s.ai.usedValue ?? Math.round(s.ai.minutesUsed * s.ai.perMinute * 100) / 100} minus />
+          : null}
+        {(s.ai.creditUsed || 0) > 0 && <Row label={`AI calling added by HomeFeet (${(s.ai.creditUsed || 0).toLocaleString('en-IN')} min × ₹${(s.ai.creditRate || 0).toFixed(2)})`} note="with GST, from your HomeFeet balance" value={s.ai.creditCharge || 0} minus />}
         <Row label={`WhatsApp (${s.whatsapp.messages.toLocaleString('en-IN')} messages × ₹${s.whatsapp.rate.toFixed(2)})`} value={s.whatsapp.amount} minus />
         {s.charges.list.map((c) => <Row key={c.id} label={c.label} note={[c.note, day(c.at)].filter(Boolean).join(' · ')} value={c.amount} minus />)}
         <div className="mt-1 border-t border-slate-200 pt-1"><Row label="Total used" value={s.totals.used} strong /></div>
@@ -133,7 +136,7 @@ const BalancePanel: React.FC<{ statement: BalanceStatement | null; api: Api; onC
       </div>
       <BalanceStatementView s={s} />
       <p className="mt-2 text-xs text-slate-500">
-        WhatsApp messages to your leads cost ₹{s.whatsapp.rate.toFixed(2)} each and design / voice-over services are charged when HomeFeet provides them – both come from your HomeFeet balance.
+        WhatsApp messages to your leads cost ₹{s.whatsapp.rate.toFixed(2)} each and design / voice-over services are charged when HomeFeet provides them{(s.ai.creditMinutes || 0) > 0 ? `, and AI calling minutes added by HomeFeet cost ₹${(s.ai.creditRate || 0).toFixed(2)} a minute (with GST) as they are used` : ''} – all come from your HomeFeet balance.
         {s.balance < 0 ? ` Your balance is ${inr(-s.balance)} below zero: please add money.` : ''}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">

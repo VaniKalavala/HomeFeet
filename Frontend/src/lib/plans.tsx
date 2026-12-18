@@ -153,5 +153,5 @@ export const CAMPAIGN_FEATURE_ROWS: Array<{ label: string; render: (plan: Campai
   { label: '14-day refund', render: () => 'Pay now and cancel within 14 days: everything back except what you used (ads, AI calling, WhatsApp, design / voice-over)' },
   { label: '30-day free trial', render: () => '1 project, no plan fee (new users, once). Ads, AI calling and WhatsApp are paid as you use them' },
   { label: 'Usage prices', render: () => 'AI calling ₹3.50/min + GST · WhatsApp ₹0.80/message · Design / voice-over when provided' },
-  { label: 'Ad budget (Meta / Google)', render: () => 'Additional, as per budget' }
+  { label: 'Ad budget (Meta / Google)', render: () => 'Additional, as per budget (minimum ₹3,500 to ₹5,000 per week)' }
 ];

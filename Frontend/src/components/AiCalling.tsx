@@ -622,10 +622,11 @@ export const AdminAiCallingPanel: React.FC = () => {
               {b.enabledAt && ` · on since ${when(b.enabledAt)}`} · {b.defaultLanguage}
             </p>
             {b.lastError && <p className="mt-1 text-xs text-red-600">Last error: {b.lastError}</p>}
+            <p className="mt-1 text-[11px] text-slate-500">Amount empty = not paid yet: the minutes are charged from the builder's HomeFeet balance as they are used (₹{(b.pricePerMinute || 3.5).toFixed(2)}/min + 18% GST). Enter the amount if the builder already paid.</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600">Payment received:</span>
+              <span className="text-xs font-semibold text-slate-600">Add minutes:</span>
               <input value={t.minutes} onChange={(e) => setT({ minutes: e.target.value })} placeholder="minutes" className="w-24 rounded border border-slate-200 px-2 py-1 text-xs" />
-              <input value={t.amount} onChange={(e) => setT({ amount: e.target.value })} placeholder="amount ₹" className="w-24 rounded border border-slate-200 px-2 py-1 text-xs" />
+              <input value={t.amount} onChange={(e) => setT({ amount: e.target.value })} placeholder="amount ₹" title="Leave empty if the builder has not paid: the minutes are then charged from their HomeFeet balance as they are used (price per minute + 18% GST). Enter the amount if they already paid." className="w-24 rounded border border-slate-200 px-2 py-1 text-xs" />
               <input value={t.note} onChange={(e) => setT({ note: e.target.value })} placeholder="note (UPI ref…)" className="w-40 rounded border border-slate-200 px-2 py-1 text-xs" />
               <button type="button" disabled={busy === b.builderUserId || !Number(t.minutes)}
                 onClick={async () => {
