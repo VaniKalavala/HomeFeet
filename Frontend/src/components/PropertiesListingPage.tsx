@@ -29,6 +29,7 @@ import { API_BASE, API_ORIGIN } from '../lib/api';
 import { getPropertyNumber } from '../lib/propertyNumber';
 import { fetchHappeningProjects, getBuilderInitial, getBuilderLabel, getBuilderLogo, getProjectConfiguration, getProjectImage, getProjectPriceRange } from '../lib/happeningProjects';
 import LoginModal from './LoginModal';
+import { isAdminUser } from '../lib/admin';
 import { withPlanGst } from '../lib/plans';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 
@@ -1585,6 +1586,8 @@ const PropertiesListingPage: React.FC = () => {
     };
   }, [isDeveloperView]);
 
+  // property counts are for admins only (hidden from builders, owners, agents and buyers)
+  const showStatCards = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
   const statCards = [
     { label: 'Total Properties', value: properties.length || 0 },
     { label: 'In Discussion', value: properties.filter((property) => property.dealStatus === 'booked').length || 0 },
@@ -1714,6 +1717,7 @@ const PropertiesListingPage: React.FC = () => {
         <div className={`mx-auto grid max-w-[1580px] grid-cols-[minmax(0,1fr)] gap-2.5 md:gap-4 ${
           isDeveloperView ? 'md:grid-cols-[minmax(0,60fr)_minmax(0,40fr)]' : 'md:grid-cols-[minmax(0,1fr)]'
         }`}>
+          {showStatCards && (
           <div className={`grid grid-cols-2 gap-1.5 sm:gap-4 ${
             isDeveloperView ? 'md:col-span-2' : ''
           } xl:grid-cols-4`}>
@@ -1735,6 +1739,7 @@ const PropertiesListingPage: React.FC = () => {
               </div>
             ))}
           </div>
+          )}
 
           <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3 shadow-sm ${
             isDeveloperView ? 'md:col-span-2' : ''
