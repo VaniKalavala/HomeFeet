@@ -5,7 +5,15 @@ const { placeName } = require('./placeName');
 
 const SITE = () => (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
 const SELECT = 'projectName locality city address landmark map coordinates floorPlanUnits totalFloors projectTotalUnits '
-  + 'possessionStatus possessionDate reraId selectedAmenities totalBudget totalBudgetOnwards priceRange flatSize flatSizeMin flatSizeMax developmentType';
+  + 'possessionStatus possessionDate reraId selectedAmenities totalBudget totalBudgetOnwards priceRange flatSize flatSizeMin flatSizeMax developmentType '
+  + 'imageUrl propertyFormUrl';
+// Uploaded files are "/api/files/..." or "/uploads/..." paths on the API server.
+const fileUrl = (url) => {
+  const v = String(url || '').trim();
+  if (!v) return '';
+  if (/^https?:\/\//i.test(v)) return v;
+  return `${(process.env.API_PUBLIC_ORIGIN || 'https://homefeet.onrender.com').replace(/\/$/, '')}${v.startsWith('/') ? '' : '/'}${v}`;
+};
 
 // 6500000 -> "₹65 Lakh", 12500000 -> "₹1.25 Cr"; text such as "65 L" stays.
 const rupees = (v) => {
@@ -43,6 +51,8 @@ const projectShareText = (p, mapsLink) => {
   // The project link comes FIRST: WhatsApp shows a preview card (with the
   // project photo) only for the first link in a message.
   lines.push(`🏠 Photos & full details: ${SITE()}/share/property/${p._id}`);
+  const brochure = fileUrl(p.propertyFormUrl);
+  if (brochure) lines.push(`📄 Brochure: ${brochure}`);
   const units = unitLines(p.floorPlanUnits);
   if (units.length) lines.push(...units);
   else {

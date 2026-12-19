@@ -165,7 +165,10 @@ const headerImageUrl = async (property) => {
     ...(property.floorPlanUnits || []).flatMap((u) => [u.imageUrl, ...(u.imageUrls || [])])
   ];
   for (const raw of candidates) {
-    const url = absoluteFileUrl(typeof raw === 'string' ? raw : raw?.url);
+    const path = typeof raw === 'string' ? raw : raw?.url;
+    // Uploaded photos: the small JPEG preview (1200x630, under 300 KB) - WhatsApp
+    // rejects headers over 5 MB or in WebP etc., which then fell back to the logo.
+    const url = /^\/api\/files\/[a-f0-9]{24}$/i.test(String(path || '')) ? `${absoluteFileUrl(path)}/preview` : absoluteFileUrl(path);
     if (!url || !/^https:\/\//i.test(url) || /\.(webp|gif|svg|heic|avif|pdf)(\?|#|$)/i.test(url)) continue;
     // Uploaded files (/api/files/<id>) have no extension: ask the server.
     if (await isJpegOrPng(url)) return url;

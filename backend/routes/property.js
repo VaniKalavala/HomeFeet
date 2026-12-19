@@ -781,50 +781,19 @@ router.get('/files/:id', async (req, res) => {
 
 // GET /api/files/:id/preview - a small JPEG (1200x630, under ~300 KB) of an
 // uploaded image, for link previews: WhatsApp drops the picture when the
-// image is too large. Kept in memory (last 60). If the image library is not
-// available, it falls back to the original file.
-const previewCache = new Map();
-let sharpLib;
-const loadSharp = () => {
-  if (sharpLib === undefined) {
-    try { sharpLib = require('sharp'); } catch (err) { console.error('[preview] sharp not available:', err.message); sharpLib = null; }
-  }
-  return sharpLib;
-};
+// image is too large. Kept in memory and saved in the database (lib/sharePreview).
+// If the image library is not available, it falls back to the original file.
 router.get('/files/:id/preview', async (req, res) => {
   try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Invalid file id' });
-    const id = req.params.id;
-    const send = (buf) => {
-      res.set('Content-Type', 'image/jpeg');
-      res.set('Content-Disposition', 'inline; filename="preview.jpg"');
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('Cache-Control', 'public, max-age=31536000, immutable');
-      res.send(buf);
-    };
-    if (previewCache.has(id)) return send(previewCache.get(id));
-    const sharp = loadSharp();
-    if (!sharp) return res.redirect(302, `/api/files/${id}`);
-    const bucket = getUploadBucket();
-    const fileId = new mongoose.Types.ObjectId(id);
-    const files = await bucket.find({ _id: fileId }).toArray();
-    if (!files.length) return res.status(404).json({ error: 'File not found' });
-    if (!/^image\/(jpeg|png|gif|webp|avif|bmp)$/i.test(String(files[0].contentType || ''))) return res.status(415).json({ error: 'Not an image' });
-    if ((files[0].length || 0) > 25 * 1024 * 1024) return res.redirect(302, `/api/files/${id}`);
-    const chunks = [];
-    await new Promise((resolve, reject) => {
-      bucket.openDownloadStream(fileId).on('data', (c) => chunks.push(c)).on('error', reject).on('end', resolve);
-    });
-    let out;
-    for (const quality of [72, 60, 48]) {
-      out = await sharp(Buffer.concat(chunks)).rotate().resize(1200, 630, { fit: 'cover', position: 'attention' })
-        .jpeg({ quality, mozjpeg: true }).toBuffer();
-      if (out.length <= 280 * 1024) break;
-    }
-    previewCache.set(id, out);
-    if (previewCache.size > 60) previewCache.delete(previewCache.keys().next().value);
-    send(out);
+    const buf = await require('../lib/sharePreview').getPreview(req.params.id);
+    if (!buf) return res.redirect(302, `/api/files/${req.params.id}`);
+    res.set('Content-Type', 'image/jpeg');
+    res.set('Content-Disposition', 'inline; filename="preview.jpg"');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(buf);
   } catch (err) {
+    if (err.status === 400 || err.status === 404 || err.status === 415) return res.status(err.status).json({ error: err.message });
     console.error('Preview image error:', err.message);
     if (!res.headersSent) res.redirect(302, `/api/files/${req.params.id}`);
   }
@@ -1352,7 +1321,7 @@ router.get('/my-marketing-leads', async (req, res) => {
     const { projectShareText, SELECT: SHARE_SELECT } = require('../lib/projectShare');
     const { mapsLink } = require('../lib/marketingLeadWhatsApp');
     const shareOf = Object.fromEntries((await Property.find({ _id: { $in: linked.map((p) => p._id) } }).select(SHARE_SELECT).lean())
-      .map((p) => [String(p._id), projectShareText(p, mapsLink)]));
+      .map((p) => { require('../lib/sharePreview').warmPreview(p.imageUrl); return [String(p._id), projectShareText(p, mapsLink)]; }));
     const leads = await MarketingLead.find({ propertyId: { $in: linked.map((p) => String(p._id)) }, ...team.visibilityFilter(ws) })
       .sort({ leadAt: -1, createdAt: -1 })
       .select('-rowKey -__v')

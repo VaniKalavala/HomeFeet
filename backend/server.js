@@ -272,6 +272,7 @@ app.get('/share/property/:id', async (req, res) => {
     // Uploaded photos: the small preview copy (WhatsApp drops large images).
     const mainImage = property.imageUrl || property.plotDiagramUrl;
     const fileMatch = /^\/api\/files\/([a-f0-9]{24})$/i.exec(String(mainImage || ''));
+    if (fileMatch) require('./lib/sharePreview').warmPreview(mainImage); // ready before WhatsApp asks for it
     const imageUrl = fileMatch ? `${apiOrigin}/api/files/${fileMatch[1]}/preview` : absoluteUrl(apiOrigin, mainImage, frontendOrigin);
     const type = cleanType(property.developmentType);
     const location = require('./lib/placeName').placeName(property.locality, property.city, property.state);
