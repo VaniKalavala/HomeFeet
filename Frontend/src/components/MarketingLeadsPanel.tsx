@@ -173,6 +173,38 @@ const salutation = (name: string) => {
   return 'Sir/Madam';
 };
 const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+// Later chats: "Good morning / afternoon / evening" (India time) and a line
+// that fits where the lead is - visit booked (today / tomorrow / date), visit
+// done, follow-up date, negotiation - asking when they plan to visit the site.
+const WA_TZ = 'Asia/Kolkata';
+const istDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: WA_TZ }); // YYYY-MM-DD
+const niceDay = (d: Date) => d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: WA_TZ });
+const dayGap = (d: Date, now: Date) => Math.round((Date.parse(istDay(d)) - Date.parse(istDay(now))) / 86400000);
+const followUpMessage = (lead: MarketingLead, first: string, from: string, projectName: string, now = new Date()) => {
+  const hour = Number(now.toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: WA_TZ }));
+  const part = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const who = `${first ? `${titleCase(first)} ` : ''}${salutation(lead.name || '')}`;
+  const intro = `${part} ${who}, this is ${from || 'the sales team'}${projectName && projectName !== from ? (from.includes(' from ') ? `, ${projectName}` : ` from ${projectName}`) : ''}.`;
+  const proj = projectName || 'the project';
+  const stage = lead.crmStage || 'new';
+  const visit = lead.visitAt ? new Date(lead.visitAt) : null;
+  const follow = lead.nextFollowUpAt ? new Date(lead.nextFollowUpAt) : null;
+  let line: string;
+  if (stage === 'won') line = `Thank you for choosing ${proj}. Please let me know if you need anything at all.`;
+  else if (stage === 'lost') line = `Hope you are doing well. If you are still looking for a home, I would be happy to share the latest offers at ${proj}.`;
+  else if (visit && !Number.isNaN(visit.getTime())) {
+    const gap = dayGap(visit, now);
+    if (gap === 0) line = `Looking forward to seeing you at ${proj} today. Please let me know what time you will reach, and I will be there to show you around.`;
+    else if (gap === 1) line = `Just a reminder about your site visit to ${proj} tomorrow (${niceDay(visit)}). What time suits you, so I can be there to show you around?`;
+    else if (gap > 1) line = `Your site visit to ${proj} is planned for ${niceDay(visit)}. Is that still good for you, and what time would suit you?`;
+    else line = `Thank you for visiting ${proj}. How did you like it? Happy to answer any questions about the flats, price or payment plans.`;
+  } else if (stage === 'negotiation') line = `Just checking in about ${proj}. Have you had a chance to think it over? Happy to help with any questions on price or payment plans.`;
+  else if (follow && !Number.isNaN(follow.getTime()) && dayGap(follow, now) > 0) {
+    line = `Following up on your enquiry about ${proj}. When are you planning to visit the site? Would ${niceDay(follow)} work for you?`;
+  } else line = `Following up on your enquiry about ${proj}. When are you planning to visit the site? I can book a convenient time for you this week.`;
+  return `${intro}\n\n${line}`;
+};
+
 // First chat: greeting + project details. Chat already started: greeting only
 // (the sender carries on the conversation).
 const waMessage = (lead: MarketingLead, project: MarketingProject | undefined, workspace?: Workspace | null) => {
@@ -185,9 +217,7 @@ const waMessage = (lead: MarketingLead, project: MarketingProject | undefined, w
   const from = [meOk, company && company !== meOk ? company : ''].filter(Boolean).join(' from ');
   const started = Boolean(lead.whatsappChatStartedAt)
     || (lead.activity || []).some((a) => String(a.text || '').startsWith('Opened WhatsApp chat with the customer'));
-  if (started) {
-    return `${greet}, this is ${from || projectName || 'the sales team'}${projectName && projectName !== from ? `, ${projectName}` : ''}. `;
-  }
+  if (started) return followUpMessage(lead, first, from, projectName);
   const unit = (lead.answers || []).find((a) => /config|bhk|unit|flat|type/i.test(a.label) && /\d/.test(a.value))?.value || '';
   return [
     `${greet},${from ? ` this is ${from}.` : ''}`,
