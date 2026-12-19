@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Upload, Wand2, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 
@@ -891,6 +891,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     const seg = segs.filter((sg) => sg.clip && t > sg.start + 0.3 && t < sg.start + sg.duration - 0.3).pop();
     if (!seg || !seg.clip) { setMsg('Move the playhead onto a clip (not too close to its start or end) to split it.'); return null; }
     if (clips.length >= MAX_CLIPS) { setMsg(`Up to ${MAX_CLIPS} photos / clips per video.`); return null; }
+    snap();
     const c = seg.clip, local = Math.round((t - seg.start) * 10) / 10;
     let el: HTMLImageElement | HTMLVideoElement = c.el;
     if (c.kind === 'video') {
@@ -904,6 +905,106 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     setClips((list) => list.flatMap((x) => (x.id === c.id ? [a, b] : [x])));
     return b.id;
   };
+  // Undo for cuts and deletes in the editor (keeps the last 20 steps)
+  const undoStack = useRef<Array<{ clips: Clip[]; voices: VoiceClip[] }>>([]);
+  const [undoN, setUndoN] = useState(0);
+  const snap = () => { undoStack.current = [...undoStack.current.slice(-19), { clips, voices }]; setUndoN(undoStack.current.length); };
+  const undo = () => {
+    const last = undoStack.current.pop(); setUndoN(undoStack.current.length);
+    if (!last) return;
+    setClips(last.clips); setVoices(last.voices); setSel(null);
+  };
+  // the clip under the playhead, if it is the selected one
+  const clipAtHead = (id: string) => {
+    const sg = segs.find((x) => x.clip?.id === id);
+    if (!sg) return null;
+    const local = Math.round((headRef.current - sg.start) * 10) / 10;
+    if (local < 0.3 || local > sg.duration - 0.3) { setMsg('Move the playhead inside this clip (not too close to its start or end), then cut.'); return null; }
+    return { c: sg.clip as Clip, local };
+  };
+  // remove the part of the clip before / after the playhead
+  const cutClip = (id: string, side: 'before' | 'after') => {
+    const hit = clipAtHead(id); if (!hit) return;
+    const { c, local } = hit;
+    snap();
+    setClips((list) => list.map((x) => {
+      if (x.id !== c.id) return x;
+      if (side === 'after') return { ...x, duration: Math.max(0.5, local) };
+      const dur = Math.max(0.5, Math.round((x.duration - local) * 10) / 10);
+      if (x.kind !== 'video') return { ...x, duration: dur };
+      const trimStart = (x.trimStart || 0) + local;
+      return { ...x, trimStart, duration: dur, maxDuration: Math.min(30, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
+    }));
+    if (side === 'before') setHead(segs.find((x) => x.clip?.id === id)?.start || 0);
+  };
+  const delClip = (i: number) => { snap(); setClips((c) => c.filter((_, k) => k !== i)); setSel(null); };
+  // voice pieces: copy part of the sound into a new piece
+  const sliceVoice = (v: VoiceClip, from: number, to: number) => {
+    const sr = v.buf.sampleRate, a = Math.max(0, Math.floor(from * sr)), b = Math.min(v.buf.length, Math.floor(to * sr));
+    const buf = ac().createBuffer(v.buf.numberOfChannels, Math.max(1, b - a), sr);
+    for (let ch = 0; ch < v.buf.numberOfChannels; ch++) buf.copyToChannel(v.buf.getChannelData(ch).subarray(a, b), ch);
+    return { buf, url: URL.createObjectURL(toWav(buf, 600)), wave: waveOf(buf) };
+  };
+  const voiceAtHead = (v: VoiceClip) => {
+    const local = Math.round((headRef.current - v.start) * 100) / 100;
+    if (local < 0.2 || local > v.buf.duration - 0.2) { setMsg('Move the playhead inside this voice-over (not too close to its start or end), then cut.'); return null; }
+    return local;
+  };
+  const splitVoice = (v: VoiceClip) => {
+    const local = voiceAtHead(v); if (local === null) return;
+    snap();
+    const a = sliceVoice(v, 0, local), b = sliceVoice(v, local, v.buf.duration), id = uid();
+    const base = v.label.replace(/ · \d+$/, '');
+    setVoices((l) => l.flatMap((x) => (x.id === v.id ? [{ ...x, ...a }, { ...x, ...b, id, start: Math.round((v.start + local) * 100) / 100, label: `${base} · ${l.length + 1}` }] : [x])));
+    setSel({ kind: 'voice', id }); setSelVoice(id);
+  };
+  const cutVoice = (v: VoiceClip, side: 'before' | 'after') => {
+    const local = voiceAtHead(v); if (local === null) return;
+    snap();
+    const part = side === 'after' ? sliceVoice(v, 0, local) : sliceVoice(v, local, v.buf.duration);
+    patchVoice(v.id, side === 'after' ? part : { ...part, start: Math.round((v.start + local) * 100) / 100 });
+  };
+  const copyVoiceHere = (v: VoiceClip) => {
+    snap();
+    const id = uid(), at = Math.min(Math.round(headRef.current * 10) / 10, Math.max(0, total - 0.2));
+    setVoices((l) => [...l, { ...v, ...sliceVoice(v, 0, v.buf.duration), id, start: at, label: `${v.label.replace(/ · \d+$/, '')} · ${l.length + 1}` }]);
+    setSel({ kind: 'voice', id }); setSelVoice(id);
+  };
+  // drag the yellow handles on a selected clip / voice-over to make it shorter (or longer, up to what the file has)
+  type TrimDrag = { kind: 'clip' | 'voice'; id: string; side: 'l' | 'r'; x0: number; d: number; lo: number; hi: number };
+  const [trimDrag, setTrimDrag] = useState<TrimDrag | null>(null);
+  const trimRef = useRef<TrimDrag | null>(null); trimRef.current = trimDrag;
+  const applyTrim = () => {
+    const t = trimRef.current; setTrimDrag(null);
+    if (!t || Math.abs(t.d) < 0.05) return;
+    snap();
+    if (t.kind === 'clip') {
+      setClips((list) => list.map((x) => {
+        if (x.id !== t.id) return x;
+        if (t.side === 'r') return { ...x, duration: Math.round((x.duration + t.d) * 10) / 10 };
+        const duration = Math.round((x.duration - t.d) * 10) / 10;
+        if (x.kind !== 'video') return { ...x, duration };
+        const trimStart = Math.max(0, (x.trimStart || 0) + t.d);
+        return { ...x, trimStart, duration, maxDuration: Math.min(30, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
+      }));
+    } else {
+      const v = voices.find((x) => x.id === t.id); if (!v) return;
+      if (t.side === 'r') patchVoice(v.id, sliceVoice(v, 0, v.buf.duration + t.d));
+      else patchVoice(v.id, { ...sliceVoice(v, t.d, v.buf.duration), start: Math.round((v.start + t.d) * 100) / 100 });
+    }
+  };
+  const trimHandle = (kind: 'clip' | 'voice', id: string, side: 'l' | 'r', lo: number, hi: number) => (
+    <span aria-label={side === 'l' ? 'Drag to cut the start' : 'Drag to cut the end'} title={side === 'l' ? 'Drag to cut the start' : 'Drag to cut the end'}
+      onPointerDown={(e) => { e.stopPropagation(); if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); setTrimDrag({ kind, id, side, x0: e.clientX, d: 0, lo, hi }); }}
+      onPointerMove={(e) => { e.stopPropagation(); const x = e.clientX; setTrimDrag((t) => (t && t.id === id && t.side === side ? { ...t, d: Math.max(t.lo, Math.min(t.hi, Math.round(((x - t.x0) / pps) * 10) / 10)) } : t)); }}
+      onPointerUp={(e) => { e.stopPropagation(); applyTrim(); }}
+      onPointerCancel={(e) => { e.stopPropagation(); setTrimDrag(null); }}
+      onClick={(e) => e.stopPropagation()}
+      className={`absolute inset-y-0 z-20 flex w-3.5 cursor-ew-resize touch-none items-center justify-center bg-amber-400 ${side === 'l' ? 'left-0' : 'right-0'}`}>
+      <span className="h-3 w-0.5 rounded bg-white" />
+    </span>
+  );
+  const delVoice = (id: string) => { snap(); setVoices((l) => l.filter((x) => x.id !== id)); setSel(null); setSelVoice('new'); };
   const setMove = (i: number, mv: string) => setClips((c) => c.map((x, k) => (k === i ? { ...x, move: mv } : x)));
   const setAllMoves = (mv: string) => { setAllMove(mv); setClips((c) => c.map((x) => (x.kind === 'image' ? { ...x, move: mv } : x))); };
   const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d } : x)));
@@ -1742,11 +1843,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               {segs.map((sg) => {
                 const isSel = sg.clip && sel?.kind === 'clip' && sel.id === sg.clip.id;
                 const bg = sg.clip ? (sg.clip.kind === 'image' ? sg.clip.url : sg.clip.thumb || '') : '';
+                const c = sg.clip, td = c && trimDrag?.kind === 'clip' && trimDrag.id === c.id ? trimDrag : null;
+                const dl = td?.side === 'l' ? td.d : 0, dur = sg.duration + (td ? (td.side === 'r' ? td.d : -td.d) : 0);
                 return (
                   <button key={sg.clip?.id || 'end'} type="button" onClick={() => (sg.clip ? setSel(isSel ? null : { kind: 'clip', id: sg.clip.id }) : openTool('camera'))}
                     className={`absolute inset-y-0.5 overflow-hidden rounded-md border-2 text-left ${isSel ? 'z-10 border-amber-400' : 'border-white'} ${sg.clip ? 'bg-slate-700' : 'bg-gradient-to-br from-teal-600 to-cyan-700'}`}
-                    style={{ left: at(sg.start), width: Math.max(8, sg.duration * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
-                    <span className="absolute bottom-0.5 left-1 rounded bg-black/55 px-1 text-[9px] font-semibold text-white">{sg.clip ? `${sg.duration.toFixed(1)}s` : 'Contact card'}</span>
+                    style={{ left: at(sg.start + dl), width: Math.max(8, dur * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
+                    <span className={`absolute bottom-0.5 rounded bg-black/55 px-1 text-[9px] font-semibold text-white ${isSel ? 'left-4' : 'left-1'}`}>{sg.clip ? `${dur.toFixed(1)}s` : 'Contact card'}</span>
+                    {isSel && c && trimHandle('clip', c.id, 'l', c.kind === 'video' ? -(c.trimStart || 0) : Math.min(0, c.duration - c.maxDuration), Math.max(0, c.duration - 0.5))}
+                    {isSel && c && trimHandle('clip', c.id, 'r', Math.min(0, 0.5 - c.duration), Math.max(0, c.maxDuration - c.duration))}
                   </button>
                 );
               })}
@@ -1756,6 +1861,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               {voices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
               {voices.map((v) => {
                 const isSel = sel?.kind === 'voice' && sel.id === v.id;
+                const td = trimDrag?.kind === 'voice' && trimDrag.id === v.id ? trimDrag : null;
+                const dl = td?.side === 'l' ? td.d : 0, vdur = v.buf.duration + (td ? (td.side === 'r' ? td.d : -td.d) : 0);
                 return (
                   <div key={v.id} role="button" tabIndex={0} aria-label={`Voice-over: ${v.label}`}
                     onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceDrag.current = { id: v.id, x: e.clientX, start: v.start, moved: false }; }}
@@ -1763,8 +1870,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                     onPointerUp={() => { const d = voiceDrag.current; voiceDrag.current = null; if (d && !d.moved) { setSel(isSel ? null : { kind: 'voice', id: v.id }); setSelVoice(v.id); } }}
                     onPointerCancel={() => { voiceDrag.current = null; }}
                     className={`absolute inset-y-0.5 touch-none overflow-hidden rounded-md border-2 bg-rose-50 ${isSel ? 'z-10 border-amber-400' : 'border-rose-200'}`}
-                    style={{ left: at(v.start), width: Math.max(10, v.buf.duration * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
-                    <span className="absolute left-1 top-0 max-w-full truncate text-[9px] font-semibold text-rose-900">{v.label}</span>
+                    style={{ left: at(v.start + dl), width: Math.max(10, vdur * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
+                    <span className={`absolute top-0 max-w-full truncate text-[9px] font-semibold text-rose-900 ${isSel ? 'left-4' : 'left-1'}`}>{td ? `${vdur.toFixed(1)}s` : v.label}</span>
+                    {isSel && trimHandle('voice', v.id, 'l', 0, Math.max(0, v.buf.duration - 0.2))}
+                    {isSel && trimHandle('voice', v.id, 'r', Math.min(0, 0.2 - v.buf.duration), 0)}
                   </div>
                 );
               })}
@@ -1782,24 +1891,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     <div className="border-t border-slate-200 bg-white">
       {selClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
           {tool('split', <Scissors className="h-5 w-5" />, 'Split', async () => { const id = await splitAt(head); if (id) setSel({ kind: 'clip', id }); })}
+          {tool('cutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutClip(selClip.id, 'before'))}
+          {tool('cuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutClip(selClip.id, 'after'))}
           {tool('trim', <SlidersHorizontal className="h-5 w-5" />, selClip.kind === 'video' ? 'Trim' : 'Length', () => openTool('clip'))}
           {selClip.kind === 'image' && tool('cam', <Camera className="h-5 w-5" />, 'Camera', () => openTool('clip'))}
           {tool('left', <ChevronLeft className="h-5 w-5" />, 'Move left', () => move(selClipIdx, -1), { disabled: selClipIdx === 0 })}
           {tool('right', <ChevronRight className="h-5 w-5" />, 'Move right', () => move(selClipIdx, 1), { disabled: selClipIdx === clips.length - 1 })}
           {fileTool('addafter', 'Add after', selClipIdx)}
-          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { remove(selClipIdx); setSel(null); }, { danger: true })}
+          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => delClip(selClipIdx), { danger: true })}
           {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
         </div>
       ) : selVoiceClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
+          {tool('vsplit', <Scissors className="h-5 w-5" />, 'Split', () => splitVoice(selVoiceClip))}
+          {tool('vcutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutVoice(selVoiceClip, 'before'))}
+          {tool('vcuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutVoice(selVoiceClip, 'after'))}
+          {tool('vcopy', <Copy className="h-5 w-5" />, 'Copy here', () => copyVoiceHere(selVoiceClip))}
           {tool('here', <SkipForward className="h-5 w-5" />, 'Start here', () => patchVoice(selVoiceClip.id, { start: Math.min(Math.round(head * 10) / 10, Math.max(0, total - 0.2)) }))}
           {tool('edit', <Mic className="h-5 w-5" />, 'Edit', () => { setSelVoice(selVoiceClip.id); openTool('voice'); })}
-          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { removeVoice(selVoiceClip.id); setSel(null); setSelVoice('new'); }, { danger: true })}
+          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => delVoice(selVoiceClip.id), { danger: true })}
           {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
         </div>
       ) : (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
           {fileTool('add', 'Add clips', -1)}
           {tool('size', <Crop className="h-5 w-5" />, 'Size', () => openTool('size'))}
           {tool('text', <Type className="h-5 w-5" />, 'Text', () => openTool('text'))}
@@ -1807,7 +1925,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           {tool('design', <Palette className="h-5 w-5" />, 'Design', () => openTool('design'))}
           {tool('fx', <Sparkles className="h-5 w-5" />, 'Effects', () => openTool('fx'))}
           {tool('camera', <Camera className="h-5 w-5" />, 'Camera', () => openTool('camera'))}
-          {tool('voice', <Mic className="h-5 w-5" />, 'Voice', () => openTool('voice'))}
+          {tool('voice', <Mic className="h-5 w-5" />, 'Add voice', () => { setSelVoice('new'); openTool('voice'); })}
           {tool('music', <Music className="h-5 w-5" />, 'Music', () => openTool('music'))}
           {isAdmin && tool('library', <Upload className="h-5 w-5" />, 'Library', () => openTool('library'))}
         </div>
@@ -1826,7 +1944,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => { setMove(selClipIdx, k); setAllMove('mixed'); }} className={opt((selClip.move || 'auto') === k)}>{n}</button>)}</div>
         </div>
       )}
-      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">To cut out a part: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Drag the yellow handles at the ends of a selected clip or voice-over to make it shorter. Cut before / Cut after removes the part of the clip before or after the playhead. To cut out a part in the middle: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
     </div>
   );
   const cameraEditor = (
