@@ -1623,7 +1623,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       className={`touch-none rounded-lg bg-slate-900 ${hoverLogo ? 'cursor-grab active:cursor-grabbing' : ''} ${cls}`} />
   );
   if (isMobile) {
-    const half = tlW / 2;
+    const half = 20; // playhead near the left edge of the timeline
     const at = (t: number) => half + t * pps;
     const selClip = sel?.kind === 'clip' ? clips.find((c) => c.id === sel.id) || null : null;
     const selClipIdx = selClip ? clips.indexOf(selClip) : -1;
@@ -1634,7 +1634,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step);
     const rowBtn = 'flex h-full w-full items-center justify-center text-slate-500 hover:text-teal-700';
     const empty = (text: string, onClick: () => void) => (
-      <button type="button" onClick={onClick} className="absolute inset-y-0.5 rounded-md border border-dashed border-slate-300 bg-slate-50 px-2 text-left text-[11px] text-slate-400" style={{ left: half, width: Math.max(140, total * pps) }}>{text}</button>
+      <button type="button" onClick={onClick} className="absolute inset-y-0.5 truncate whitespace-nowrap rounded-md border border-dashed border-slate-300 bg-slate-50 px-2 text-left text-[11px] text-slate-400" style={{ left: half, width: Math.max(tlW - half - 8, total * pps) }}>{text}</button>
     );
     const tool = (key: string, icon: React.ReactNode, name: string, onClick: () => void, opts: { danger?: boolean; disabled?: boolean } = {}) => (
       <button key={key} type="button" onClick={onClick} disabled={opts.disabled || busy} className={`flex w-[62px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold disabled:opacity-40 ${opts.danger ? 'text-red-600' : 'text-slate-700 hover:bg-teal-50 hover:text-teal-700'}`}>{icon}<span className="leading-tight">{name}</span></button>
@@ -1652,7 +1652,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       if (timeRef.current) timeRef.current.textContent = `${fmtT(t)} / ${fmtT(total)}`;
     };
     return (
-      <div ref={rootRef} className="flex scroll-mt-14 flex-col overflow-hidden border-y border-slate-200 bg-slate-50" style={{ height: 'calc(100dvh - 3.5rem)', width: '100vw', marginLeft: 'calc(50% - 50vw)' }}>
+      <div ref={rootRef} className="flex scroll-mt-14 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50" style={{ height: 'calc(100dvh - 4rem)' }}>
         {/* top bar */}
         <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
           <Film className="h-5 w-5 text-teal-600" /><span className="font-black text-slate-900">AD Video Maker</span>
@@ -1747,7 +1747,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </div>
             </div>
             {/* playhead */}
-            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-slate-900"><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>
+            <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-slate-900" style={{ left: half }}><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>
           </div>
         </div>
         {/* toolbar */}
