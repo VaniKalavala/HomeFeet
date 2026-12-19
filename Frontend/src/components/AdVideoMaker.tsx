@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Upload, Wand2, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 
@@ -131,6 +131,8 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const fmtT = (s: number) => { const t = Math.max(0, s); return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`; };
 // Phone editor: which settings section is open in the bottom sheet (undefined = desktop page).
 const SheetCtx = React.createContext<string | null | undefined>(undefined);
+// desktop editor: a toolbar button asks a settings box to open, scroll into view and light up
+const FocusCtx = React.createContext<{ id: string; n: number }>({ id: '', n: 0 });
 
 const pickMime = () => {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -643,9 +645,13 @@ const Section: React.FC<{ id?: string; title: React.ReactNode; summary?: string;
   const sheet = React.useContext(SheetCtx);
   const boxRef = useRef<HTMLDivElement>(null);
   const clicked = useRef(false);
+  const focus = React.useContext(FocusCtx);
+  const seenFocus = useRef(focus.n);
   const [flash, setFlash] = useState(false);
   useEffect(() => {
-    if (!open || !clicked.current) return;
+    const asked = focus.id === id && focus.n !== seenFocus.current;
+    seenFocus.current = focus.n;
+    if (!open || !(clicked.current || asked)) return;
     clicked.current = false;
     setFlash(true);
     const t = setTimeout(() => setFlash(false), 900);
@@ -662,7 +668,7 @@ const Section: React.FC<{ id?: string; title: React.ReactNode; summary?: string;
       }
     });
     return () => { clearTimeout(t); cancelAnimationFrame(raf); };
-  }, [open]);
+  }, [open, focus.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // phone editor: only the section opened from the toolbar, without its header
   if (sheet !== undefined) return id === sheet ? <div className="space-y-3">{children}</div> : null;
   return (
@@ -701,6 +707,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [camSpeed, setCamSpeed] = useState(1);
   const [palOpen, setPalOpen] = useState(false);
   const sec = (id: string) => ({ id, open: openSec === id, onToggle: () => setOpenSec((cur) => (cur === id ? '' : id)) });
+  const [focusReq, setFocusReq] = useState({ id: '', n: 0 });
+  const deskPanelRef = useRef<HTMLDivElement>(null);
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
   const dragRef = useRef<{ kind: LogoKind | 'offer'; dx: number; dy: number } | null>(null);
@@ -776,6 +784,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const timeRef = useRef<HTMLSpanElement>(null);
   const voiceDrag = useRef<{ id: string; x: number; start: number; moved: boolean } | null>(null);
   const scrollRaf = useRef(0);
+  const userZoom = useRef(false); // desktop fits the whole video in the timeline until the user zooms
+  const headLineRef = useRef<HTMLDivElement>(null); // desktop: the playhead line moves along the timeline
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches);
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1023px)');
@@ -1138,7 +1148,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   };
 
   // Still preview: a moment in; the offer is shown in place without effects.
-  useEffect(() => { if (!playing && !exporting) drawAt(isMobile ? Math.min(head, total) : Math.min(1, total), false); });
+  useEffect(() => { if (!playing && !exporting) drawAt(Math.min(head, total), false); });
 
   // Plays the video from the start (preview) or records it (export).
   const run = async (record: boolean, from = 0) => {
@@ -1256,20 +1266,28 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
 
   const busy = playing || exporting || recording;
   useEffect(() => {
-    if (!isMobile || !tlRef.current) return;
+    if (!tlRef.current) return;
     const el = tlRef.current;
     const ro = new ResizeObserver(() => setTlW(el.clientWidth));
     ro.observe(el); setTlW(el.clientWidth);
-    return () => ro.disconnect();
+    const wheel = (e: WheelEvent) => { if (!isMobile && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); el.scrollLeft += e.deltaY; } };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); };
   }, [isMobile]);
   useEffect(() => {
     const el = tlRef.current;
-    if (!isMobile || !el || playing) return;
-    if (Math.abs(el.scrollLeft - head * pps) > 1) el.scrollLeft = head * pps;
+    if (!el || playing) return;
+    if (isMobile) { if (Math.abs(el.scrollLeft - head * pps) > 1) el.scrollLeft = head * pps; return; }
+    const x = 20 + head * pps; // desktop: keep the playhead in view
+    if (x < el.scrollLeft + 10 || x > el.scrollLeft + el.clientWidth - 30) el.scrollLeft = Math.max(0, x - 60);
   }, [head, pps, isMobile, tlW, playing]);
   useEffect(() => { if (head > total) setHead(total); }, [total, head]);
+  useEffect(() => {
+    if (userZoom.current) return;
+    setPps(isMobile ? 40 : Math.max(10, Math.min(140, Math.floor((tlW - 60) / Math.max(1, total)))));
+  }, [isMobile, tlW, total]);
   const onTlScroll = () => {
-    if (playing || exporting) return;
+    if (!isMobile || playing || exporting) return;
     cancelAnimationFrame(scrollRaf.current);
     scrollRaf.current = requestAnimationFrame(() => { const el = tlRef.current; if (el) setHead(Math.max(0, Math.min(total, Math.round((el.scrollLeft / pps) * 10) / 10))); });
   };
@@ -1622,313 +1640,307 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     <canvas ref={canvasRef} width={W} height={H} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       className={`touch-none rounded-lg bg-slate-900 ${hoverLogo ? 'cursor-grab active:cursor-grabbing' : ''} ${cls}`} />
   );
-  if (isMobile) {
-    const half = 20; // playhead near the left edge of the timeline
-    const at = (t: number) => half + t * pps;
-    const selClip = sel?.kind === 'clip' ? clips.find((c) => c.id === sel.id) || null : null;
-    const selClipIdx = selClip ? clips.indexOf(selClip) : -1;
-    const selVoiceClip = sel?.kind === 'voice' ? voices.find((v) => v.id === sel.id) || null : null;
-    const offers = [offer, ...moreOffers].map((x) => x.trim()).filter(Boolean);
-    const offerEnd = offerTill > 0 ? Math.min(total, offerFrom + offerTill) : total;
-    const step = pps >= 30 ? 1 : pps >= 14 ? 2 : 5;
-    const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step);
-    const rowBtn = 'flex h-full w-full items-center justify-center text-slate-500 hover:text-teal-700';
-    const empty = (text: string, onClick: () => void) => (
-      <button type="button" onClick={onClick} className="absolute inset-y-0.5 truncate whitespace-nowrap rounded-md border border-dashed border-slate-300 bg-slate-50 px-2 text-left text-[11px] text-slate-400" style={{ left: half, width: Math.max(tlW - half - 8, total * pps) }}>{text}</button>
-    );
-    const tool = (key: string, icon: React.ReactNode, name: string, onClick: () => void, opts: { danger?: boolean; disabled?: boolean } = {}) => (
-      <button key={key} type="button" onClick={onClick} disabled={opts.disabled || busy} className={`flex w-[62px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold disabled:opacity-40 ${opts.danger ? 'text-red-600' : 'text-slate-700 hover:bg-teal-50 hover:text-teal-700'}`}>{icon}<span className="leading-tight">{name}</span></button>
-    );
-    const fileTool = (key: string, name: string, after: number) => (
-      <label key={key} className={`flex w-[62px] shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold text-teal-700 hover:bg-teal-50 ${busy ? 'pointer-events-none opacity-40' : ''}`}>
-        <Plus className="h-5 w-5" /><span className="leading-tight">{name}</span>
-        <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, after); e.target.value = ''; }} />
-      </label>
-    );
-    const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video' };
-    const goTo = (t: number) => setHead(Math.max(0, Math.min(total, t)));
-    onPlayTick.current = (t) => {
-      if (tlRef.current) tlRef.current.scrollLeft = t * pps;
-      if (timeRef.current) timeRef.current.textContent = `${fmtT(t)} / ${fmtT(total)}`;
-    };
-    return (
-      <div ref={rootRef} className="flex scroll-mt-14 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50" style={{ height: 'calc(100dvh - 4rem)' }}>
-        {/* top bar */}
-        <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-          <Film className="h-5 w-5 text-teal-600" /><span className="font-black text-slate-900">AD Video Maker</span>
-          <button type="button" onClick={() => { run(true); setSheet('export'); }} disabled={busy || !segs.length} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
-        </div>
-        {/* preview */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center p-2">
-          {canvasEl('max-h-full max-w-full shadow-md')}
-          <button type="button" onClick={() => canvasRef.current?.requestFullscreen?.().catch(() => {})} aria-label="Full screen" className="absolute bottom-2 right-2 rounded-lg bg-white/90 p-1.5 text-slate-700 shadow"><Maximize2 className="h-4 w-4" /></button>
-          {msg && <button type="button" onClick={() => setMsg('')} className="absolute inset-x-2 top-2 rounded-lg bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-900 shadow">{msg} <span className="text-amber-700 underline">OK</span></button>}
-        </div>
-        {/* play controls */}
-        <div className="flex items-center gap-1 border-t border-slate-200 bg-white px-2 py-1">
-          <span ref={timeRef} className="w-[92px] shrink-0 text-xs font-semibold tabular-nums text-slate-700">{fmtT(head)} / {fmtT(total)}</span>
-          <div className="flex flex-1 items-center justify-center gap-1">
-            <button type="button" onClick={() => goTo(0)} disabled={busy} aria-label="Go to start" className="rounded-full p-2 text-slate-700 disabled:opacity-40"><SkipBack className="h-5 w-5" /></button>
-            {!playing
-              ? <button type="button" onClick={() => run(false, head)} disabled={exporting || recording || !segs.length} aria-label="Play" className="rounded-full bg-teal-600 p-2.5 text-white shadow disabled:opacity-40"><Play className="h-5 w-5" /></button>
-              : <button type="button" onClick={() => stopRef.current?.()} aria-label="Pause" className="rounded-full bg-teal-600 p-2.5 text-white shadow"><Pause className="h-5 w-5" /></button>}
-            <button type="button" onClick={() => goTo(total)} disabled={busy} aria-label="Go to end" className="rounded-full p-2 text-slate-700 disabled:opacity-40"><SkipForward className="h-5 w-5" /></button>
-          </div>
-          <button type="button" onClick={() => setPps((p) => Math.max(10, Math.round(p / 1.5)))} aria-label="Zoom out" className="rounded p-1.5 text-slate-500"><Minus className="h-4 w-4" /></button>
-          <button type="button" onClick={() => setPps((p) => Math.min(140, Math.round(p * 1.5)))} aria-label="Zoom in" className="rounded p-1.5 text-slate-500"><Plus className="h-4 w-4" /></button>
-        </div>
-        {/* timeline */}
-        <div className="flex border-t border-slate-200 bg-white">
-          <div className="flex w-10 shrink-0 flex-col border-r border-slate-100 pt-4">
-            <div className="h-7"><button type="button" aria-label="Music" onClick={() => setSheet('music')} className={rowBtn}><Music className="h-4 w-4" /></button></div>
-            <div className="h-7"><button type="button" aria-label="Text and offers" onClick={() => setSheet('text')} className={rowBtn}><Type className="h-4 w-4" /></button></div>
-            <div className="h-7"><button type="button" aria-label="Logos" onClick={() => setSheet('logos')} className={rowBtn}><ImagePlus className="h-4 w-4" /></button></div>
-            <div className="h-12"><label aria-label="Add photos or videos" className={`${rowBtn} cursor-pointer`}><Film className="h-4 w-4" /><input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, selClipIdx); e.target.value = ''; }} /></label></div>
-            <div className="h-9"><button type="button" aria-label="Voice-over" onClick={() => { setSelVoice('new'); setSheet('voice'); }} className={rowBtn}><Mic className="h-4 w-4" /></button></div>
-          </div>
-          <div className="relative min-w-0 flex-1">
-            <div ref={tlRef} onScroll={onTlScroll} className="overflow-x-auto overflow-y-hidden pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div className="relative" style={{ width: total * pps + tlW, height: 16 + 28 * 3 + 48 + 36 }}>
-                {/* ruler */}
-                {ticks.map((t) => (
-                  <div key={t} className="absolute top-0 h-4 border-l border-slate-300 pl-0.5 text-[9px] leading-3 text-slate-400" style={{ left: at(t) }}>{t % (step * 2) === 0 ? fmtTime(t) : ''}</div>
-                ))}
-                {/* music */}
-                <div className="absolute inset-x-0" style={{ top: 16, height: 28 }}>
-                  {musicId !== 'none'
-                    ? <button type="button" onClick={() => setSheet('music')} className="absolute inset-y-0.5 truncate rounded-md bg-teal-100 px-2 text-left text-[11px] font-semibold text-teal-900" style={{ left: half, width: total * pps }}>🎵 {AD_TRACKS.find((t) => t.id === musicId)?.title || uploaded.find((t) => `up:${t.id}` === musicId)?.title || 'Music'}</button>
-                    : empty('Tap to add music', () => setSheet('music'))}
-                </div>
-                {/* text & offers */}
-                <div className="absolute inset-x-0" style={{ top: 44, height: 28 }}>
-                  {offers.length || title.trim()
-                    ? <button type="button" onClick={() => setSheet('text')} className="absolute inset-y-0.5 truncate rounded-md bg-amber-100 px-2 text-left text-[11px] font-semibold text-amber-900" style={{ left: at(offers.length ? offerFrom : 0), width: Math.max(40, ((offers.length ? offerEnd - offerFrom : total)) * pps) }}>T {offers.length ? offers.join(' · ') : title}</button>
-                    : empty('Tap to add project name, offer, phone', () => setSheet('text'))}
-                </div>
-                {/* logos */}
-                <div className="absolute inset-x-0" style={{ top: 72, height: 28 }}>
-                  {logos.length
-                    ? <button type="button" onClick={() => setSheet('logos')} className="absolute inset-y-0.5 truncate rounded-md bg-sky-100 px-2 text-left text-[11px] font-semibold text-sky-900" style={{ left: half, width: total * pps }}>🖼 {logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ')}</button>
-                    : empty('Tap to add logo', () => setSheet('logos'))}
-                </div>
-                {/* clips */}
-                <div className="absolute inset-x-0" style={{ top: 100, height: 48 }}>
-                  {segs.length === 0 && empty('Tap the + below to add photos and videos', () => {})}
-                  {segs.map((sg) => {
-                    const isSel = sg.clip && sel?.kind === 'clip' && sel.id === sg.clip.id;
-                    const bg = sg.clip ? (sg.clip.kind === 'image' ? sg.clip.url : sg.clip.thumb || '') : '';
-                    return (
-                      <button key={sg.clip?.id || 'end'} type="button" onClick={() => (sg.clip ? setSel(isSel ? null : { kind: 'clip', id: sg.clip.id }) : setSheet('camera'))}
-                        className={`absolute inset-y-0.5 overflow-hidden rounded-md border-2 text-left ${isSel ? 'z-10 border-amber-400' : 'border-white'} ${sg.clip ? 'bg-slate-700' : 'bg-gradient-to-br from-teal-600 to-cyan-700'}`}
-                        style={{ left: at(sg.start), width: Math.max(8, sg.duration * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
-                        <span className="absolute bottom-0.5 left-1 rounded bg-black/55 px-1 text-[9px] font-semibold text-white">{sg.clip ? `${sg.duration.toFixed(1)}s` : 'Contact card'}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {/* voice-overs (drag to move) */}
-                <div className="absolute inset-x-0" style={{ top: 148, height: 36 }}>
-                  {voices.length === 0 && empty('Tap to add voice-over here', () => { setSelVoice('new'); setSheet('voice'); })}
-                  {voices.map((v) => {
-                    const isSel = sel?.kind === 'voice' && sel.id === v.id;
-                    return (
-                      <div key={v.id} role="button" tabIndex={0} aria-label={`Voice-over: ${v.label}`}
-                        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceDrag.current = { id: v.id, x: e.clientX, start: v.start, moved: false }; }}
-                        onPointerMove={(e) => { const d = voiceDrag.current; if (!d || d.id !== v.id) return; const dx = e.clientX - d.x; if (Math.abs(dx) > 4) d.moved = true; if (d.moved) patchVoice(v.id, { start: Math.max(0, Math.min(Math.max(0, total - 0.2), Math.round((d.start + dx / pps) * 10) / 10)) }); }}
-                        onPointerUp={() => { const d = voiceDrag.current; voiceDrag.current = null; if (d && !d.moved) { setSel(isSel ? null : { kind: 'voice', id: v.id }); setSelVoice(v.id); } }}
-                        onPointerCancel={() => { voiceDrag.current = null; }}
-                        className={`absolute inset-y-0.5 touch-none overflow-hidden rounded-md border-2 bg-rose-50 ${isSel ? 'z-10 border-amber-400' : 'border-rose-200'}`}
-                        style={{ left: at(v.start), width: Math.max(10, v.buf.duration * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
-                        <span className="absolute left-1 top-0 max-w-full truncate text-[9px] font-semibold text-rose-900">{v.label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-            {/* playhead */}
-            <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-slate-900" style={{ left: half }}><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>
-          </div>
-        </div>
-        {/* toolbar */}
-        <div className="border-t border-slate-200 bg-white">
-          {selClip ? (
-            <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {tool('split', <Scissors className="h-5 w-5" />, 'Split', async () => { const id = await splitAt(head); if (id) setSel({ kind: 'clip', id }); })}
-              {tool('trim', <SlidersHorizontal className="h-5 w-5" />, selClip.kind === 'video' ? 'Trim' : 'Length', () => setSheet('clip'))}
-              {selClip.kind === 'image' && tool('cam', <Camera className="h-5 w-5" />, 'Camera', () => setSheet('clip'))}
-              {tool('left', <ChevronLeft className="h-5 w-5" />, 'Move left', () => move(selClipIdx, -1), { disabled: selClipIdx === 0 })}
-              {tool('right', <ChevronRight className="h-5 w-5" />, 'Move right', () => move(selClipIdx, 1), { disabled: selClipIdx === clips.length - 1 })}
-              {fileTool('addafter', 'Add after', selClipIdx)}
-              {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { remove(selClipIdx); setSel(null); }, { danger: true })}
-              {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
-            </div>
-          ) : selVoiceClip ? (
-            <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {tool('here', <SkipForward className="h-5 w-5" />, 'Start here', () => patchVoice(selVoiceClip.id, { start: Math.min(Math.round(head * 10) / 10, Math.max(0, total - 0.2)) }))}
-              {tool('edit', <Mic className="h-5 w-5" />, 'Edit', () => { setSelVoice(selVoiceClip.id); setSheet('voice'); })}
-              {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { removeVoice(selVoiceClip.id); setSel(null); setSelVoice('new'); }, { danger: true })}
-              {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
-            </div>
-          ) : (
-            <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {fileTool('add', 'Add clips', -1)}
-              {tool('size', <Crop className="h-5 w-5" />, 'Size', () => setSheet('size'))}
-              {tool('text', <Type className="h-5 w-5" />, 'Text', () => setSheet('text'))}
-              {tool('logos', <ImagePlus className="h-5 w-5" />, 'Logos', () => setSheet('logos'))}
-              {tool('design', <Palette className="h-5 w-5" />, 'Design', () => setSheet('design'))}
-              {tool('fx', <Sparkles className="h-5 w-5" />, 'Effects', () => setSheet('fx'))}
-              {tool('camera', <Camera className="h-5 w-5" />, 'Camera', () => setSheet('camera'))}
-              {tool('voice', <Mic className="h-5 w-5" />, 'Voice', () => setSheet('voice'))}
-              {tool('music', <Music className="h-5 w-5" />, 'Music', () => setSheet('music'))}
-              {isAdmin && tool('library', <Upload className="h-5 w-5" />, 'Library', () => setSheet('library'))}
-            </div>
-          )}
-        </div>
-        {/* bottom sheet */}
-        {(sheet || recording) && (
-          <>
-            <div className="fixed inset-0 z-40 bg-slate-900/30" onClick={() => { if (!recording && !exporting) setSheet(null); }} />
-            <div role="dialog" aria-label={SHEETS[sheet || 'voice']} className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75vh] flex-col rounded-t-2xl bg-white shadow-2xl">
-              <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5">
-                <span className="mx-auto h-1 w-10 rounded-full bg-slate-200 absolute left-1/2 top-1 -translate-x-1/2" />
-                <h2 className="font-bold text-teal-800">{SHEETS[sheet || 'voice']}</h2>
-                <button type="button" onClick={() => setSheet(null)} disabled={recording || exporting} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1 text-sm font-bold text-white disabled:opacity-40">Done</button>
-              </div>
-              <div className="overflow-y-auto overscroll-contain px-4 pb-6 pt-3">
-                {sheet === 'clip' && selClip && (
-                  <div className="space-y-3 text-sm">
-                    <div className="flex items-center gap-3"><div className="h-12 w-16 shrink-0 rounded bg-slate-200 bg-cover bg-center" style={{ backgroundImage: `url(${selClip.kind === 'image' ? selClip.url : selClip.thumb || ''})` }} /><p className="min-w-0 truncate font-semibold text-slate-800">{selClip.name}</p></div>
-                    {selClip.kind === 'video' && (selClip.srcDur || 0) > 1.5 && (
-                      <label className="block"><span className={label}>Skip the first</span><span className="flex items-center gap-2"><input type="range" min={0} max={Math.max(0, Math.floor(((selClip.srcDur || 1) - 1) * 10) / 10)} step={0.1} value={selClip.trimStart || 0} onChange={(e) => setTrim(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{(selClip.trimStart || 0).toFixed(1)}s</b></span></label>
-                    )}
-                    <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
-                    {selClip.kind === 'image' && (
-                      <div><span className={label}>Camera move</span>
-                        <div className="grid grid-cols-2 gap-1.5">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => { setMove(selClipIdx, k); setAllMove('mixed'); }} className={opt((selClip.move || 'auto') === k)}>{n}</button>)}</div>
-                      </div>
-                    )}
-                    <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">To cut out a part: put the playhead where it starts and tap <b>Split</b>, move to where it ends and tap <b>Split</b> again, then select the middle piece and tap <b>Delete</b>.</p>
-                  </div>
-                )}
-                {sheet === 'camera' && (
-                  <div className="space-y-3 text-sm">
-                    <div><span className={label}>Camera move for all photos</span>
-                      <div className="grid grid-cols-2 gap-1.5">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => setAllMoves(k)} className={opt(allMove === k)}>{n}</button>)}</div>
-                    </div>
-                    <div><span className={label}>Camera speed</span><div className="grid grid-cols-3 gap-1.5">{CAM_SPEEDS.map(([v, n]) => <button key={v} type="button" onClick={() => setCamSpeed(v)} className={opt(camSpeed === v)}>{n}</button>)}</div></div>
-                    <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" /> End with a contact card for
-                      <select value={endDur} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}s</option>)}</select></label>
-                  </div>
-                )}
-                {sheet === 'export' && (exporting || result ? exportStatus : <p className="text-sm text-slate-500">Getting ready…</p>)}
-                <SheetCtx.Provider value={sheet && !['clip', 'camera', 'export'].includes(sheet) ? sheet : recording ? 'voice' : null}>{settingsPanel}</SheetCtx.Provider>
-              </div>
-            </div>
-          </>
-        )}
+  const half = 20; // playhead near the left edge of the timeline
+  const at = (t: number) => half + t * pps;
+  const selClip = sel?.kind === 'clip' ? clips.find((c) => c.id === sel.id) || null : null;
+  const selClipIdx = selClip ? clips.indexOf(selClip) : -1;
+  const selVoiceClip = sel?.kind === 'voice' ? voices.find((v) => v.id === sel.id) || null : null;
+  const offers = [offer, ...moreOffers].map((x) => x.trim()).filter(Boolean);
+  const offerEnd = offerTill > 0 ? Math.min(total, offerFrom + offerTill) : total;
+  const step = pps >= 30 ? 1 : pps >= 14 ? 2 : 5;
+  const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step);
+  const rowBtn = 'flex h-full w-full items-center justify-center text-slate-500 hover:text-teal-700';
+  const empty = (text: string, onClick: () => void) => (
+    <button type="button" onClick={onClick} className="absolute inset-y-0.5 truncate whitespace-nowrap rounded-md border border-dashed border-slate-300 bg-slate-50 px-2 text-left text-[11px] text-slate-400" style={{ left: half, width: Math.max(tlW - half - 8, total * pps) }}>{text}</button>
+  );
+  const tool = (key: string, icon: React.ReactNode, name: string, onClick: () => void, opts: { danger?: boolean; disabled?: boolean } = {}) => (
+    <button key={key} type="button" onClick={onClick} disabled={opts.disabled || busy} className={`flex w-[62px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold disabled:opacity-40 ${opts.danger ? 'text-red-600' : 'text-slate-700 hover:bg-teal-50 hover:text-teal-700'}`}>{icon}<span className="leading-tight">{name}</span></button>
+  );
+  const fileTool = (key: string, name: string, after: number) => (
+    <label key={key} className={`flex w-[62px] shrink-0 cursor-pointer flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold text-teal-700 hover:bg-teal-50 ${busy ? 'pointer-events-none opacity-40' : ''}`}>
+      <Plus className="h-5 w-5" /><span className="leading-tight">{name}</span>
+      <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, after); e.target.value = ''; }} />
+    </label>
+  );
+  const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video' };
+  const goTo = (t: number) => setHead(Math.max(0, Math.min(total, t)));
+  onPlayTick.current = (t) => {
+    const el = tlRef.current;
+    if (el && isMobile) el.scrollLeft = t * pps;
+    if (el && !isMobile) {
+      const x = at(t);
+      if (headLineRef.current) headLineRef.current.style.left = `${x}px`;
+      if (x > el.scrollLeft + el.clientWidth - 30) el.scrollLeft = x - 60;
+    }
+    if (timeRef.current) timeRef.current.textContent = `${fmtT(t)} / ${fmtT(total)}`;
+  };
+  const tap = isMobile ? 'Tap' : 'Click';
+  const openTool = (id: string) => {
+    if (isMobile) { setSheet(id); return; }
+    if (id === 'clip' || id === 'camera') {
+      if (id === 'camera') setSel(null);
+      requestAnimationFrame(() => deskPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      return;
+    }
+    setOpenSec(id);
+    setFocusReq((f) => ({ id, n: f.n + 1 }));
+  };
+  const controlsRow = (
+    <div className="flex items-center gap-1 border-t border-slate-200 bg-white px-2 py-1">
+      <span ref={timeRef} className="w-[92px] shrink-0 text-xs font-semibold tabular-nums text-slate-700">{fmtT(head)} / {fmtT(total)}</span>
+      <div className="flex flex-1 items-center justify-center gap-1">
+        <button type="button" onClick={() => goTo(0)} disabled={busy} aria-label="Go to start" className="rounded-full p-2 text-slate-700 disabled:opacity-40"><SkipBack className="h-5 w-5" /></button>
+        {!playing
+          ? <button type="button" onClick={() => run(false, head)} disabled={exporting || recording || !segs.length} aria-label="Play" className="rounded-full bg-teal-600 p-2.5 text-white shadow disabled:opacity-40"><Play className="h-5 w-5" /></button>
+          : <button type="button" onClick={() => stopRef.current?.()} aria-label="Pause" className="rounded-full bg-teal-600 p-2.5 text-white shadow"><Pause className="h-5 w-5" /></button>}
+        <button type="button" onClick={() => goTo(total)} disabled={busy} aria-label="Go to end" className="rounded-full p-2 text-slate-700 disabled:opacity-40"><SkipForward className="h-5 w-5" /></button>
       </div>
-    );
-  }
+      <button type="button" onClick={() => { userZoom.current = true; setPps((p) => Math.max(10, Math.round(p / 1.5))); }} aria-label="Zoom out" className="rounded p-1.5 text-slate-500"><Minus className="h-4 w-4" /></button>
+      <button type="button" onClick={() => { userZoom.current = true; setPps((p) => Math.min(140, Math.round(p * 1.5))); }} aria-label="Zoom in" className="rounded p-1.5 text-slate-500"><Plus className="h-4 w-4" /></button>
+    </div>
+  );
+  const timelineEl = (
+    <div className="flex border-t border-slate-200 bg-white">
+      <div className="flex w-10 shrink-0 flex-col border-r border-slate-100 pt-4">
+        <div className="h-7"><button type="button" aria-label="Music" onClick={() => openTool('music')} className={rowBtn}><Music className="h-4 w-4" /></button></div>
+        <div className="h-7"><button type="button" aria-label="Text and offers" onClick={() => openTool('text')} className={rowBtn}><Type className="h-4 w-4" /></button></div>
+        <div className="h-7"><button type="button" aria-label="Logos" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4" /></button></div>
+        <div className="h-12"><label aria-label="Add photos or videos" className={`${rowBtn} cursor-pointer`}><Film className="h-4 w-4" /><input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, selClipIdx); e.target.value = ''; }} /></label></div>
+        <div className="h-9"><button type="button" aria-label="Voice-over" onClick={() => { setSelVoice('new'); openTool('voice'); }} className={rowBtn}><Mic className="h-4 w-4" /></button></div>
+      </div>
+      <div className="relative min-w-0 flex-1">
+        <div ref={tlRef} onScroll={onTlScroll} className={`overflow-x-auto overflow-y-hidden pb-1 ${isMobile ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}>
+          <div className="relative" style={{ width: isMobile ? total * pps + tlW : Math.max(tlW, total * pps + half + 40), height: 16 + 28 * 3 + 48 + 36 }}>
+            {/* ruler (click to jump there) */}
+            <div className="absolute inset-x-0 top-0 z-30 h-4 cursor-pointer touch-none" title="Click or drag to move the playhead"
+              onPointerDown={(e) => { if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); goTo(Math.round(((e.clientX - r.left - half) / pps) * 10) / 10); }}
+              onPointerMove={(e) => { if (busy || !e.currentTarget.hasPointerCapture(e.pointerId)) return; const r = e.currentTarget.getBoundingClientRect(); goTo(Math.round(((e.clientX - r.left - half) / pps) * 10) / 10); }} />
+            {ticks.map((t) => (
+              <div key={t} className="pointer-events-none absolute top-0 h-4 border-l border-slate-300 pl-0.5 text-[9px] leading-3 text-slate-400" style={{ left: at(t) }}>{t % (step * 2) === 0 ? fmtTime(t) : ''}</div>
+            ))}
+            {/* music */}
+            <div className="absolute inset-x-0" style={{ top: 16, height: 28 }}>
+              {musicId !== 'none'
+                ? <button type="button" onClick={() => openTool('music')} className="absolute inset-y-0.5 truncate rounded-md bg-teal-100 px-2 text-left text-[11px] font-semibold text-teal-900" style={{ left: half, width: total * pps }}>🎵 {AD_TRACKS.find((t) => t.id === musicId)?.title || uploaded.find((t) => `up:${t.id}` === musicId)?.title || 'Music'}</button>
+                : empty(`${tap} to add music`, () => openTool('music'))}
+            </div>
+            {/* text & offers */}
+            <div className="absolute inset-x-0" style={{ top: 44, height: 28 }}>
+              {offers.length || title.trim()
+                ? <button type="button" onClick={() => openTool('text')} className="absolute inset-y-0.5 truncate rounded-md bg-amber-100 px-2 text-left text-[11px] font-semibold text-amber-900" style={{ left: at(offers.length ? offerFrom : 0), width: Math.max(40, ((offers.length ? offerEnd - offerFrom : total)) * pps) }}>T {offers.length ? offers.join(' · ') : title}</button>
+                : empty(`${tap} to add project name, offer, phone`, () => openTool('text'))}
+            </div>
+            {/* logos */}
+            <div className="absolute inset-x-0" style={{ top: 72, height: 28 }}>
+              {logos.length
+                ? <button type="button" onClick={() => openTool('logos')} className="absolute inset-y-0.5 truncate rounded-md bg-sky-100 px-2 text-left text-[11px] font-semibold text-sky-900" style={{ left: half, width: total * pps }}>🖼 {logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ')}</button>
+                : empty(`${tap} to add logo`, () => openTool('logos'))}
+            </div>
+            {/* clips */}
+            <div className="absolute inset-x-0" style={{ top: 100, height: 48 }}>
+              {segs.length === 0 && empty(`${tap} + Add clips below to add photos and videos`, () => {})}
+              {segs.map((sg) => {
+                const isSel = sg.clip && sel?.kind === 'clip' && sel.id === sg.clip.id;
+                const bg = sg.clip ? (sg.clip.kind === 'image' ? sg.clip.url : sg.clip.thumb || '') : '';
+                return (
+                  <button key={sg.clip?.id || 'end'} type="button" onClick={() => (sg.clip ? setSel(isSel ? null : { kind: 'clip', id: sg.clip.id }) : openTool('camera'))}
+                    className={`absolute inset-y-0.5 overflow-hidden rounded-md border-2 text-left ${isSel ? 'z-10 border-amber-400' : 'border-white'} ${sg.clip ? 'bg-slate-700' : 'bg-gradient-to-br from-teal-600 to-cyan-700'}`}
+                    style={{ left: at(sg.start), width: Math.max(8, sg.duration * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
+                    <span className="absolute bottom-0.5 left-1 rounded bg-black/55 px-1 text-[9px] font-semibold text-white">{sg.clip ? `${sg.duration.toFixed(1)}s` : 'Contact card'}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {/* voice-overs (drag to move) */}
+            <div className="absolute inset-x-0" style={{ top: 148, height: 36 }}>
+              {voices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
+              {voices.map((v) => {
+                const isSel = sel?.kind === 'voice' && sel.id === v.id;
+                return (
+                  <div key={v.id} role="button" tabIndex={0} aria-label={`Voice-over: ${v.label}`}
+                    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceDrag.current = { id: v.id, x: e.clientX, start: v.start, moved: false }; }}
+                    onPointerMove={(e) => { const d = voiceDrag.current; if (!d || d.id !== v.id) return; const dx = e.clientX - d.x; if (Math.abs(dx) > 4) d.moved = true; if (d.moved) patchVoice(v.id, { start: Math.max(0, Math.min(Math.max(0, total - 0.2), Math.round((d.start + dx / pps) * 10) / 10)) }); }}
+                    onPointerUp={() => { const d = voiceDrag.current; voiceDrag.current = null; if (d && !d.moved) { setSel(isSel ? null : { kind: 'voice', id: v.id }); setSelVoice(v.id); } }}
+                    onPointerCancel={() => { voiceDrag.current = null; }}
+                    className={`absolute inset-y-0.5 touch-none overflow-hidden rounded-md border-2 bg-rose-50 ${isSel ? 'z-10 border-amber-400' : 'border-rose-200'}`}
+                    style={{ left: at(v.start), width: Math.max(10, v.buf.duration * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
+                    <span className="absolute left-1 top-0 max-w-full truncate text-[9px] font-semibold text-rose-900">{v.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {/* playhead (desktop: moves along the timeline) */}
+            {!isMobile && <div ref={headLineRef} className="pointer-events-none absolute inset-y-0 z-20 w-0.5 -translate-x-1/2 bg-slate-900" style={{ left: at(head) }}><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>}
+          </div>
+        </div>
+        {/* playhead (phones: fixed, the timeline slides under it) */}
+        {isMobile && <div className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-slate-900" style={{ left: half }}><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>}
+      </div>
+    </div>
+  );
+  const toolbarEl = (
+    <div className="border-t border-slate-200 bg-white">
+      {selClip ? (
+        <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {tool('split', <Scissors className="h-5 w-5" />, 'Split', async () => { const id = await splitAt(head); if (id) setSel({ kind: 'clip', id }); })}
+          {tool('trim', <SlidersHorizontal className="h-5 w-5" />, selClip.kind === 'video' ? 'Trim' : 'Length', () => openTool('clip'))}
+          {selClip.kind === 'image' && tool('cam', <Camera className="h-5 w-5" />, 'Camera', () => openTool('clip'))}
+          {tool('left', <ChevronLeft className="h-5 w-5" />, 'Move left', () => move(selClipIdx, -1), { disabled: selClipIdx === 0 })}
+          {tool('right', <ChevronRight className="h-5 w-5" />, 'Move right', () => move(selClipIdx, 1), { disabled: selClipIdx === clips.length - 1 })}
+          {fileTool('addafter', 'Add after', selClipIdx)}
+          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { remove(selClipIdx); setSel(null); }, { danger: true })}
+          {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
+        </div>
+      ) : selVoiceClip ? (
+        <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {tool('here', <SkipForward className="h-5 w-5" />, 'Start here', () => patchVoice(selVoiceClip.id, { start: Math.min(Math.round(head * 10) / 10, Math.max(0, total - 0.2)) }))}
+          {tool('edit', <Mic className="h-5 w-5" />, 'Edit', () => { setSelVoice(selVoiceClip.id); openTool('voice'); })}
+          {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => { removeVoice(selVoiceClip.id); setSel(null); setSelVoice('new'); }, { danger: true })}
+          {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
+        </div>
+      ) : (
+        <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {fileTool('add', 'Add clips', -1)}
+          {tool('size', <Crop className="h-5 w-5" />, 'Size', () => openTool('size'))}
+          {tool('text', <Type className="h-5 w-5" />, 'Text', () => openTool('text'))}
+          {tool('logos', <ImagePlus className="h-5 w-5" />, 'Logos', () => openTool('logos'))}
+          {tool('design', <Palette className="h-5 w-5" />, 'Design', () => openTool('design'))}
+          {tool('fx', <Sparkles className="h-5 w-5" />, 'Effects', () => openTool('fx'))}
+          {tool('camera', <Camera className="h-5 w-5" />, 'Camera', () => openTool('camera'))}
+          {tool('voice', <Mic className="h-5 w-5" />, 'Voice', () => openTool('voice'))}
+          {tool('music', <Music className="h-5 w-5" />, 'Music', () => openTool('music'))}
+          {isAdmin && tool('library', <Upload className="h-5 w-5" />, 'Library', () => openTool('library'))}
+        </div>
+      )}
+    </div>
+  );
+  const clipEditor = selClip && (
+    <div className="space-y-3 text-sm">
+      <div className="flex items-center gap-3"><div className="h-12 w-16 shrink-0 rounded bg-slate-200 bg-cover bg-center" style={{ backgroundImage: `url(${selClip.kind === 'image' ? selClip.url : selClip.thumb || ''})` }} /><p className="min-w-0 truncate font-semibold text-slate-800">{selClip.name}</p></div>
+      {selClip.kind === 'video' && (selClip.srcDur || 0) > 1.5 && (
+        <label className="block"><span className={label}>Skip the first</span><span className="flex items-center gap-2"><input type="range" min={0} max={Math.max(0, Math.floor(((selClip.srcDur || 1) - 1) * 10) / 10)} step={0.1} value={selClip.trimStart || 0} onChange={(e) => setTrim(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{(selClip.trimStart || 0).toFixed(1)}s</b></span></label>
+      )}
+      <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
+      {selClip.kind === 'image' && (
+        <div><span className={label}>Camera move</span>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => { setMove(selClipIdx, k); setAllMove('mixed'); }} className={opt((selClip.move || 'auto') === k)}>{n}</button>)}</div>
+        </div>
+      )}
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">To cut out a part: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
+    </div>
+  );
+  const cameraEditor = (
+    <div className="space-y-3 text-sm">
+      <div><span className={label}>Camera move for all photos</span>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => setAllMoves(k)} className={opt(allMove === k)}>{n}</button>)}</div>
+      </div>
+      <div><span className={label}>Camera speed</span><div className="grid grid-cols-3 gap-1.5">{CAM_SPEEDS.map(([v, n]) => <button key={v} type="button" onClick={() => setCamSpeed(v)} className={opt(camSpeed === v)}>{n}</button>)}</div></div>
+      <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" /> End with a contact card for
+        <select value={endDur} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}s</option>)}</select></label>
+    </div>
+  );
+  if (isMobile) return (
+    <div ref={rootRef} className="flex scroll-mt-14 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50" style={{ height: 'calc(100dvh - 4rem)' }}>
+      {/* top bar */}
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+        <Film className="h-5 w-5 text-teal-600" /><span className="font-black text-slate-900">AD Video Maker</span>
+        <button type="button" onClick={() => { run(true); setSheet('export'); }} disabled={busy || !segs.length} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
+      </div>
+      {/* preview */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center p-2">
+        {canvasEl('max-h-full max-w-full shadow-md')}
+        <button type="button" onClick={() => canvasRef.current?.requestFullscreen?.().catch(() => {})} aria-label="Full screen" className="absolute bottom-2 right-2 rounded-lg bg-white/90 p-1.5 text-slate-700 shadow"><Maximize2 className="h-4 w-4" /></button>
+        {msg && <button type="button" onClick={() => setMsg('')} className="absolute inset-x-2 top-2 rounded-lg bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-900 shadow">{msg} <span className="text-amber-700 underline">OK</span></button>}
+      </div>
+      {/* play controls */}
+      {controlsRow}
+      {/* timeline */}
+      {timelineEl}
+      {/* toolbar */}
+      {toolbarEl}
+      {/* bottom sheet */}
+      {(sheet || recording) && (
+        <>
+          <div className="fixed inset-0 z-40 bg-slate-900/30" onClick={() => { if (!recording && !exporting) setSheet(null); }} />
+          <div role="dialog" aria-label={SHEETS[sheet || 'voice']} className="fixed inset-x-0 bottom-0 z-50 flex max-h-[75vh] flex-col rounded-t-2xl bg-white shadow-2xl">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5">
+              <span className="mx-auto h-1 w-10 rounded-full bg-slate-200 absolute left-1/2 top-1 -translate-x-1/2" />
+              <h2 className="font-bold text-teal-800">{SHEETS[sheet || 'voice']}</h2>
+              <button type="button" onClick={() => setSheet(null)} disabled={recording || exporting} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1 text-sm font-bold text-white disabled:opacity-40">Done</button>
+            </div>
+            <div className="overflow-y-auto overscroll-contain px-4 pb-6 pt-3">
+              {sheet === 'clip' && selClip && clipEditor}
+              {sheet === 'camera' && cameraEditor}
+              {sheet === 'export' && (exporting || result ? exportStatus : <p className="text-sm text-slate-500">Getting ready…</p>)}
+              <SheetCtx.Provider value={sheet && !['clip', 'camera', 'export'].includes(sheet) ? sheet : recording ? 'voice' : null}>{settingsPanel}</SheetCtx.Provider>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
 
   return (
     <div ref={rootRef} className="scroll-mt-16 space-y-4">
-      {/* title with the intro beside it on wide screens, under it on phones */}
+      {/* title with the intro beside it */}
       <div className="lg:flex lg:items-baseline lg:gap-4">
         <h1 className="flex shrink-0 items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
         <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Stays on your device until you download it.</p>
       </div>
       {msg && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{msg}</p>}
 
+      <FocusCtx.Provider value={focusReq}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)]">
-        {/* left: preview */}
-        <div className="space-y-3">
-          <div className={`${box} flex flex-col items-center`}>
-            <canvas ref={canvasRef} width={W} height={H} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-              className={`h-auto max-h-[520px] w-auto max-w-full touch-none rounded-lg bg-slate-900 ${hoverLogo ? 'cursor-grab active:cursor-grabbing' : ''}`} />
-            {(logos.length > 0 || offer.trim()) && !playing && !exporting && <p className="mt-1 text-xs text-slate-500">Tip: drag the {logos.length ? 'logos and the ' : ''}offer banner on the picture to place {logos.length ? 'them' : 'it'} anywhere.</p>}
-            <div className="mt-3 flex w-full flex-wrap items-center gap-2">
-              {!playing ? (
-                <button type="button" onClick={() => run(false)} disabled={busy || !segs.length} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Play className="h-4 w-4" /> Preview</button>
-              ) : (
-                <button type="button" onClick={() => stopRef.current?.()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white"><Pause className="h-4 w-4" /> Stop</button>
-              )}
-              <button type="button" onClick={() => run(true)} disabled={busy || !segs.length} className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-4 py-2 text-sm font-bold text-white hover:from-teal-700 hover:to-cyan-800 disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
-              <span className="ml-auto text-sm font-semibold text-slate-600">Length {fmtTime(total)}</span>
+        {/* left: editor */}
+        <div className="min-w-0 space-y-3">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 shadow-sm">
+            {/* top bar */}
+            <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
+              <span className="text-sm font-semibold text-slate-600">{clips.length} clip{clips.length === 1 ? '' : 's'} · Length {fmtTime(total)}</span>
+              <button type="button" onClick={() => run(true)} disabled={busy || !segs.length} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-4 py-2 text-sm font-bold text-white hover:from-teal-700 hover:to-cyan-800 disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
             </div>
-            {exportStatus}
+            {(exporting || result) && <div className="border-b border-slate-200 bg-white px-3 pb-3">{exportStatus}</div>}
+            {/* preview */}
+            <div className="relative flex items-center justify-center p-3">
+              {canvasEl('h-auto max-h-[max(240px,calc(100vh-34rem))] w-auto max-w-full shadow-md')}
+              <button type="button" onClick={() => canvasRef.current?.requestFullscreen?.().catch(() => {})} aria-label="Full screen" title="Full screen" className="absolute bottom-3 right-3 rounded-lg bg-white/90 p-1.5 text-slate-700 shadow hover:bg-white"><Maximize2 className="h-4 w-4" /></button>
+            </div>
+            {(logos.length > 0 || offer.trim()) && !playing && !exporting && <p className="-mt-2 pb-2 text-center text-xs text-slate-500">Tip: drag the {logos.length ? 'logos and the ' : ''}offer banner on the picture to place {logos.length ? 'them' : 'it'} anywhere.</p>}
+            {controlsRow}
+            {timelineEl}
+            {toolbarEl}
           </div>
 
-          <div className={box}>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-bold text-slate-900">Photos &amp; video clips ({clips.length})</h2>
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 ${busy ? 'pointer-events-none opacity-50' : ''}`}>
-                <ImagePlus className="h-4 w-4" /> Add photos / videos
-                <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-              </label>
-            </div>
-            {clips.length === 0 ? <p className="text-sm text-slate-500">Add project photos, walkthrough clips or drone shots. They play in this order with a smooth fade between them. Photos get a camera move - drone fly-in, fly over, walk in and more.</p> : (
+          {/* selected clip, or settings for all clips */}
+          <div ref={deskPanelRef} className={`${box} scroll-mt-20`}>
+            {selClip ? (
               <>
-              {clips.some((c) => c.kind === 'image') && (
-                <div className="mb-2 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-[1fr_auto]">
-                  <label className="flex min-w-0 items-center gap-2 text-xs font-semibold text-slate-600">
-                    <Film className="h-4 w-4 shrink-0 text-teal-600" /> <span className="shrink-0">Camera move for all photos</span>
-                    <select value={allMove} disabled={busy} onChange={(e) => setAllMoves(e.target.value)} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm font-normal text-slate-800">
-                      {allMove === 'mixed' && <option value="mixed">Set per photo</option>}
-                      {CAM_MOVES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                    Speed
-                    <select value={camSpeed} disabled={busy} onChange={(e) => setCamSpeed(Number(e.target.value))} className="flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm font-normal text-slate-800 sm:flex-none">
-                      {CAM_SPEEDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
-                    </select>
+                <div className="mb-3 flex items-center gap-2">
+                  <h2 className="font-bold text-slate-900">Clip {selClipIdx + 1} of {clips.length}</h2>
+                  <button type="button" onClick={() => setSel(null)} className="ml-auto rounded-lg border border-slate-300 px-3 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-50">Done</button>
+                </div>
+                {clipEditor}
+              </>
+            ) : (
+              <>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <h2 className="font-bold text-slate-900">Photos &amp; video clips ({clips.length})</h2>
+                  <label className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 ${busy ? 'pointer-events-none opacity-50' : ''}`}>
+                    <ImagePlus className="h-4 w-4" /> Add photos / videos
+                    <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, -1); e.target.value = ''; }} />
                   </label>
                 </div>
-              )}
-              <ul className="space-y-2">
-                {clips.map((c, i) => (
-                  <li key={c.id} className="flex items-center gap-3 rounded-lg border border-slate-200 p-2">
-                    {c.kind === 'image' ? <img src={c.url} alt="" className="h-12 w-16 rounded object-cover" /> : <video src={c.url} muted className="h-12 w-16 rounded bg-black object-cover" />}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-800">{i + 1}. {c.name}</p>
-                      <label className="flex items-center gap-2 text-xs text-slate-500">
-                        {c.kind === 'image' ? 'Show for' : 'Use first'}
-                        <input type="range" min={1} max={Math.max(1, Math.floor(c.maxDuration))} step={0.5} value={c.duration} disabled={busy} onChange={(e) => setDur(i, Number(e.target.value))} className="w-28 accent-teal-600" />
-                        <b>{c.duration}s</b>
-                      </label>
-                      {c.kind === 'video' && (c.srcDur || 0) > 1.5 && (
-                        <label className="flex items-center gap-2 text-xs text-slate-500">
-                          Skip first
-                          <input type="range" min={0} max={Math.max(0, Math.floor(((c.srcDur || 1) - 1) * 10) / 10)} step={0.1} value={c.trimStart || 0} disabled={busy} onChange={(e) => setTrim(i, Number(e.target.value))} className="w-28 accent-teal-600" />
-                          <b>{(c.trimStart || 0).toFixed(1)}s</b>
-                        </label>
-                      )}
-                      {c.kind === 'image' && (
-                        <select value={c.move || 'auto'} disabled={busy} onChange={(e) => { setMove(i, e.target.value); setAllMove('mixed'); }} title={(CAM_MOVES.find(([k]) => k === (c.move || 'auto')) || CAM_MOVES[0])[2]} aria-label="Camera move" className="mt-1 max-w-full rounded border border-slate-300 px-1 py-0.5 text-xs text-slate-700">
-                          {CAM_MOVES.map(([k, n]) => <option key={k} value={k}>🎥 {n}</option>)}
-                        </select>
-                      )}
-                    </div>
-                    <button type="button" title="Move up" disabled={busy || i === 0} onClick={() => move(i, -1)} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-                    <button type="button" title="Move down" disabled={busy || i === clips.length - 1} onClick={() => move(i, 1)} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
-                    <button type="button" title="Remove" disabled={busy} onClick={() => remove(i)} className="rounded p-1 text-red-500 hover:bg-red-50 disabled:opacity-30"><Trash2 className="h-4 w-4" /></button>
-                  </li>
-                ))}
-              </ul>
+                <p className="mb-3 text-xs text-slate-500">{clips.length === 0 ? 'Add project photos, walkthrough clips or drone shots. They play in order with a smooth fade between them.' : 'Click a clip in the timeline to trim it, split it, move it or change its camera move.'}</p>
+                {cameraEditor}
               </>
             )}
-            <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={endCard} disabled={busy} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" />
-              End with a contact card (logo, name, offer, phone) for
-              <select value={endDur} disabled={busy} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}s</option>)}</select>
-            </label>
           </div>
         </div>
 
         {/* right: settings */}
         {settingsPanel}
       </div>
+      </FocusCtx.Provider>
     </div>
   );
 };
