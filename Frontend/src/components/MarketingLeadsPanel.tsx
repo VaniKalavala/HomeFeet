@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, CalendarDays, Handshake, Mail, MapPinned, MessageCircle, MessageSquareText, Pencil, Phone, PhoneCall, Search, Sparkles, StickyNote, ThumbsDown, Trash2, Trophy, Users } from 'lucide-react';
+import { BellRing, CalendarDays, ChevronDown, Handshake, Mail, MapPinned, MessageCircle, MessageSquareText, Pencil, Phone, PhoneCall, Search, Sparkles, StickyNote, ThumbsDown, Trash2, Trophy, Users } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { LeadWhatsAppThread } from './WhatsAppConversations';
 import { AiCallBadge, LeadAiCalls, type AiCallingInfo, type LeadAiCall } from './AiCalling';
@@ -319,6 +319,9 @@ const MarketingLeadsPanel: React.FC<Props> = ({
   );
   const [stageFilter, setStageFilter] = useState('all');
   const [dueOnly, setDueOnly] = useState(false);
+  // phones: the stage cards can be minimized to a slim row (remembered on this device)
+  const [stagesOpen, setStagesOpen] = useState(() => localStorage.getItem('mlStagesOpen') === '1');
+  const toggleStages = () => setStagesOpen((o) => { localStorage.setItem('mlStagesOpen', o ? '0' : '1'); return !o; });
   const [savingId, setSavingId] = useState('');
   const [openNotesId, setOpenNotesId] = useState('');
   const [openChatId, setOpenChatId] = useState('');
@@ -556,20 +559,43 @@ const MarketingLeadsPanel: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {(() => {
+        const valueOf = (key: string) => (key === 'all' ? stats.total : key === 'due' ? stats.due : (stats.byStage[key] || 0));
+        const activeOf = (key: string) => (key === 'due' ? dueOnly : key === 'all' ? (stageFilter === 'all' && !dueOnly) : stageFilter === key);
+        const pick = (key: string) => {
+          if (key === 'due') { setDueOnly(!dueOnly); return; }
+          setDueOnly(false);
+          setStageFilter(key === 'all' || stageFilter === key ? 'all' : key);
+        };
+        return (
+      <div className="mb-4">
+        {/* phones: minimize / show the stage cards */}
+        <div className="mb-2 flex items-center justify-between sm:hidden">
+          <span className="text-sm font-bold text-slate-700">Lead stages</span>
+          <button type="button" onClick={toggleStages} aria-expanded={stagesOpen} className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700">
+            {stagesOpen ? 'Minimize' : 'Show cards'} <ChevronDown className={`h-3.5 w-3.5 transition-transform ${stagesOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+        {!stagesOpen && (
+          <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {STAGE_CARDS.map((card) => (
+              <button key={card.key} type="button" onClick={() => pick(card.key)} aria-pressed={activeOf(card.key)}
+                className={`shrink-0 whitespace-nowrap rounded-full bg-gradient-to-br ${card.cls} px-3 py-1.5 text-xs font-bold text-white shadow-sm ${activeOf(card.key) ? 'ring-2 ring-slate-900/40 ring-offset-1' : ''}`}>
+                {valueOf(card.key)} {card.label}
+              </button>
+            ))}
+          </div>
+        )}
+      <div className={`${stagesOpen ? 'grid' : 'hidden'} grid-cols-2 gap-3 sm:grid sm:grid-cols-4`}>
         {STAGE_CARDS.map((card) => {
           const Icon = card.icon;
-          const value = card.key === 'all' ? stats.total : card.key === 'due' ? stats.due : (stats.byStage[card.key] || 0);
-          const active = card.key === 'due' ? dueOnly : card.key === 'all' ? (stageFilter === 'all' && !dueOnly) : stageFilter === card.key;
+          const value = valueOf(card.key);
+          const active = activeOf(card.key);
           return (
             <button
               key={card.key}
               type="button"
-              onClick={() => {
-                if (card.key === 'due') { setDueOnly(!dueOnly); return; }
-                setDueOnly(false);
-                setStageFilter(card.key === 'all' || stageFilter === card.key ? 'all' : card.key);
-              }}
+              onClick={() => pick(card.key)}
               aria-pressed={active}
               className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${card.cls} p-4 text-left text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-4 ring-offset-2 ring-slate-900/30' : ''}`}
             >
@@ -581,6 +607,9 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           );
         })}
       </div>
+      </div>
+        );
+      })()}
 
       {canAssign && assignees.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
