@@ -1588,6 +1588,8 @@ const PropertiesListingPage: React.FC = () => {
 
   // property counts are for admins only (hidden from builders, owners, agents and buyers)
   const showStatCards = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
+  // "Showing X of Y properties" is hidden from owners, builders and agents
+  const hideShowingCount = !showStatCards && ['owner', 'builder', 'mediator'].includes(localStorage.getItem('accountType') || '');
   const statCards = [
     { label: 'Total Properties', value: properties.length || 0 },
     { label: 'In Discussion', value: properties.filter((property) => property.dealStatus === 'booked').length || 0 },
@@ -1792,9 +1794,11 @@ const PropertiesListingPage: React.FC = () => {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+              {!hideShowingCount && (
               <span className="font-semibold text-slate-600">
                 {loading ? 'Loading...' : `Showing ${visibleProperties.length} of ${properties.length} properties`}
               </span>
+              )}
               <button type="button" onClick={clearFilters} className="text-sm font-semibold text-teal-700 underline-offset-2 hover:underline sm:hidden">
                 Reset filters
               </button>
