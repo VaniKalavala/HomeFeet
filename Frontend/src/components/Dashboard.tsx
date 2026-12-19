@@ -138,6 +138,17 @@ const Dashboard: React.FC = () => {
     if (!tab) return;
     tabsNextMoveAt.current = Date.now() + 2000;
     tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    if (tab.textContent?.trim().startsWith('Marketing Leads')) scrollToLeads();
+  };
+  // Marketing Leads tab: scroll up so the lead counts, stages and leads start at the top of the screen
+  const scrollToLeads = () => {
+    let tries = 0;
+    const go = () => {
+      const el = document.getElementById('ml-top');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (tries++ < 10) setTimeout(go, 100);
+    };
+    setTimeout(go, 120);
   };
   const pauseTabs = () => { tabsNextMoveAt.current = Math.max(tabsNextMoveAt.current, Date.now() + 4000); };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
@@ -531,6 +542,7 @@ const Dashboard: React.FC = () => {
   const openMarketingLeads = (propertyId = 'all') => {
     setMarketingProjectFilter(propertyId);
     setActiveTab('marketingLeads');
+    scrollToLeads();
   };
 
   useEffect(() => {

@@ -552,7 +552,7 @@ const MarketingLeadsPanel: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-xs font-semibold text-slate-500">
+        <div id="ml-top" className="mt-3 flex scroll-mt-20 flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-xs font-semibold text-slate-500">
           <span>Today <b className="text-slate-900">{stats.today}</b></span>
           <span>Last 7 days <b className="text-slate-900">{stats.week}</b></span>
           <span>Repeated <b className="text-slate-900">{stats.repeated}</b></span>
@@ -571,21 +571,14 @@ const MarketingLeadsPanel: React.FC<Props> = ({
       <div className="mb-4">
         {/* phones: minimize / show the stage cards */}
         <div className="mb-2 flex items-center justify-between sm:hidden">
-          <span className="text-sm font-bold text-slate-700">Lead stages</span>
+          <span className="min-w-0 truncate text-sm font-bold text-slate-700">Lead stages{!stagesOpen && (() => {
+            const cur = STAGE_CARDS.find((c) => c.key !== 'all' && activeOf(c.key));
+            return cur ? <span className="font-semibold text-teal-700"> · {cur.label} ({valueOf(cur.key)})</span> : null;
+          })()}</span>
           <button type="button" onClick={toggleStages} aria-expanded={stagesOpen} className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700">
             {stagesOpen ? 'Minimize' : 'Show cards'} <ChevronDown className={`h-3.5 w-3.5 transition-transform ${stagesOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
-        {!stagesOpen && (
-          <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {STAGE_CARDS.map((card) => (
-              <button key={card.key} type="button" onClick={() => pick(card.key)} aria-pressed={activeOf(card.key)}
-                className={`shrink-0 whitespace-nowrap rounded-full bg-gradient-to-br ${card.cls} px-3 py-1.5 text-xs font-bold text-white shadow-sm ${activeOf(card.key) ? 'ring-2 ring-slate-900/40 ring-offset-1' : ''}`}>
-                {valueOf(card.key)} {card.label}
-              </button>
-            ))}
-          </div>
-        )}
       <div className={`${stagesOpen ? 'grid' : 'hidden'} grid-cols-2 gap-3 sm:grid sm:grid-cols-4`}>
         {STAGE_CARDS.map((card) => {
           const Icon = card.icon;
