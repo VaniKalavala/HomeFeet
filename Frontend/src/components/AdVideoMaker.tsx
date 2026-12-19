@@ -1198,15 +1198,70 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     return () => clearInterval(t);
   }, [recording]);
 
-  const fitToVoice = () => {
-    if (!voices.length || !clips.length) return;
-    const need = Math.max(...voices.map((v) => v.start + v.buf.duration)) + 0.8 + (endCard ? endDur - XFADE : 0);
-    const extra = need - total;
-    if (extra <= 0) { setMsg('The video is already longer than the voice-over.'); return; }
-    const imgs = clips.filter((c) => c.kind === 'image');
-    if (!imgs.length) { setMsg('Add photos (or longer video clips) to match the voice-over length.'); return; }
-    const per = extra / imgs.length;
-    setClips((c) => c.map((x) => (x.kind === 'image' ? { ...x, duration: Math.min(10, Math.round((x.duration + per) * 10) / 10) } : x)));
+  // ---- fit the voice-over to the video ----
+  const CHARS_PER_SEC = 11; // about how fast the AI voice speaks at Normal speed
+  const speechSecs = (text: string) => text.trim().length / (CHARS_PER_SEC * aiPace);
+  const voiceEnd = voices.length ? Math.max(...voices.map((v) => v.start + v.buf.duration)) : 0;
+  const overBy = Math.max(0, voiceEnd + 0.5 - total);
+  // longer photos (up to 12s each) and more of each video (up to what the file has)
+  const fitVideo = () => {
+    if (!clips.length) { setMsg('Add photos or video clips first.'); return; }
+    let extra = overBy;
+    if (extra <= 0.05) return;
+    snap();
+    const cap = (c: Clip) => (c.kind === 'image' ? 12 : c.maxDuration);
+    const durs = clips.map((c) => c.duration);
+    for (let round = 0; round < 20 && extra > 0.05; round++) {
+      const open = clips.map((c, k) => k).filter((k) => durs[k] < cap(clips[k]) - 0.05);
+      if (!open.length) break;
+      const per = extra / open.length;
+      for (const k of open) { const add = Math.min(per, cap(clips[k]) - durs[k]); durs[k] += add; extra -= add; }
+    }
+    setClips((list) => list.map((c, k) => (durs[k] === undefined ? c : { ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) })));
+    setMsg(extra > 0.3 ? `The video is now longer, but still ${Math.ceil(extra)}s shorter than the voice-over. Press "Repeat my clips", add more photos, or use a shorter script.` : '');
+  };
+  // play the clips again after the last one until the voice-over fits
+  const repeatClips = async () => {
+    if (!clips.length || overBy <= 0.05) return;
+    snap();
+    let need = overBy;
+    const add: Clip[] = [];
+    for (let k = 0; need > 0.05 && add.length + clips.length < MAX_CLIPS; k++) {
+      const c = clips[k % clips.length];
+      let el: HTMLImageElement | HTMLVideoElement = c.el;
+      if (c.kind === 'video') {
+        const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = c.url;
+        await new Promise<void>((res) => { v.onloadeddata = () => res(); v.onerror = () => res(); });
+        el = v;
+      }
+      add.push({ ...c, id: uid(), el });
+      need -= c.duration - XFADE;
+    }
+    // the last added clip only needs to be as long as what is left
+    if (add.length && need < 0) { const last = add[add.length - 1]; last.duration = Math.max(1, Math.round((last.duration + need) * 10) / 10); }
+    setClips((list) => [...list, ...add]);
+    if (need > 0.3) setMsg(`Up to ${MAX_CLIPS} photos / clips per video - still ${Math.ceil(need)}s short. Make photos longer or use a shorter script.`);
+  };
+  // stop every voice-over at the end of the video
+  const cutVoiceToVideo = () => {
+    if (!voices.some((v) => v.start + v.buf.duration > total + 0.05)) return;
+    snap();
+    setVoices((l) => l.filter((v) => v.start < total - 0.3).map((v) => (v.start + v.buf.duration > total + 0.05 ? { ...v, ...sliceVoice(v, 0, total - v.start) } : v)));
+  };
+  // a script short enough for this video (most important lines first)
+  const writeShortScript = () => {
+    const budget = Math.max(30, Math.floor((total - 0.8) * CHARS_PER_SEC * aiPace));
+    const name = title.trim(), by = company.trim(), off = offer.trim(), digits = phone.replace(/\D/g, '');
+    const lines: Array<[number, string]> = []; // [order, text] picked by priority
+    const pick = (order: number, text: string) => { const used = lines.reduce((a, [, t]) => a + t.length + 1, 0); if (text && used + text.length <= budget) lines.push([order, text]); };
+    pick(9, digits ? `Call ${digits.split('').join(' ')}.` : 'Book your site visit today.');
+    pick(0, name ? `${name}${by ? ` by ${by}` : ''}.` : by ? `${by} presents your dream home.` : digits ? 'Your dream home.' : 'Your dream home is ready.');
+    pick(2, off ? `${off}.` : '');
+    moreOffers.map((x) => x.trim()).filter(Boolean).forEach((x, k) => pick(3 + k, `${x}.`));
+    pick(1, 'Great location, quality homes.');
+    if (digits) pick(8, 'Visit today.');
+    if (!lines.length) { setMsg('This video is very short. Add photos to make room for a voice-over.'); return; }
+    setScript(lines.sort((a, b) => a[0] - b[0]).map(([, t]) => t).join(' '));
   };
 
   // ---- drawing ----
@@ -1400,6 +1455,18 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-xs font-semibold ${on ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`;
 
   // ---- phone editor (timeline + toolbar + bottom sheets) ----
+  const fitBtn = 'flex flex-col items-start gap-0.5 rounded-lg border border-teal-300 bg-white px-2.5 py-2 text-left text-xs font-bold text-teal-800 hover:bg-teal-50 disabled:opacity-50';
+  const fitPanel = (
+    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+      <p><b>Fit the voice to the video:</b> the voice-over ends at {fmtTime(Math.ceil(voiceEnd))} but the video is {fmtTime(total)}. Pick one:</p>
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <button type="button" onClick={fitVideo} disabled={busy || !clips.length} className={fitBtn}>Make the video longer<span className="font-normal text-slate-500">(photos up to 12s, more of each clip)</span></button>
+        <button type="button" onClick={repeatClips} disabled={busy || !clips.length} className={fitBtn}>Repeat my clips<span className="font-normal text-slate-500">(play them again)</span></button>
+        <button type="button" onClick={() => { writeShortScript(); setSelVoice(voices.find((v) => v.start + v.buf.duration > total + 0.05)?.id || 'new'); }} disabled={busy} className={fitBtn}>Write a shorter script<span className="font-normal text-slate-500">(then make the voice again)</span></button>
+        <button type="button" onClick={cutVoiceToVideo} disabled={busy} className={fitBtn}>Cut the voice at the end<span className="font-normal text-slate-500">(the rest is not heard)</span></button>
+      </div>
+    </div>
+  );
   const settingsPanel = (
         <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
           <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
@@ -1565,6 +1632,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <p className="text-[11px] text-slate-500">{selVoice === 'new' ? 'Record, upload or make an AI voice below - it is added as a new piece. On a phone, move the playhead to choose where it starts.' : 'Recording or making a voice now replaces the selected piece. Tap "+ Add another voice-over" for a new one.'}</p>
               </div>
             )}
+            {voiceLong && fitPanel}
             {/* AI voice from a typed script */}
             <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1572,6 +1640,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <button type="button" onClick={writeScript} className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:underline"><Wand2 className="h-3.5 w-3.5" /> Write it for me</button>
               </div>
               <textarea value={script} onChange={(e) => setScript(e.target.value.slice(0, SCRIPT_MAX))} rows={4} className={input} placeholder="Introducing Green Meadows by APR Group. 2 and 3 BHK flats near the metro. Special offer: free car parking. Call 9 8 7 6 5 4 3 2 1 0." />
+              {script.trim() && (() => {
+                const est = speechSecs(script), long = clips.length > 0 && est > total + 0.5;
+                return (
+                  <div className={`rounded-lg px-2.5 py-1.5 text-xs ${long ? 'bg-amber-50 text-amber-900' : 'bg-white text-slate-600 ring-1 ring-slate-200'}`}>
+                    <b>About {fmtTime(Math.round(est))} of speech</b> · video {fmtTime(total)}{long ? ' - too long, most of it will be cut off.' : ' - fits.'}
+                    {long && <button type="button" onClick={writeShortScript} className="ml-1 inline-flex items-center gap-1 font-bold text-teal-700 underline"><Wand2 className="h-3 w-3" /> Write a shorter script for {fmtTime(total)}</button>}
+                  </div>
+                );
+              })()}
               <div className="flex justify-between text-[11px] text-slate-500"><span>Write in the language you pick. Space out phone digits so they are read one by one.</span><span className={`shrink-0 pl-2 ${script.length > scriptMax ? 'font-bold text-red-600' : ''}`}>{script.length}/{scriptMax}</span></div>
               <div className={`grid gap-2 ${mine ? 'grid-cols-2' : 'grid-cols-3'}`}>
                 <label className="block"><span className={label}>Language</span>
@@ -1667,9 +1744,6 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <p className="text-xs text-slate-500">Voice-over {fmtTime(voiceBuf.duration)} · video {fmtTime(total)}</p>
                 <label className="flex items-center gap-2 text-sm text-slate-600">Starts at <input type="range" min={0} max={Math.max(5, Math.floor((total - 0.5) * 10) / 10)} step={0.1} value={voiceStart} onChange={(e) => setVoiceStart(Number(e.target.value))} className="flex-1 accent-teal-600" /> <b className="tabular-nums">{fmtT(voiceStart)}</b></label>
                 <label className="flex items-center gap-2 text-sm text-slate-600">Volume <input type="range" min={0.3} max={2} step={0.1} value={voiceVol} onChange={(e) => setVoiceVol(Number(e.target.value))} className="flex-1 accent-teal-600" /></label>
-                {voiceLong && (
-                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">The voice-over is longer than the video and will be cut. <button type="button" onClick={fitToVoice} className="inline-flex items-center gap-1 font-bold text-teal-700 underline"><Wand2 className="h-3 w-3" /> Make photos longer to fit</button></p>
-                )}
               </>
             )}
             {voices.length > 0 && (
@@ -1889,6 +1963,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   );
   const toolbarEl = (
     <div className="border-t border-slate-200 bg-white">
+      {voiceLong && !sel && (
+        <button type="button" onClick={() => openTool('voice')} className="flex w-full items-center gap-1.5 bg-amber-50 px-3 py-1.5 text-left text-xs font-semibold text-amber-900">
+          The voice-over is {fmtTime(Math.ceil(overBy))} longer than the video. <span className="ml-auto shrink-0 font-bold text-teal-700 underline">Fit it</span>
+        </button>
+      )}
       {selClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
