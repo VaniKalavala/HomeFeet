@@ -109,7 +109,7 @@ const LeadBuyerCards: React.FC<{
   return (
     <div className="w-full">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-black text-slate-950">Buyers who enquired on HomeFeet <span className="font-semibold text-slate-500">({shown.length})</span></h3>
+        <h3 className="text-sm font-black text-slate-950">Buyers who enquired on HomeFeet</h3>
         <p className="text-[11px] text-slate-500">Search “2bhk”, “4bhk villa”, “3 BHK flat” or an area. Contact number: 1 contact-reveal credit per buyer.</p>
       </div>
       {!shown.length && <p className="rounded-lg border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">No enquiries match “{query}”.</p>}
