@@ -1,7 +1,13 @@
 // Write a lead's CRM status and notes back into its Google Sheet.
 //
 // The import reads sheets through their public CSV export, which is
-// read-only. Writing goes one of two ways:
+// read-only. Writing goes one of these ways (first one that applies):
+//
+// 0. A Google account admin signed in with (lib/sheetsGoogle.js): the
+//    project's own account, else the default account for all projects. We
+//    call the Sheets API with its token, so nothing goes in the sheet. A
+//    project's own account always wins; its Apps Script comes before the
+//    default account, and falls back to it if the script does not answer.
 //
 // 1. Google Apps Script, one per project (preferred, no keys): admin pastes
 //    backend/scripts/homefeet-sheet-writeback.gs into that project's leads
@@ -26,6 +32,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const sheetsGoogle = require('./sheetsGoogle');
 
 const OWN_COLUMN_RE = /^homefeet\s*(status|notes)$/i;
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -70,9 +77,16 @@ const getScriptCode = () => {
   return scriptCode;
 };
 
-const getWriteBackConfig = () => {
+const getWriteBackConfig = async () => {
   const c = getCredentials();
-  return { configured: Boolean(c), email: c ? c.email : '', scriptCode: getScriptCode() };
+  const google = await sheetsGoogle.publicConfig().catch(() => ({ ready: sheetsGoogle.isReady(), default: null }));
+  return { configured: Boolean(c), email: c ? c.email : '', scriptCode: getScriptCode(), google };
+};
+
+// Service account as a writer (same shape as sheetsGoogle.authFor).
+const serviceAccountAuth = () => {
+  const c = getCredentials();
+  return c ? { email: c.email, own: false, getToken: () => getAccessToken() } : null;
 };
 
 const SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/;
@@ -206,19 +220,33 @@ const fetchWithTimeout = async (url, opts = {}, timeoutMs = TIMEOUT_MS) => {
 
 class NotSharedError extends Error {}
 
-const sheetsCall = async (path, opts = {}) => {
-  const token = await getAccessToken();
-  const res = await fetchWithTimeout(`${SHEETS_API}/${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers || {}) }
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 403 || res.status === 404) {
-    throw new NotSharedError(`Share the sheet with ${getCredentials().email} as Editor`);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// auth = { email, getToken } - a signed-in Google account or the service account.
+const sheetsCall = async (path, opts = {}, auth = serviceAccountAuth()) => {
+  for (let attempt = 0; ; attempt += 1) {
+    const token = await auth.getToken();
+    const res = await fetchWithTimeout(`${SHEETS_API}/${path}`, {
+      ...opts,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+    });
+    const data = await res.json().catch(() => ({}));
+    // Per-minute quota (60 requests per account): wait and try again.
+    if (res.status === 429 && attempt < 3) {
+      await wait(SHEETS_RETRY_MS * (attempt + 1));
+      continue;
+    }
+    if (res.status === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(JSON.stringify(data))) {
+      throw new Error('Google Sheets API is not enabled for the Google sign-in project - enable it in Google Cloud Console (APIs & Services -> Library -> Google Sheets API)');
+    }
+    if (res.status === 403 || res.status === 404) {
+      throw new NotSharedError(`Share the sheet with ${auth.email} as Editor`);
+    }
+    if (!res.ok) throw new Error(data.error?.message || `Google Sheets error ${res.status}`);
+    return data;
   }
-  if (!res.ok) throw new Error(data.error?.message || `Google Sheets error ${res.status}`);
-  return data;
 };
+const SHEETS_RETRY_MS = Number(process.env.SHEETS_RETRY_MS) || 5000;
 
 const columnLetter = (index) => {
   let n = index + 1;
@@ -353,17 +381,18 @@ const planTabWrite = (values, lead, last10) => {
   return { rows: rows.length, cells, columns: Math.max(statusCol, feedbackCol) + 1 };
 };
 
-// Service account: update one tab. Returns the number of rows written.
-const writeTab = async (sheetId, tab, lead, last10) => {
+// Sheets API (signed-in Google account or service account): update one tab.
+// Returns the number of rows written.
+const writeTab = async (sheetId, tab, lead, last10, auth) => {
   const range = encodeURIComponent(`${quoteTab(tab.title)}!A1:ZZ5000`);
-  const { values = [] } = await sheetsCall(`${sheetId}/values/${range}?majorDimension=ROWS`);
+  const { values = [] } = await sheetsCall(`${sheetId}/values/${range}?majorDimension=ROWS`, {}, auth);
   const plan = planTabWrite(values, lead, last10);
   if (!plan) return 0;
   if (plan.columns > tab.columnCount) {
     await sheetsCall(`${sheetId}:batchUpdate`, {
       method: 'POST',
       body: JSON.stringify({ requests: [{ appendDimension: { sheetId: tab.sheetId, dimension: 'COLUMNS', length: plan.columns - tab.columnCount } }] })
-    });
+    }, auth);
   }
   await sheetsCall(`${sheetId}/values:batchUpdate`, {
     method: 'POST',
@@ -371,8 +400,38 @@ const writeTab = async (sheetId, tab, lead, last10) => {
       valueInputOption: 'RAW',
       data: plan.cells.map(({ r, c, value }) => ({ range: `${quoteTab(tab.title)}!${columnLetter(c)}${r + 1}`, values: [[value]] }))
     })
-  });
+  }, auth);
   return plan.rows;
+};
+
+// Sheets API: every tab of the lead's campaigns (else all tabs).
+const writeViaApi = async (auth, sheetId, lead, last10) => {
+  const meta = await sheetsCall(`${sheetId}?fields=sheets.properties(sheetId,title,gridProperties.columnCount)`, {}, auth);
+  const allTabs = (meta.sheets || []).map((s) => ({
+    sheetId: s.properties.sheetId,
+    title: s.properties.title,
+    columnCount: s.properties.gridProperties?.columnCount || 26
+  }));
+  const wanted = new Set(lead.campaigns || []);
+  const tabs = wanted.size ? allTabs.filter((t) => wanted.has(t.title)) : allTabs;
+  let written = 0;
+  for (const tab of (tabs.length ? tabs : allTabs)) written += await writeTab(sheetId, tab, lead, last10, auth);
+  return written;
+};
+
+// After a Google sign-in: can that account edit this project's sheet?
+// Returns { ok, status, message } (never throws).
+const checkGoogleAccess = async (property) => {
+  const sheetId = sheetIdOf(property?.marketingSheetUrl);
+  try {
+    const auth = await sheetsGoogle.authFor(property);
+    if (!auth) return { ok: false, status: 'not_configured', message: 'No Google account connected' };
+    if (!sheetId) return { ok: true, status: '', message: `Google account ${auth.email} connected` };
+    const meta = await sheetsCall(`${sheetId}?fields=properties.title`, {}, auth);
+    return { ok: true, status: 'ok', message: `Connected as ${auth.email} to "${meta.properties?.title || 'the sheet'}"` };
+  } catch (err) {
+    return { ok: false, status: err instanceof NotSharedError ? 'not_shared' : 'failed', message: String(err.message || err).slice(0, 300) };
+  }
 };
 
 // Apps Script (v5): read the tabs, work out the cells here, send them back
@@ -411,39 +470,32 @@ const writeBackLead = async (lead, property) => {
   try {
     const sheetId = sheetIdOf(property?.marketingSheetUrl);
     const last10 = String(lead.phone || '').replace(/\D/g, '').slice(-10);
-    // This project's own script first, else the service account (if set).
-    const scriptUrl = property?.marketingSheetScriptUrl;
-    if (scriptUrl && last10.length >= 10) {
+    // Order: the project's own Google account; its Apps Script; the default
+    // Google account; the service account.
+    const google = await sheetsGoogle.authFor(property);
+    const scriptUrl = google?.own ? '' : property?.marketingSheetScriptUrl;
+    const apiAuth = google || serviceAccountAuth();
+    const done = (written) => (written
+      ? { status: 'ok', message: `Updated ${written} row${written === 1 ? '' : 's'}` }
+      : { status: 'failed', message: 'Could not find this phone number in the sheet' });
+    if (!scriptUrl && !apiAuth) result = { status: 'not_configured', message: 'Connect Google Sheet write-back for this project (Admin Panel)' };
+    else if (!sheetId) result = { status: 'failed', message: 'Project has no leads sheet linked' };
+    else if (last10.length < 10) result = { status: 'skipped', message: 'Lead has no phone number to find its row' };
+    else if (scriptUrl) {
       let written;
       try {
         written = await writeViaScript(scriptUrl, sheetId, lead, last10);
       } catch (err) {
-        if (err.code === 'no_access') {
+        // Script broken (not deployed for Anyone, old version...): use the
+        // default Google account instead, if one is connected.
+        if (google && err instanceof ScriptError && err.code !== 'no_access') written = await writeViaApi(google, sheetId, lead, last10);
+        else if (err.code === 'no_access') {
           throw new NotSharedError('The Google account that deployed the script cannot edit this sheet - share it as Editor');
-        }
-        throw err;
+        } else throw err;
       }
-      result = written
-        ? { status: 'ok', message: `Updated ${written} row${written === 1 ? '' : 's'}` }
-        : { status: 'failed', message: 'Could not find this phone number in the sheet' };
-    } else if (scriptUrl) result = { status: 'skipped', message: 'Lead has no phone number to find its row' };
-    else if (!getCredentials()) result = { status: 'not_configured', message: 'Connect Google Sheet write-back for this project (Admin Panel)' };
-    else if (!sheetId) result = { status: 'failed', message: 'Project has no leads sheet linked' };
-    else if (last10.length < 10) result = { status: 'skipped', message: 'Lead has no phone number to find its row' };
-    else {
-      const meta = await sheetsCall(`${sheetId}?fields=sheets.properties(sheetId,title,gridProperties.columnCount)`);
-      const allTabs = (meta.sheets || []).map((s) => ({
-        sheetId: s.properties.sheetId,
-        title: s.properties.title,
-        columnCount: s.properties.gridProperties?.columnCount || 26
-      }));
-      const wanted = new Set(lead.campaigns || []);
-      const tabs = wanted.size ? allTabs.filter((t) => wanted.has(t.title)) : allTabs;
-      let written = 0;
-      for (const tab of (tabs.length ? tabs : allTabs)) written += await writeTab(sheetId, tab, lead, last10);
-      result = written
-        ? { status: 'ok', message: `Updated ${written} row${written === 1 ? '' : 's'}` }
-        : { status: 'failed', message: 'Could not find this phone number in the sheet' };
+      result = done(written);
+    } else {
+      result = done(await writeViaApi(apiAuth, sheetId, lead, last10));
     }
   } catch (err) {
     result = err instanceof NotSharedError || err instanceof ScriptError
@@ -467,4 +519,4 @@ const writeBackLead = async (lead, property) => {
   return result;
 };
 
-module.exports = { OWN_COLUMN_RE, stripOwnText, mergeOwnText, pickColumns, getWriteBackConfig, setPropertySheetScript, writeBackLead, statusText, notesText, columnLetter };
+module.exports = { OWN_COLUMN_RE, stripOwnText, mergeOwnText, pickColumns, getWriteBackConfig, setPropertySheetScript, writeBackLead, checkGoogleAccess, statusText, notesText, columnLetter };

@@ -21,7 +21,8 @@ const {
   sendWelcomeToLatestLead
 } = require('../lib/marketingLeadWhatsApp');
 const { LEAD_TEMPLATES, getLeadTemplateStatuses, ensureLeadTemplates, getWhatsAppDiagnostics } = require('../lib/leadTemplates');
-const { getWriteBackConfig, setPropertySheetScript, writeBackLead } = require('../lib/sheetWriteBack');
+const { getWriteBackConfig, setPropertySheetScript, writeBackLead, checkGoogleAccess } = require('../lib/sheetWriteBack');
+const sheetsGoogle = require('../lib/sheetsGoogle');
 const MarketingLead = require('../models/MarketingLead');
 const { buildConversations } = require('../lib/leadConversations');
 
@@ -181,8 +182,117 @@ router.put('/properties/:id/marketing-sheet', isAdmin, async (req, res) => {
 
 // GET whether sheet write-back is set up, and the service account email
 // admins must share each leads sheet with (as Editor).
-router.get('/marketing-sheet-writeback', isAdmin, (_req, res) => {
-  res.json(getWriteBackConfig());
+router.get('/marketing-sheet-writeback', isAdmin, async (_req, res) => {
+  res.json(await getWriteBackConfig());
+});
+
+// ---------- Google sign-in for sheet write-back ----------
+// ?propertyId= signs in that project's own Google account; without it, the
+// default account every other project uses. Changing the default never
+// changes projects that have their own account.
+router.get('/sheets-google/start', isAdmin, async (req, res) => {
+  try {
+    const pid = String(req.query.propertyId || '');
+    if (pid && !(require('mongoose').isValidObjectId(pid) && await Property.exists({ _id: pid }))) {
+      return res.status(404).json({ error: 'Property not found' });
+    }
+    res.json({ url: sheetsGoogle.connectUrl(req.user._id, pid) });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Could not start Google sign-in' });
+  }
+});
+
+// Which projects use the default account, and can it edit their sheets?
+// Updates their write-back status. Projects with their own account or an
+// Apps Script are left alone.
+const checkDefaultAccess = async () => {
+  const projects = await Property.find({
+    marketingSheetUrl: { $nin: ['', null] },
+    marketingSheetScriptLinked: { $ne: true },
+    marketingSheetGoogleEmail: { $in: ['', null] }
+  }).limit(50);
+  const ok = [];
+  const notShared = [];
+  for (const p of projects) {
+    const check = await checkGoogleAccess(p);
+    if (check.ok) ok.push(p.projectName);
+    else notShared.push(p.projectName);
+    p.marketingSheetWriteBackStatus = check.status;
+    p.marketingSheetWriteBackMessage = check.message;
+    await p.save().catch(() => {});
+  }
+  return { ok, notShared };
+};
+
+// Google sends the browser here after sign-in (no auth header).
+router.get('/sheets-google/callback', async (req, res) => {
+  const { SITE } = require('../lib/adsConfig');
+  const back = (q) => res.redirect(`${SITE()}/admin?${new URLSearchParams({ sheetsGoogle: '1', ...q })}`);
+  if (req.query.error) {
+    return back(req.query.error === 'access_denied'
+      ? { status: 'cancelled' }
+      : { status: 'error', message: String(req.query.error_description || req.query.error).slice(0, 200) });
+  }
+  try {
+    const conn = await sheetsGoogle.finishConnect(req.query.code, req.query.state);
+    if (!conn.propertyId) {
+      await sheetsGoogle.setDefault(conn);
+      const { ok, notShared } = await checkDefaultAccess();
+      return back({
+        status: notShared.length ? 'warn' : 'ok',
+        email: conn.email,
+        message: notShared.length
+          ? `${conn.email} cannot edit the sheet of ${notShared.join(', ')} yet - share ${notShared.length === 1 ? 'it' : 'them'} with ${conn.email} as Editor.${ok.length ? ` Working for ${ok.join(', ')}.` : ''}`
+          : (ok.length ? `Working for ${ok.join(', ')}.` : '')
+      });
+    }
+    const property = await Property.findById(conn.propertyId).select('+marketingSheetScriptUrl');
+    if (!property) return back({ status: 'error', message: 'Project not found' });
+    sheetsGoogle.setProjectAccount(property, conn);
+    const check = await checkGoogleAccess(property);
+    property.marketingSheetWriteBackStatus = check.status;
+    property.marketingSheetWriteBackMessage = check.message;
+    await property.save();
+    const backfill = check.status === 'ok' ? await backfillSheetWriteBack(property) : 0;
+    back({
+      status: check.ok ? 'ok' : 'warn',
+      email: conn.email,
+      project: property.projectName || '',
+      message: check.ok
+        ? (backfill ? `Writing ${backfill} updated lead${backfill === 1 ? '' : 's'} into the sheet now.` : '')
+        : check.message
+    });
+  } catch (err) {
+    console.error('[sheets google connect]', err.message);
+    back({ status: 'error', message: String(err.message || 'Google sign-in failed').slice(0, 200) });
+  }
+});
+
+router.post('/sheets-google/default/disconnect', isAdmin, async (_req, res) => {
+  await sheetsGoogle.clearDefault();
+  res.json({ success: true, message: 'Default Google account disconnected. Projects with their own account keep it.' });
+});
+
+// Project goes back to the default account.
+router.post('/properties/:id/sheets-google/use-default', isAdmin, async (req, res) => {
+  try {
+    const property = await Property.findById(req.params.id).select('+marketingSheetScriptUrl');
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+    sheetsGoogle.clearProjectAccount(property);
+    const check = await checkGoogleAccess(property);
+    property.marketingSheetWriteBackStatus = property.marketingSheetScriptLinked ? property.marketingSheetWriteBackStatus : check.status;
+    property.marketingSheetWriteBackMessage = property.marketingSheetScriptLinked ? property.marketingSheetWriteBackMessage : check.message;
+    await property.save();
+    const def = await sheetsGoogle.getDefault();
+    res.json({
+      success: true,
+      message: def ? `Now using the default Google account (${def.email}).${check.ok ? '' : ` ${check.message}`}` : 'Own Google account removed. No default Google account is connected.',
+      property
+    });
+  } catch (error) {
+    console.error('Error resetting sheet Google account:', error);
+    res.status(500).json({ error: 'Failed to switch to the default Google account' });
+  }
 });
 
 // POST write every lead's stage/notes into the project's sheet now, and say

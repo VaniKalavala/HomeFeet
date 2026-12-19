@@ -61,26 +61,94 @@ interface Property {
   marketingSheetScriptLinked?: boolean;
   marketingSheetWriteBackStatus?: string;
   marketingSheetWriteBackMessage?: string;
+  marketingSheetGoogleEmail?: string;
 }
 
-// Google Sheet write-back config (the script to copy, and the server service
-// account if one is set), loaded once for all project cards.
-type WriteBackConfig = { configured: boolean; email: string; scriptCode?: string };
+// Google Sheet write-back config (the script to copy, the server service
+// account if one is set, and the signed-in Google accounts), loaded once for
+// all project cards.
+type WriteBackConfig = {
+  configured: boolean;
+  email: string;
+  scriptCode?: string;
+  google?: { ready: boolean; redirectUri?: string; default: { email: string; connectedAt?: string } | null };
+};
 const NO_WRITE_BACK: WriteBackConfig = { configured: false, email: '' };
 let writeBackConfigPromise: Promise<WriteBackConfig> | null = null;
-const loadWriteBackConfig = () => {
-  if (!writeBackConfigPromise) {
+const writeBackListeners = new Set<(c: WriteBackConfig) => void>();
+const loadWriteBackConfig = (fresh = false) => {
+  if (!writeBackConfigPromise || fresh) {
     const token = localStorage.getItem('token');
-    writeBackConfigPromise = fetch(`${API_BASE}/admin/marketing-sheet-writeback`, { headers: { Authorization: `Bearer ${token}` } })
+    const p: Promise<WriteBackConfig> = fetch(`${API_BASE}/admin/marketing-sheet-writeback`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : NO_WRITE_BACK))
       .catch(() => NO_WRITE_BACK);
+    writeBackConfigPromise = p;
+    if (fresh) p.then((c) => writeBackListeners.forEach((fn) => fn(c)));
   }
   return writeBackConfigPromise;
 };
 const useWriteBackConfig = () => {
   const [config, setConfig] = useState<WriteBackConfig | null>(null);
-  useEffect(() => { loadWriteBackConfig().then(setConfig); }, []);
+  useEffect(() => {
+    loadWriteBackConfig().then(setConfig);
+    writeBackListeners.add(setConfig);
+    return () => { writeBackListeners.delete(setConfig); };
+  }, []);
   return config;
+};
+
+// Opens Google's sign-in page. No propertyId = the default account for all
+// projects; with one = that project's own account.
+const startGoogleSignIn = async (propertyId = '') => {
+  try {
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/admin/sheets-google/start${propertyId ? `?propertyId=${propertyId}` : ''}`, { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) {
+      window.alert(data.error || (res.status === 404 ? 'Server does not have this feature yet (HTTP 404).' : `Could not start Google sign-in (HTTP ${res.status})`));
+      return;
+    }
+    window.location.href = data.url;
+  } catch (err: any) {
+    window.alert(err.message || 'Could not start Google sign-in');
+  }
+};
+
+// After Google sign-in the server sends admin back to
+// /admin?sheetsGoogle=1&status=ok|warn|cancelled|error&email=&project=&message=
+const SheetsGoogleNotice: React.FC = () => {
+  const [q] = useState(() => new URLSearchParams(window.location.search));
+  const [open, setOpen] = useState(q.get('sheetsGoogle') === '1');
+  useEffect(() => {
+    if (q.get('sheetsGoogle') !== '1') return;
+    const u = new URL(window.location.href);
+    ['sheetsGoogle', 'status', 'email', 'project', 'message'].forEach((k) => u.searchParams.delete(k));
+    window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+  }, [q]);
+  if (!open) return null;
+  const status = q.get('status') || 'error';
+  const email = q.get('email') || 'Google account';
+  const project = q.get('project') || '';
+  const message = q.get('message') || '';
+  const connected = status === 'ok' || status === 'warn';
+  const title = connected
+    ? `${email} connected for sheet updates ${project ? `- ${project} only` : '- default for all projects'}.`
+    : status === 'cancelled' ? 'Google sign-in was cancelled. Nothing changed.' : 'Google sign-in failed. Nothing changed.';
+  const cls = status === 'ok'
+    ? 'border-green-200 bg-green-50 text-green-800'
+    : status === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900'
+      : status === 'cancelled' ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-red-200 bg-red-50 text-red-800';
+  return (
+    <div className={`mb-4 flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${cls}`}>
+      <div>
+        <p className="font-bold">{title}</p>
+        {message && <p className="mt-0.5">{message}</p>}
+      </div>
+      <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="shrink-0 opacity-70 hover:opacity-100">
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
 };
 
 const WRITE_BACK_LABELS: Record<string, { text: string; cls: string }> = {
@@ -92,19 +160,33 @@ const WRITE_BACK_LABELS: Record<string, { text: string; cls: string }> = {
 
 type AdminCall = (key: string, method: 'PUT' | 'POST' | 'PATCH', path: string, body?: object) => Promise<boolean>;
 
-// Each project has its own leads sheet, so each has its own write-back: a
-// small HomeFeet Apps Script added to that project's sheet, connected here.
+// Each project has its own leads sheet. Writes go through a Google account
+// admin signs in with: the default one (all projects) or the project's own.
+// A HomeFeet Apps Script in the project's sheet still works too.
 const SheetWriteBack: React.FC<{ property: Property; config: WriteBackConfig; busy: string; call: AdminCall }> = ({ property, config, busy, call }) => {
   const linked = Boolean(property.marketingSheetScriptLinked);
-  const connected = linked || config.configured;
+  const google = config.google;
+  const own = property.marketingSheetGoogleEmail || '';
+  const def = google?.default?.email || '';
+  const connected = linked || Boolean(own) || Boolean(def) || config.configured;
   const [open, setOpen] = useState(false);
   const [scriptUrl, setScriptUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const status = property.marketingSheetWriteBackStatus;
   const label = status && status !== 'not_configured' ? WRITE_BACK_LABELS[status] : undefined;
+  const link = 'font-semibold text-teal-700 hover:underline disabled:opacity-50';
 
   const connect = async () => {
     if (await call('script', 'PUT', 'marketing-sheet-script', { url: scriptUrl })) { setOpen(false); setScriptUrl(''); }
+  };
+  const changeDefault = () => {
+    if (window.confirm(`Change the default Google account for all projects${def ? ` (now ${def})` : ''}? Projects that use their own Google account keep it.`)) startGoogleSignIn();
+  };
+  const useDefault = () => {
+    const ask = def
+      ? `Use the default Google account (${def}) for ${property.projectName} instead of ${own}?`
+      : `Remove ${own} from ${property.projectName}? No default Google account is connected, so sheet updates stop.`;
+    if (window.confirm(ask)) call('google', 'POST', 'sheets-google/use-default');
   };
 
   return (
@@ -131,17 +213,60 @@ const SheetWriteBack: React.FC<{ property: Property; config: WriteBackConfig; bu
             {busy === 'writeback' ? 'Writing to sheet...' : 'Write all to sheet'}
           </button>
         )}
-        <button type="button" onClick={() => setOpen((v) => !v)} className="font-semibold text-teal-700 hover:underline">
-          {linked ? 'Change script' : 'Connect this project\'s sheet'}
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-bold text-slate-700">Google account:</span>
+        {own ? (
+          <>
+            <span><b className="text-slate-800">{own}</b> <span className="text-slate-500">(this project only)</span></span>
+            <button type="button" onClick={() => startGoogleSignIn(property._id)} className={link}>Use a different account</button>
+            <button type="button" disabled={Boolean(busy)} onClick={useDefault} className={link}>
+              {busy === 'google' ? 'Switching...' : def ? `Use default (${def})` : 'Remove'}
+            </button>
+          </>
+        ) : def ? (
+          <>
+            <span><b className="text-slate-800">{def}</b> <span className="text-slate-500">(default for all projects)</span></span>
+            <button type="button" onClick={() => startGoogleSignIn(property._id)} className={link}>Use a different account for this project</button>
+            <button type="button" onClick={changeDefault} className="font-semibold text-slate-600 hover:underline">Change default</button>
+          </>
+        ) : google?.ready ? (
+          <>
+            <button
+              type="button"
+              onClick={() => startGoogleSignIn()}
+              className="rounded-md bg-teal-600 px-2.5 py-1 font-semibold text-white hover:bg-teal-700"
+            >
+              Connect Google account (all projects)
+            </button>
+            <button type="button" onClick={() => startGoogleSignIn(property._id)} className={link}>Only for this project</button>
+          </>
+        ) : (
+          <span className="text-slate-500">Google sign-in is not set up on the server (GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET).</span>
+        )}
+      </div>
+      {(own || def) && (
+        <p className="mt-1 text-slate-500">
+          {linked && !own
+            ? `This project's Apps Script writes first; if it does not answer, ${def} writes instead. `
+            : ''}
+          The leads sheet must be shared with <b>{own || def}</b> as <b>Editor</b>.
+        </p>
+      )}
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" onClick={() => setOpen((v) => !v)} className={own || def ? 'font-semibold text-slate-500 hover:underline' : link}>
+          {linked ? 'Change Apps Script' : own || def ? 'Use an Apps Script instead (advanced)' : 'Connect with an Apps Script'}
         </button>
         {linked && (
           <button
             type="button"
             disabled={Boolean(busy)}
-            onClick={() => { if (window.confirm(`Stop writing owner notes to ${property.projectName}'s sheet?`)) call('script', 'PUT', 'marketing-sheet-script', { url: '' }); }}
+            onClick={() => { if (window.confirm(`Disconnect the Apps Script from ${property.projectName}'s sheet?${own || def ? ` ${own || def} keeps writing.` : ''}`)) call('script', 'PUT', 'marketing-sheet-script', { url: '' }); }}
             className="font-semibold text-red-600 hover:underline disabled:opacity-50"
           >
-            Disconnect
+            Disconnect Apps Script
           </button>
         )}
       </div>
@@ -716,7 +841,7 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
       else if (data.sheetName) {
         setMessage(`Write-back connected to "${data.sheetName}".${data.backfill ? ` Writing ${data.backfill} updated lead${data.backfill === 1 ? '' : 's'} into the sheet now.` : ''}`);
       }
-      else if (data.unlinked) setMessage(path === 'marketing-sheet-script' ? 'Write-back disconnected.' : 'Sheet unlinked.');
+      else if (data.unlinked) setMessage(path === 'marketing-sheet-script' ? 'Apps Script disconnected.' : 'Sheet unlinked.');
       return true;
     } catch (err: any) {
       setMessage(err.message || 'Failed');
@@ -2381,6 +2506,8 @@ const AdminPanel: React.FC = () => {
             );
           })}
         </nav>
+
+        {activeAdminPage === 'properties' && <SheetsGoogleNotice />}
 
         {/* Filters */}
         <div className={`${activeAdminPage === 'properties' ? 'block' : 'hidden'} bg-white rounded-lg shadow-sm p-6 mb-6`}>

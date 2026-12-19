@@ -413,6 +413,11 @@ const propertySchema = new mongoose.Schema({
   // out with the property (select: false); the UI only sees the flag.
   marketingSheetScriptUrl: { type: String, default: '', select: false },
   marketingSheetScriptLinked: { type: Boolean, default: false },
+  // This project's own Google account for write-back (else the default one
+  // in AppSetting 'sheetsGoogleDefault'). Token encrypted, never sent out.
+  marketingSheetGoogleEmail: { type: String, default: '' },
+  marketingSheetGoogleTokenEnc: { type: String, default: '', select: false },
+  marketingSheetGoogleConnectedAt: { type: Date, default: null },
   marketingSheetWriteBackStatus: { type: String, default: '' },
   marketingSheetWriteBackMessage: { type: String, default: '' },
   // Every tab of the linked spreadsheet is imported; this is the last sync's report.
