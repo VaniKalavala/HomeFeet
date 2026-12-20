@@ -7,7 +7,10 @@ import { UserPlus, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import type { MarketingLead } from './MarketingLeadsPanel';
 
-export interface AddableProject { propertyId: string; projectName: string; city?: string }
+export interface AddableProject { propertyId: string; projectName: string; city?: string; units?: string[] }
+
+// used when the project has no unit types saved
+const COMMON_UNITS = ['1 BHK', '2 BHK', '2.5 BHK', '3 BHK', '3.5 BHK', '4 BHK', 'Villa', 'Plot'];
 
 const SOURCES: [string, string][] = [
   ['site_visit', 'Site visit (walk-in)'],
@@ -22,11 +25,13 @@ const label = 'mb-1 block text-xs font-bold text-slate-600';
 
 const DirectLeadAdd: React.FC<{ projects: AddableProject[]; onAdded: (lead: MarketingLead, merged: boolean) => void }> = ({ projects, onAdded }) => {
   const [open, setOpen] = useState(false);
-  const blank = { propertyId: projects.length === 1 ? projects[0].propertyId : '', name: '', phone: '', email: '', leadSource: 'site_visit', campaignName: '', note: '', sendWelcome: false, aiCall: false };
+  const blank = { propertyId: projects.length === 1 ? projects[0].propertyId : '', name: '', phone: '', email: '', leadSource: 'site_visit', campaignName: '', note: '', sendWelcome: false, aiCall: false, lookingFor: [] as string[], otherUnit: '' };
   const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const set = (k: keyof typeof blank, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+  const set = (k: keyof typeof blank, v: string | boolean) => { setF((x) => ({ ...x, [k]: v })); if (msg && !msg.ok) setMsg(null); };
+  const units = projects.find((p) => p.propertyId === f.propertyId)?.units?.length ? projects.find((p) => p.propertyId === f.propertyId)!.units! : COMMON_UNITS;
+  const toggleUnit = (u: string) => setF((x) => ({ ...x, lookingFor: x.lookingFor.includes(u) ? x.lookingFor.filter((y) => y !== u) : [...x.lookingFor, u] }));
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,13 +46,14 @@ const DirectLeadAdd: React.FC<{ projects: AddableProject[]; onAdded: (lead: Mark
       const r = await fetch(`${API_BASE}/my-marketing-leads/manual`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-        body: JSON.stringify({ ...f, phone: digits })
+        body: JSON.stringify({ ...f, otherUnit: undefined, phone: digits, lookingFor: [...f.lookingFor, ...f.otherUnit.split(',').map((x) => x.trim()).filter(Boolean)] })
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Could not save the lead.');
       onAdded(d.lead, Boolean(d.merged));
       setMsg({ ok: true, text: d.merged ? `${d.lead?.name || 'This customer'} was already a lead of this project - updated that lead (no duplicate).` : `${f.name.trim()} added.` });
       setF({ ...blank, propertyId: f.propertyId, leadSource: f.leadSource });
+      setOpen(false); // collapse after saving; "Add lead" opens it again
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not save the lead.' });
     }
@@ -92,6 +98,17 @@ const DirectLeadAdd: React.FC<{ projects: AddableProject[]; onAdded: (lead: Mark
           <label className="block"><span className={label}>Campaign name</span>
             <input value={f.campaignName} onChange={(e) => set('campaignName', e.target.value)} className={input} aria-label="Campaign name" placeholder="e.g. Newspaper ad, Hoarding, Expo" maxLength={80} /></label>
         )}
+        <div className="sm:col-span-2 lg:col-span-3" role="group" aria-label="Looking for">
+          <span className={label}>Looking for (optional, pick one or more)</span>
+          <div className="flex flex-wrap gap-2">
+            {units.map((u) => (
+              <button key={u} type="button" onClick={() => toggleUnit(u)} aria-pressed={f.lookingFor.includes(u)}
+                className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${f.lookingFor.includes(u) ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400'}`}>{u}</button>
+            ))}
+            <input value={f.otherUnit} onChange={(e) => set('otherUnit', e.target.value)} aria-label="Other unit type" placeholder="Other (e.g. 4.5 BHK, duplex)" maxLength={40}
+              className="w-48 rounded-full border border-slate-300 px-3 py-1.5 text-sm focus:border-teal-500 focus:outline-none" />
+          </div>
+        </div>
         <label className="block sm:col-span-2 lg:col-span-3"><span className={label}>Note (optional)</span>
           <textarea value={f.note} onChange={(e) => set('note', e.target.value)} rows={2} className={input} aria-label="Note" placeholder="Budget, flat type, when they want to buy…" maxLength={1000} /></label>
       </div>

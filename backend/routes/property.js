@@ -1342,7 +1342,7 @@ router.get('/my-marketing-leads', async (req, res) => {
       })),
       leads,
       // every project this person may add a lead to by hand (Direct Leads)
-      addableProjects: properties.map((p) => ({ propertyId: String(p._id), projectName: p.projectName || p.societyName || p.locality || 'Untitled Project', city: p.city || '' })),
+      addableProjects: await addableProjectsOf(properties),
       workspace: team.publicWorkspace(ws),
       assignees: await team.assignees(ws),
       aiCalling: await (async () => {
@@ -1529,14 +1529,30 @@ router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
 // the project: stages, follow-ups, WhatsApp, brochure, AI calling. Shown in
 // Direct Leads. Same phone already a lead of the project: that lead is
 // updated instead of making a duplicate.
+// Unit types a project offers ("2 BHK", "2.5 BHK", "Villa"...), from its
+// floor plans and BHK field, for the "Looking for" choice in Direct Leads.
+const unitTypesOf = (p) => {
+  const raw = [...(p.floorPlanUnits || []).map((u) => u.bedrooms), ...String(p.bedrooms || '').split(/[,/|]/)];
+  return [...new Set(raw.map((x) => String(x || '').trim()).filter(Boolean).map((x) => (/^\d+(\.\d+)?$/.test(x) ? `${x} BHK` : x.replace(/\s*bhk$/i, ' BHK'))))].slice(0, 12);
+};
+const addableProjectsOf = async (properties) => {
+  const full = await Property.find({ _id: { $in: properties.map((p) => p._id) } }).select('projectName societyName locality city bedrooms floorPlanUnits.bedrooms').lean();
+  return full.map((p) => ({ propertyId: String(p._id), projectName: p.projectName || p.societyName || p.locality || 'Untitled Project', city: p.city || '', units: unitTypesOf(p) }));
+};
+const LOOKING_LABEL = 'Looking for (BHK / unit)';
+const cleanLookingFor = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').split(','))
+  .map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean))].slice(0, 6).join(', ');
 const MANUAL_SOURCES = { site_visit: 'Site visit (walk-in)', portal: 'HomeFeet portal', campaign: 'Other campaign', referral: 'Referral', other: 'Other' };
 router.post('/my-marketing-leads/manual', async (req, res) => {
   try {
     const { status, properties, ws } = await findOwnedProperties(req);
     if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'User not found' });
     const b = req.body || {};
-    const property = properties.find((p) => String(p._id) === String(b.propertyId || ''));
+    const allowed = properties.find((p) => String(p._id) === String(b.propertyId || ''));
+    if (!allowed) return res.status(400).json({ error: 'Choose the project' });
+    const property = await Property.findById(allowed._id).select('userId projectName').lean();
     if (!property) return res.status(400).json({ error: 'Choose the project' });
+    const lookingFor = cleanLookingFor(b.lookingFor);
     const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
     const digits = normalizePhone(b.phone);
     const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
@@ -1563,6 +1579,7 @@ router.post('/my-marketing-leads/manual', async (req, res) => {
       }
       if (!existing.name && name) existing.name = name;
       if (!existing.email && email) existing.email = email;
+      if (lookingFor) existing.answers = [...(existing.answers || []).filter((a) => a.label !== LOOKING_LABEL), { label: LOOKING_LABEL, value: lookingFor }];
       existing.campaigns = [...new Set([...(existing.campaigns || []), label])];
       existing.enquiryDates = [...(existing.enquiryDates || []), now];
       existing.repeatCount = (existing.repeatCount || 1) + 1;
@@ -1587,6 +1604,7 @@ router.post('/my-marketing-leads/manual', async (req, res) => {
       phone: '+91' + digits,
       email,
       campaigns: [label],
+      answers: lookingFor ? [{ label: LOOKING_LABEL, value: lookingFor }] : [],
       enquiryDates: [now],
       crmStage: visitStage ? 'site_visit' : 'new',
       visitAt: visit ? now : null,
