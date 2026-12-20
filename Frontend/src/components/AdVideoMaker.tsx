@@ -853,10 +853,25 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   };
 
   // ---- media ----
+  // the sound of an uploaded video, if it has real sound (voice, talk); null for silent clips
+  const videoSound = async (f: File, maxSec: number): Promise<AudioBuffer | null> => {
+    if (f.size > 300 * 1024 * 1024) return null;
+    try {
+      const full = await ac().decodeAudioData(await f.arrayBuffer());
+      const n = Math.min(full.length, Math.floor(full.sampleRate * maxSec));
+      let sum = 0, cnt = 0;
+      for (let c = 0; c < full.numberOfChannels; c++) { const d = full.getChannelData(c); for (let i = 0; i < n; i += 16) { sum += d[i] * d[i]; cnt++; } }
+      if (!cnt || Math.sqrt(sum / cnt) < 0.02) return null; // silent or almost silent
+      const out = ac().createBuffer(full.numberOfChannels, n, full.sampleRate);
+      for (let c = 0; c < full.numberOfChannels; c++) out.copyToChannel(full.getChannelData(c).subarray(0, n), c);
+      return out;
+    } catch { return null; } // no sound track, or the browser cannot read it
+  };
   const addFiles = async (files: FileList | null, after = -1) => {
     if (!files) return;
     setMsg('');
     const added: Clip[] = [];
+    const sounds: Array<{ clipId: string; buf: AudioBuffer; name: string }> = [];
     for (const f of Array.from(files)) {
       if (clips.length + added.length >= MAX_CLIPS) { setMsg(`Up to ${MAX_CLIPS} photos / clips per video.`); break; }
       const url = URL.createObjectURL(f);
@@ -869,14 +884,31 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
           await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('bad video')); });
           const d = Number.isFinite(v.duration) ? v.duration : 5;
-          added.push({ id: uid(), kind: 'video', name: f.name, url, el: v, duration: Math.min(8, Math.max(1, Math.floor(d * 10) / 10)), maxDuration: Math.min(30, Math.max(1, d)), trimStart: 0, srcDur: d, thumb: thumbOf(v) });
+          const id = uid(), maxDuration = Math.min(30, Math.max(1, d));
+          // a video with its own voice keeps its full length (up to 30s) so the talk is not cut
+          const sound = await videoSound(f, maxDuration);
+          const duration = sound ? Math.max(1, Math.floor(sound.duration * 10) / 10) : Math.min(8, Math.max(1, Math.floor(d * 10) / 10));
+          added.push({ id, kind: 'video', name: f.name, url, el: v, duration, maxDuration, trimStart: 0, srcDur: d, thumb: thumbOf(v) });
+          if (sound) sounds.push({ clipId: id, buf: sound, name: f.name });
         }
       } catch {
         URL.revokeObjectURL(url);
         setMsg(`Could not open ${f.name}. Use JPG / PNG photos and MP4 videos.`);
       }
     }
-    setClips((c) => (after >= 0 && after < c.length ? [...c.slice(0, after + 1), ...added, ...c.slice(after + 1)] : [...c, ...added]));
+    const next = after >= 0 && after < clips.length ? [...clips.slice(0, after + 1), ...added, ...clips.slice(after + 1)] : [...clips, ...added];
+    setClips(next);
+    if (sounds.length) {
+      // keep each video's own voice as a voice-over piece at the clip's place (user can delete and add a new one)
+      const at = buildTimeline(next, false, endDur).segs;
+      setVoices((l) => [...l, ...sounds.map((x) => ({ id: uid(), buf: x.buf, url: URL.createObjectURL(toWav(x.buf, 31)), start: Math.round((at.find((sg) => sg.clip?.id === x.clipId)?.start || 0) * 10) / 10, vol: 1, label: `Video sound · ${x.name.replace(/\.[^.]+$/, '').slice(0, 24)}`, wave: waveOf(x.buf) }))]);
+      setSelVoice('new');
+      // the video talks for itself: drop the default music and the default contact card
+      const dropMusic = musicId === 'corporate-uplift';
+      if (dropMusic) setMusicId('none');
+      setEndCard(false);
+      setMsg(`Kept the video's own voice as a voice-over${dropMusic ? ', and removed the default music' : ''} and the contact card. To use a different voice, delete it in Voice-over and add a new one. You can turn music and the contact card on again any time.`);
+    }
   };
   const move = (i: number, d: number) => setClips((c) => { const n = [...c]; const j = i + d; if (j < 0 || j >= n.length) return c; [n[i], n[j]] = [n[j], n[i]]; return n; });
   const remove = (i: number) => setClips((c) => { if (!c.some((x, k) => k !== i && x.url === c[i].url)) URL.revokeObjectURL(c[i].url); return c.filter((_, k) => k !== i); });
