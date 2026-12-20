@@ -79,6 +79,9 @@ const WHATSAPP_STATUS: Record<string, { label: string; cls: string }> = {
 
 export interface MarketingLead {
   _id: string;
+  source?: string;       // sheet | meta_ads | google_ads | manual (added by hand in Direct Leads)
+  leadSource?: string;
+  addedBy?: string;
   propertyId: string;
   leadAt?: string | null;
   name?: string;

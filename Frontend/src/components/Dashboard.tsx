@@ -12,6 +12,7 @@ import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
 import AdVideoMaker from './AdVideoMaker';
+import DirectLeadAdd, { AddableProject } from './DirectLeadAdd';
 import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
 
 const COMMERCIAL_TYPES = ['office-space', 'retail', 'hospitality', 'industrial', 'commercial-plot'];
@@ -255,6 +256,11 @@ const Dashboard: React.FC = () => {
   // Marketing leads imported from the admin-linked Google Sheet per project.
   const [marketingProjects, setMarketingProjects] = useState<MarketingProject[]>([]);
   const [marketingLeads, setMarketingLeads] = useState<MarketingLead[]>([]);
+  // Leads added by hand (walk-ins, portal, other campaigns) show in Direct Leads, the rest in Marketing Leads.
+  const adLeads = useMemo(() => marketingLeads.filter((l) => l.source !== 'manual'), [marketingLeads]);
+  const handLeads = useMemo(() => marketingLeads.filter((l) => l.source === 'manual'), [marketingLeads]);
+  const [addableProjects, setAddableProjects] = useState<AddableProject[]>([]);
+  const [directProjectFilter, setDirectProjectFilter] = useState('all');
   const [aiCalling, setAiCalling] = useState<AiCallingInfo | null>(null);
   // Builder team: who is working (builder or employee) and who leads can be assigned to.
   // Remembered per phone on this device, so a team member never sees the
@@ -508,6 +514,7 @@ const Dashboard: React.FC = () => {
       const data = await res.json();
       setMarketingProjects(Array.isArray(data.projects) ? data.projects : []);
       setMarketingLeads(Array.isArray(data.leads) ? data.leads : []);
+      setAddableProjects(Array.isArray(data.addableProjects) ? data.addableProjects : []);
       if (data.workspace) setWorkspace(data.workspace);
       setAssignees(Array.isArray(data.assignees) ? data.assignees : []);
       setAiCalling(data.aiCalling || null);
@@ -1054,7 +1061,7 @@ const Dashboard: React.FC = () => {
           <div ref={tabsRowRef} onClickCapture={pickTab} onTouchStart={pauseTabs} onPointerDown={pauseTabs} onWheel={pauseTabs} className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
             {isTeamMember ? (
               <>
-                {([['marketingLeads', `Marketing Leads${marketingLeads.length ? ` (${marketingLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length ? ` (${myLeads.length})` : ''}`],
+                {([['marketingLeads', `Marketing Leads${adLeads.length ? ` (${adLeads.length})` : ''}`], ['myLeads', `Direct Leads${myLeads.length + handLeads.length ? ` (${myLeads.length + handLeads.length})` : ''}`],
                   ...(workspace?.seesAll ? [['team', 'Team']] : []), ...(workspace?.seesAll && (aiCalling?.enabled || aiCalling?.hasCalls) ? [['aiCalling', '🤖 AI Calling']] : [])] as [typeof activeTab, string][]).map(([key, label]) => (
                   <button key={key} type="button" onClick={() => setActiveTab(key)}
                     className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
@@ -1125,7 +1132,7 @@ const Dashboard: React.FC = () => {
                   activeTab === 'myLeads' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Direct Leads
+                Direct Leads{myLeads.length + handLeads.length > 0 && ` (${myLeads.length + handLeads.length})`}
               </button>
             )}
             {accountType !== 'buyer' && !isAdmin && (
@@ -1136,7 +1143,7 @@ const Dashboard: React.FC = () => {
                   activeTab === 'marketingLeads' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Marketing Leads{marketingLeads.length > 0 && ` (${marketingLeads.length})`}
+                Marketing Leads{adLeads.length > 0 && ` (${adLeads.length})`}
               </button>
             )}
             {accountType !== 'buyer' && (
@@ -1748,7 +1755,7 @@ const Dashboard: React.FC = () => {
           {activeTab === 'marketingLeads' && (
             <MarketingLeadsPanel
               projects={marketingProjects}
-              leads={marketingLeads}
+              leads={adLeads}
               loading={loadingMarketingLeads}
               projectFilter={marketingProjectFilter}
               onProjectFilterChange={setMarketingProjectFilter}
@@ -1777,8 +1784,36 @@ const Dashboard: React.FC = () => {
             <div>
               <h1 className="text-2xl font-black text-slate-950">Direct Leads</h1>
               <p className="mt-1 text-sm text-slate-600">
-                Every owner you've requested contact for, with your own pipeline stage, follow-up reminders, and notes.
+                Buyers you add yourself (site visits, HomeFeet portal, other campaigns, referrals) and owners you've requested contact for.
               </p>
+              <DirectLeadAdd
+                projects={addableProjects}
+                onAdded={(lead, merged) => {
+                  if (merged || !marketingProjects.some((p) => p.propertyId === lead.propertyId)) { fetchMarketingLeads(); return; }
+                  setMarketingLeads((prev) => [lead, ...prev]);
+                }}
+              />
+              {handLeads.length > 0 && (
+                <div className="mt-5">
+                  <h2 className="mb-3 text-lg font-black text-slate-900">Leads you added ({handLeads.length})</h2>
+                  <MarketingLeadsPanel
+                    projects={marketingProjects.filter((p) => handLeads.some((l) => l.propertyId === p.propertyId))}
+                    leads={handLeads}
+                    loading={false}
+                    projectFilter={directProjectFilter}
+                    onProjectFilterChange={setDirectProjectFilter}
+                    onLeadUpdated={(updated) => setMarketingLeads((prev) => prev.map((l) => (l._id === updated._id ? updated : l)))}
+                    workspace={workspace}
+                    assignees={assignees}
+                    aiCalling={aiCalling}
+                    onLeadsUpdated={(updated) => {
+                      const byId = Object.fromEntries(updated.map((l) => [l._id, l]));
+                      setMarketingLeads((prev) => prev.map((l) => byId[l._id] || l));
+                    }}
+                  />
+                </div>
+              )}
+              <h2 className="mt-6 text-lg font-black text-slate-900">Owners you contacted{myLeads.length > 0 && ` (${myLeads.length})`}</h2>
 
               {loadingMyLeads ? (
                 <div className="mt-6 rounded-lg border border-slate-200 bg-white p-10 text-center shadow-sm">

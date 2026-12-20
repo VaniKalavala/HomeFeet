@@ -413,7 +413,7 @@ const extractTabRows = (headers, dataRows, map, campaign, ownTexts) => {
 
 const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const rekeyRenamedLeads = async (propertyId, docs) => {
-  const existing = await MarketingLead.find({ propertyId, source: { $nin: ['meta_ads', 'google_ads'] } }).select('rowKey phone').lean();
+  const existing = await MarketingLead.find({ propertyId, source: { $nin: ['meta_ads', 'google_ads', 'manual'] } }).select('rowKey phone').lean();
   const have = new Set(existing.map((l) => l.rowKey));
   const want = new Set(docs.map((d) => d.rowKey));
   const stale = existing.filter((l) => !want.has(l.rowKey) && last10(l.phone).length === 10);
@@ -524,7 +524,7 @@ const syncPropertyMarketingLeads = async (propertyOrId) => {
     })), { ordered: false });
     // Rows deleted from the sheet disappear from the dashboard too.
     // (Leads that came straight from ads are not in the sheet - keep them.)
-    await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) }, source: { $nin: ['meta_ads', 'google_ads'] } });
+    await MarketingLead.deleteMany({ propertyId, rowKey: { $nin: docs.map((d) => d.rowKey) }, source: { $nin: ['meta_ads', 'google_ads', 'manual'] } });
     // Builder team: share new leads among the project's telecallers.
     await require('./teamFlow').autoAssignNewLeads(propertyId).catch((err) => console.error('[team round-robin]', err.message));
     setImmediate(() => require('./aiCalls').runAiCallCycle().catch(() => {}));
@@ -561,7 +561,7 @@ const setPropertyMarketingSheet = async (property, rawUrl) => {
       ...NO_SCRIPT
     });
     await property.save();
-    await MarketingLead.deleteMany({ propertyId: String(property._id), source: { $nin: ['meta_ads', 'google_ads'] } });
+    await MarketingLead.deleteMany({ propertyId: String(property._id), source: { $nin: ['meta_ads', 'google_ads', 'manual'] } });
     return { unlinked: true };
   }
   if (!getSheetId(url)) {

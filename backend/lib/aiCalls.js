@@ -547,6 +547,7 @@ const runAiCallCycle = async (now = new Date()) => {
       const leads = await MarketingLead.find({
         propertyId: { $in: projectIds },
         crmStage: 'new',
+        skipAutoAiCall: { $ne: true },
         createdAt: { $gte: settings.enabledAt || now },
         'aiCall.state': { $in: ['', null, 'retry'] },
         $or: [{ 'aiCall.nextAttemptAt': null }, { 'aiCall.nextAttemptAt': { $lte: now } }]

@@ -466,6 +466,8 @@ const writeViaScript = async (scriptUrl, sheetId, lead, last10) => {
 // Write the lead's status + notes to every row of it in the property's sheet.
 // Never throws - returns { status, message } and records it on the lead.
 const writeBackLead = async (lead, property) => {
+  // added by hand in Direct Leads: it has no row in the sheet
+  if (lead?.source === 'manual') return { status: 'skipped', message: 'Added by hand - not in the leads sheet' };
   let result;
   try {
     const sheetId = sheetIdOf(property?.marketingSheetUrl);

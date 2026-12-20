@@ -11,7 +11,13 @@ const marketingLeadSchema = new mongoose.Schema({
   // Where the lead came from: the Google Sheet import, or straight from an
   // ad platform (lib/adLeads.js). Only sheet leads are removed when they
   // disappear from the sheet.
-  source: { type: String, enum: ['sheet', 'meta_ads', 'google_ads'], default: 'sheet' },
+  source: { type: String, enum: ['sheet', 'meta_ads', 'google_ads', 'manual'], default: 'sheet' },
+  // 'manual' leads (added by the builder / team in Direct Leads): where the
+  // person came from (site_visit | portal | campaign | referral | other), who
+  // added it, and whether the AI may call it automatically.
+  leadSource: { type: String, default: '' },
+  addedBy: { type: String, default: '' },
+  skipAutoAiCall: { type: Boolean, default: false },
   adCampaignId: { type: String, default: '' },
   leadAt: { type: Date, default: null, index: true },
   name: { type: String, default: '' },

@@ -1314,7 +1314,7 @@ router.get('/my-marketing-leads', async (req, res) => {
     // Projects with a leads sheet, or with leads from HomeFeet ad campaigns.
     const withAdLeads = new Set(await MarketingLead.distinct('propertyId', {
       propertyId: { $in: properties.map((p) => String(p._id)) },
-      source: { $in: ['meta_ads', 'google_ads'] }
+      source: { $in: ['meta_ads', 'google_ads', 'manual'] }
     }));
     const linked = properties.filter((p) => p.marketingSheetUrl || withAdLeads.has(String(p._id)));
     // Project details for the first "Chat on WhatsApp" message.
@@ -1341,6 +1341,8 @@ router.get('/my-marketing-leads', async (req, res) => {
         shareText: shareOf[String(p._id)] || ''
       })),
       leads,
+      // every project this person may add a lead to by hand (Direct Leads)
+      addableProjects: properties.map((p) => ({ propertyId: String(p._id), projectName: p.projectName || p.societyName || p.locality || 'Untitled Project', city: p.city || '' })),
       workspace: team.publicWorkspace(ws),
       assignees: await team.assignees(ws),
       aiCalling: await (async () => {
@@ -1519,6 +1521,95 @@ router.patch('/my-marketing-leads/lead/:id/crm', async (req, res) => {
   } catch (err) {
     console.error('Marketing lead CRM update error:', err);
     res.status(500).json({ error: 'Failed to update lead' });
+  }
+});
+
+// POST /api/my-marketing-leads/manual - builder / team adds a lead by hand
+// (walk-in, portal, another campaign, referral). It becomes a normal lead of
+// the project: stages, follow-ups, WhatsApp, brochure, AI calling. Shown in
+// Direct Leads. Same phone already a lead of the project: that lead is
+// updated instead of making a duplicate.
+const MANUAL_SOURCES = { site_visit: 'Site visit (walk-in)', portal: 'HomeFeet portal', campaign: 'Other campaign', referral: 'Referral', other: 'Other' };
+router.post('/my-marketing-leads/manual', async (req, res) => {
+  try {
+    const { status, properties, ws } = await findOwnedProperties(req);
+    if (status) return res.status(status).json({ error: status === 401 ? 'Please log in' : 'User not found' });
+    const b = req.body || {};
+    const property = properties.find((p) => String(p._id) === String(b.propertyId || ''));
+    if (!property) return res.status(400).json({ error: 'Choose the project' });
+    const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    const digits = normalizePhone(b.phone);
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+    const leadSource = MANUAL_SOURCES[b.leadSource] ? b.leadSource : 'site_visit';
+    const campaignName = String(b.campaignName || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const note = String(b.note || '').trim().slice(0, 1000);
+    if (!name) return res.status(400).json({ error: 'Enter the customer name' });
+    if (!/^[6-9]\d{9}$/.test(digits)) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number' });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email ID' });
+    if (leadSource === 'campaign' && !campaignName) return res.status(400).json({ error: 'Enter the campaign name' });
+    const visit = leadSource === 'site_visit';
+    const visitStage = visit && team.canSetStage(ws, 'site_visit');
+    const label = leadSource === 'campaign' ? campaignName : MANUAL_SOURCES[leadSource];
+    const propertyId = String(property._id);
+    const who = ws.actorName || 'Builder';
+    const now = new Date();
+    const mine = ws.role !== 'owner' && ws.memberId;
+
+    // already a lead of this project (ad, sheet or added earlier): update that one
+    const existing = await MarketingLead.findOne({ propertyId, phone: { $regex: digits + '$' } }).sort({ createdAt: 1 });
+    if (existing) {
+      if (!team.seesAll(ws) && existing.assignedTo && existing.assignedTo !== ws.memberId) {
+        return res.status(409).json({ error: `${existing.name || 'This customer'} is already a lead of this project, handled by ${existing.assignedToName || 'someone else'}` });
+      }
+      if (!existing.name && name) existing.name = name;
+      if (!existing.email && email) existing.email = email;
+      existing.campaigns = [...new Set([...(existing.campaigns || []), label])];
+      existing.enquiryDates = [...(existing.enquiryDates || []), now];
+      existing.repeatCount = (existing.repeatCount || 1) + 1;
+      existing.isRepeated = true;
+      team.logActivity(existing, ws, `Came again: ${label}${visit ? ' - visited the site' : ''}`);
+      if (visitStage && ['new', 'contacted'].includes(existing.crmStage)) { existing.crmStage = 'site_visit'; existing.visitAt = now; existing.followUpReminderSentFor = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); }
+      if (note) existing.notes.push({ text: note, createdBy: who });
+      await existing.save();
+      await syncLeadToSheet(existing);
+      return res.json({ success: true, merged: true, lead: serializeMarketingLead(existing) });
+    }
+
+    const lead = new MarketingLead({
+      propertyId,
+      ownerUserId: String(property.userId || ''),
+      rowKey: 'manual:' + new mongoose.Types.ObjectId(),
+      source: 'manual',
+      leadSource,
+      addedBy: who,
+      leadAt: now,
+      name,
+      phone: '+91' + digits,
+      email,
+      campaigns: [label],
+      enquiryDates: [now],
+      crmStage: visitStage ? 'site_visit' : 'new',
+      visitAt: visit ? now : null,
+      // already at the site today: no "your visit is today" reminder
+      followUpReminderSentFor: visit ? now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '',
+      skipAutoAiCall: !b.aiCall,
+      // walk-ins usually do not need the automatic welcome: only when asked
+      whatsappStatus: b.sendWelcome ? '' : 'skipped',
+      whatsappError: b.sendWelcome ? '' : 'Added by hand - welcome not sent',
+      notes: note ? [{ text: note, createdBy: who }] : [],
+      activity: [{ at: now, by: who, text: `Added by hand: ${label}` }],
+      ...(mine ? { assignedTo: String(ws.memberId), assignedToName: who, assignedAt: now, assignedBy: who } : {})
+    });
+    await lead.save();
+    if (!mine) await teamFlow.autoAssignNewLeads(propertyId).catch((err) => console.error('[team round-robin]', err.message));
+    if (b.aiCall) setImmediate(() => require('../lib/aiCalls').runAiCallCycle().catch(() => {}));
+    if (b.sendWelcome) await require('../lib/marketingLeadWhatsApp').sendWelcomeForLead(lead._id).catch((err) => console.error('[manual lead welcome]', err.message));
+    const saved = await MarketingLead.findById(lead._id);
+    res.status(201).json({ success: true, lead: serializeMarketingLead(saved) });
+  } catch (err) {
+    if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') return res.status(401).json({ error: 'Please log in again' });
+    console.error('Manual lead error:', err);
+    res.status(500).json({ error: 'Could not save the lead' });
   }
 });
 
