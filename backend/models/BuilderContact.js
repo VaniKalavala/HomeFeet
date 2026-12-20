@@ -68,6 +68,13 @@ const builderContactSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // How admin met this builder: 'social_media' or 'walk_in' (added by hand
+  // in Builder Contacts -> Social Media / Walk-In). Facebook-ad leads below
+  // count as social media too.
+  contactSource: { type: String, default: '', index: true },
+  // Area / office address, e.g. "Kokapet" (city is separate).
+  location: { type: String, default: '', trim: true },
+  addedBy: { type: String, default: '' },
   // Came from HomeFeet's own Facebook ad (lib/portalCampaigns.js).
   portalCampaignId: { type: String, default: '', index: true },
   portalCampaignName: { type: String, default: '' },

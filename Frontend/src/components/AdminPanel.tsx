@@ -9,6 +9,7 @@ import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import AdminBalances from './AdminBalances';
 import AdminSiteVisits from './AdminSiteVisits';
 import AdVideoMaker from './AdVideoMaker';
+import BuilderSourceContacts from './BuilderSourceContacts';
 import { AdminAiCallingPanel } from './AiCalling';
 import { AdminAiOutreachPanel, AiIntroBadge, AiIntroCallButton, AiIntroCallCityButton, AiIntroSummary, type AiIntro } from './AdminAiOutreach';
 import { PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
@@ -1081,6 +1082,9 @@ interface BuilderContact {
   portalCampaignName?: string;
   adLeadAt?: string | null;
   adAnswers?: { label: string; value: string }[];
+  contactSource?: string;
+  location?: string;
+  createdAt?: string;
 }
 
 interface Testimonial {
@@ -2769,6 +2773,12 @@ const AdminPanel: React.FC = () => {
         </div>
 
         <div className={`${activeAdminPage === 'builderContacts' ? 'block' : 'hidden'} space-y-6`}>
+          <BuilderSourceContacts
+            contacts={builderContacts}
+            cities={builderContactCityOptions}
+            city={builderContactCity}
+            onChanged={() => fetchBuilderContacts(builderContactCity)}
+          />
           <div className="rounded-lg bg-white p-6 shadow-sm">
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div>

@@ -1541,6 +1541,65 @@ router.post('/builder-contacts', isAdmin, async (req, res) => {
   }
 });
 
+// POST a builder admin met on social media or as a walk-in
+// { source: 'social_media'|'walk_in', companyName, mobile, email, location, city }.
+// Same builder name in the same city = same contact: filled-in fields update it.
+const CONTACT_SOURCES = ['social_media', 'walk_in'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+router.post('/builder-contacts/manual', isAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const source = String(b.source || '');
+    const companyName = String(b.companyName || '').trim().replace(/\s+/g, ' ');
+    const city = String(b.city || '').trim() || 'Hyderabad';
+    const rawMobile = String(b.mobile || '').trim();
+    const mobile = normalizePhone(rawMobile);
+    const email = String(b.email || '').trim().toLowerCase();
+    const location = String(b.location || '').trim();
+    if (!CONTACT_SOURCES.includes(source)) return res.status(400).json({ error: 'Choose Social Media or Walk-In' });
+    if (!companyName) return res.status(400).json({ error: 'Enter the builder name' });
+    if (!mobile && !email) return res.status(400).json({ error: 'Enter a contact number or email ID' });
+    if (rawMobile && mobile.length !== 10) return res.status(400).json({ error: 'Contact number must have 10 digits' });
+    if (email && !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Email ID does not look right' });
+    const escaped = companyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existing = await BuilderContact.findOne({ city, companyName: new RegExp(`^${escaped}$`, 'i') });
+    const set = {
+      contactSource: source,
+      ...(mobile ? { mobile } : {}),
+      ...(email ? { email } : {}),
+      ...(location ? { location } : {})
+    };
+    let contact;
+    if (existing) {
+      contact = await BuilderContact.findByIdAndUpdate(existing._id, { $set: set }, { new: true });
+    } else {
+      contact = await BuilderContact.create({
+        ...set,
+        city,
+        companyName,
+        addedBy: String(req.user.name || req.user.phone || ''),
+        sourceNote: source === 'walk_in' ? 'Walk-in contact (met in person)' : 'Social media contact'
+      });
+    }
+    res.status(existing ? 200 : 201).json({ success: true, updated: Boolean(existing), contact });
+  } catch (error) {
+    console.error('Error adding builder contact:', error);
+    res.status(500).json({ error: 'Failed to save builder contact' });
+  }
+});
+
+router.delete('/builder-contacts/:id', isAdmin, async (req, res) => {
+  try {
+    if (!require('mongoose').isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Builder contact not found' });
+    const result = await BuilderContact.deleteOne({ _id: req.params.id });
+    if (!result.deletedCount) return res.status(404).json({ error: 'Builder contact not found' });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error deleting builder contact:', error);
+    res.status(500).json({ error: 'Failed to delete builder contact' });
+  }
+});
+
 router.post('/builder-contacts/import', isAdmin, async (req, res) => {
   try {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
@@ -1866,9 +1925,18 @@ router.patch('/builder-contacts/:id', isAdmin, async (req, res) => {
   try {
     const updates = { ...req.body };
     if (updates.mobile !== undefined) updates.mobile = normalizePhone(updates.mobile) || String(updates.mobile || '').trim();
-    ['city', 'companyName', 'contactPersonName', 'email', 'website', 'sourceNote', 'logoDataUrl', 'logoFileName'].forEach((key) => {
+    ['city', 'companyName', 'contactPersonName', 'email', 'website', 'sourceNote', 'logoDataUrl', 'logoFileName', 'location'].forEach((key) => {
       if (updates[key] !== undefined) updates[key] = String(updates[key] || '').trim();
     });
+    if (updates.contactSource !== undefined && !['', ...CONTACT_SOURCES].includes(updates.contactSource)) {
+      return res.status(400).json({ error: 'Choose Social Media or Walk-In' });
+    }
+    // Edits from the Social Media / Walk-In section are checked like new ones.
+    if (CONTACT_SOURCES.includes(updates.contactSource)) {
+      if (updates.companyName !== undefined && !updates.companyName) return res.status(400).json({ error: 'Enter the builder name' });
+      if (updates.mobile && updates.mobile.replace(/\D/g, '').length !== 10) return res.status(400).json({ error: 'Contact number must have 10 digits' });
+      if (updates.email && !EMAIL_RE.test(updates.email)) return res.status(400).json({ error: 'Email ID does not look right' });
+    }
     ['isGenuineContact', 'dailyDigestEnabled'].forEach((key) => {
       if (updates[key] !== undefined) updates[key] = Boolean(updates[key]);
     });
@@ -1877,6 +1945,7 @@ router.patch('/builder-contacts/:id', isAdmin, async (req, res) => {
     if (!contact) return res.status(404).json({ error: 'Builder contact not found' });
     res.json({ success: true, contact });
   } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'A builder with this name is already saved for this city' });
     console.error('Error updating builder contact:', error);
     res.status(500).json({ error: 'Failed to update builder contact' });
   }
