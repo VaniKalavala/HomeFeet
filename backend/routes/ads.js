@@ -121,6 +121,10 @@ router.post('/voiceover', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').type('audio/mpeg').send(mp3);
   } catch (e) { send(res, e); }
 });
+// Rewrite the user's script with AI so it sounds like a spoken ad and fits the video.
+router.post('/voiceover-script', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adScript').rewriteScript(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
 // A short sample of one voice, to hear it before making the voice-over.
 router.get('/voice-sample', requireUser, async (req, res) => {
   try {

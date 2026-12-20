@@ -746,6 +746,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   // AI voice-over from a typed script
   const [script, setScript] = useState('');
   const [aiLang, setAiLang] = useState('en-IN');
+  const [scriptBefore, setScriptBefore] = useState('');
   const [aiGender, setAiGender] = useState<'female' | 'male' | 'mine'>('female');
   const [aiPitch, setAiPitch] = useState(0);
   // your own voice for the AI: null = not made yet, undefined = still checking
@@ -1105,7 +1106,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       ...moreOffers.map((x) => x.trim()).filter(Boolean).map((x) => `${x}.`),
       digits ? `Call now: ${digits.split('').join(' ')}.` : 'Book your site visit today.'
     ];
-    setScript(parts.filter(Boolean).join(' '));
+    setScript(parts.filter(Boolean).join(' ')); setScriptBefore('');
   };
   const authHeader = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
   const readError = async (r: Response) => { try { return (await r.json()).error as string; } catch { return ''; } };
@@ -1249,6 +1250,19 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     setVoices((l) => l.filter((v) => v.start < total - 0.3).map((v) => (v.start + v.buf.duration > total + 0.05 ? { ...v, ...sliceVoice(v, 0, total - v.start) } : v)));
   };
   // a script short enough for this video (most important lines first)
+  // AI rewrite: keeps the user's facts, makes it sound like a spoken ad and fits the video length
+  const aiRewriteScript = async () => {
+    if (!script.trim() && !title.trim() && !company.trim() && !offer.trim()) { setMsg('Type a few lines about the project first, then press "Rewrite with AI".'); return; }
+    setMsg(''); setAiBusy('rewrite');
+    try {
+      const r = await fetch(`${API_BASE}/ads/voiceover-script`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ script, title, company, offer, moreOffers, phone, language: aiLang, pace: aiPace, seconds: clips.length ? total : 0 }) });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not rewrite the script. Please try again.');
+      const d = await r.json();
+      if (script.trim()) setScriptBefore(script);
+      setScript(String(d.script || '').slice(0, SCRIPT_MAX));
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not rewrite the script.'); }
+    setAiBusy('');
+  };
   const writeShortScript = () => {
     const budget = Math.max(30, Math.floor((total - 0.8) * CHARS_PER_SEC * aiPace));
     const name = title.trim(), by = company.trim(), off = offer.trim(), digits = phone.replace(/\D/g, '');
@@ -1261,7 +1275,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     pick(1, 'Great location, quality homes.');
     if (digits) pick(8, 'Visit today.');
     if (!lines.length) { setMsg('This video is very short. Add photos to make room for a voice-over.'); return; }
-    setScript(lines.sort((a, b) => a[0] - b[0]).map(([, t]) => t).join(' '));
+    setScript(lines.sort((a, b) => a[0] - b[0]).map(([, t]) => t).join(' ')); setScriptBefore('');
   };
 
   // ---- drawing ----
@@ -1637,9 +1651,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-bold text-slate-800">AI voice from your script</span>
-                <button type="button" onClick={writeScript} className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:underline"><Wand2 className="h-3.5 w-3.5" /> Write it for me</button>
+                <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                  <button type="button" onClick={writeScript} className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 hover:underline"><Wand2 className="h-3.5 w-3.5" /> Write it for me</button>
+                  <button type="button" onClick={aiRewriteScript} disabled={aiBusy === 'rewrite'} className="inline-flex items-center gap-1 rounded-full bg-teal-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-60">{aiBusy === 'rewrite' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Rewriting…</> : <><Sparkles className="h-3.5 w-3.5" /> Rewrite with AI</>}</button>
+                </span>
               </div>
-              <textarea value={script} onChange={(e) => setScript(e.target.value.slice(0, SCRIPT_MAX))} rows={4} className={input} placeholder="Introducing Green Meadows by APR Group. 2 and 3 BHK flats near the metro. Special offer: free car parking. Call 9 8 7 6 5 4 3 2 1 0." />
+              <textarea value={script} onChange={(e) => { setScript(e.target.value.slice(0, SCRIPT_MAX)); setScriptBefore(''); }} rows={4} className={input} placeholder="Introducing Green Meadows by APR Group. 2 and 3 BHK flats near the metro. Special offer: free car parking. Call 9 8 7 6 5 4 3 2 1 0." />
+              {scriptBefore && <p className="text-[11px] text-slate-500">AI rewrote your script to fit {clips.length ? `the ${fmtTime(total)} video` : 'a 30-second ad'} using only your details - please check it. <button type="button" onClick={() => { setScript(scriptBefore); setScriptBefore(''); }} className="font-bold text-teal-700 underline">Undo</button></p>}
               {script.trim() && (() => {
                 const est = speechSecs(script), long = clips.length > 0 && est > total + 0.5;
                 return (
