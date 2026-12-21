@@ -32,7 +32,7 @@ const AboutUs: React.FC = () => {
         <div className="ld-container relative py-24">
           <p className="text-sm font-bold uppercase tracking-wide text-amber-300">About HomeFeet</p>
           <h1 className="mt-4 max-w-4xl text-4xl font-black leading-tight tracking-tight md:text-6xl">
-            A sharper way to connect property owners, buyers, and serious builders.
+            A sharper way to connect property owners, buyers, and serious builders - with an AI lead generation process for better results.
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-200">
             HomeFeet is built for high-trust apartment sales and commercial space opportunities: owners can list with confidence, builders can evaluate richer property data, and admins can keep the marketplace curated. We also generate leads for your projects with AI and social media, with a friendly CRM dashboard, AI calling and WhatsApp follow-up - budget friendly, for all your projects on one portal. You can even create your own social media reels and ad reels with our inbuilt AI workflow, in your own voice.
