@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, BadgeCheck, Building2, Clock, MapPin, Sparkles, Users } from 'lucide-react';
+import { Award, BadgeCheck, BarChart3, Bot, Building2, Clock, LayoutDashboard, MapPin, Megaphone, MessageCircle, PhoneCall, Share2, Sparkles, Users, Wallet } from 'lucide-react';
 
 const AboutUs: React.FC = () => {
   const stats = [
@@ -7,6 +7,17 @@ const AboutUs: React.FC = () => {
     { label: 'Admin moderation', value: '24/7' },
     { label: 'Builder verification', value: 'Required' },
     { label: 'Owner contact reveal', value: 'Controlled' }
+  ];
+
+  const features = [
+    { icon: Sparkles, title: 'Lead generation with AI', text: 'AI helps write your ad scripts and make ad videos for your project, so you get more buyer enquiries with less effort.' },
+    { icon: Share2, title: 'Social media platforms', text: 'Run campaigns on Facebook, Instagram and other platforms. Leads from ad forms and sheets come straight into your dashboard.' },
+    { icon: LayoutDashboard, title: 'Friendly CRM dashboard', text: 'See every lead in one place - stages, site visits, notes, reminders and team assignment, all easy to use.' },
+    { icon: PhoneCall, title: 'AI calling for sales support', text: 'An AI voice agent calls new leads, asks the right questions and shares the results with your sales team.' },
+    { icon: MessageCircle, title: 'WhatsApp follow-up', text: 'Welcome messages, brochure and location sharing, and follow-up reminders on WhatsApp - so no lead goes cold.' },
+    { icon: Wallet, title: 'Budget friendly', text: 'Plans that fit builders and owners of every size. Pay for what you use, without big agency costs.' },
+    { icon: Building2, title: 'Deploy different projects', text: 'Put all your projects on one portal. Each project gets its own page, leads, campaigns and reports.' },
+    { icon: Megaphone, title: 'Your own social media, through our tool', text: 'Make ad videos and posts with our tool and publish them on your own social media pages.' }
   ];
 
   return (
@@ -24,7 +35,7 @@ const AboutUs: React.FC = () => {
             A sharper way to connect property owners, buyers, and serious builders.
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-200">
-            HomeFeet is built for high-trust apartment sales and commercial space opportunities: owners can list with confidence, builders can evaluate richer property data, and admins can keep the marketplace curated.
+            HomeFeet is built for high-trust apartment sales and commercial space opportunities: owners can list with confidence, builders can evaluate richer property data, and admins can keep the marketplace curated. We also generate leads for your projects with AI and social media, with a friendly CRM dashboard, AI calling and WhatsApp follow-up - budget friendly, for all your projects on one portal.
           </p>
         </div>
       </section>
@@ -115,6 +126,94 @@ const AboutUs: React.FC = () => {
         </div>
       </section>
 
+      <section className="relative overflow-hidden border-t border-slate-200 bg-white py-24">
+        <div className="absolute inset-y-0 right-0 hidden w-1/2 bg-gradient-to-br from-[#E7FAF8] via-[#F8FCFF] to-[#EAF3FF] lg:block" />
+        <div className="ld-container relative grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
+          <div>
+            <div className="flex items-center gap-3 text-sm font-black uppercase tracking-[0.18em] text-slate-500">
+              <span className="h-px w-9 bg-slate-400" />
+              Lead Generation &amp; Sales Support
+            </div>
+            <h2 className="mt-6 max-w-2xl text-4xl font-black leading-[1.05] tracking-tight text-slate-950 md:text-6xl">
+              From first click to{' '}
+              <span className="bg-gradient-to-r from-[#0AA6A6] to-[#0077CC] bg-clip-text text-transparent">
+                site visit
+              </span>
+              , in one place.
+            </h2>
+            <p className="mt-6 max-w-xl text-lg leading-8 text-slate-700">
+              Most builders juggle ad agencies, spreadsheets and missed calls. HomeFeet brings in the leads, follows them up for you and shows your team exactly who to call next.
+            </p>
+            <a href="#what-you-get" className="mt-6 inline-flex items-center text-base font-semibold text-[#0077CC] hover:text-[#0AA6A6]">
+              Read More ↓
+            </a>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="rounded-lg border border-slate-200 bg-white p-7 shadow-xl">
+              <Bot className="h-10 w-10 text-slate-950" />
+              <p className="mt-3 text-base leading-7 text-slate-700">AI finds and calls your leads, and helps write your ads.</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-white p-7 shadow-xl">
+              <MessageCircle className="h-10 w-10 text-[#0077CC]" />
+              <p className="mt-3 text-base leading-7 text-slate-700">WhatsApp follow-ups and reminders go out on time.</p>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-white p-7 shadow-xl sm:col-span-2">
+              <BarChart3 className="h-10 w-10 text-[#0AA6A6]" />
+              <p className="mt-3 text-base leading-7 text-slate-700">One friendly dashboard for every project, lead, campaign and team member.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="what-you-get" className="relative overflow-hidden bg-white py-24">
+        <div className="absolute inset-y-0 left-0 hidden w-1/2 bg-gradient-to-br from-[#E7FAF8] via-white to-[#F8FCFF] lg:block" />
+        <div className="ld-container relative">
+          <div className="mb-10 max-w-3xl">
+            <div className="flex items-center gap-3 text-sm font-black uppercase tracking-[0.18em] text-teal-700">
+              <span className="h-px w-9 bg-teal-600" />
+              What You Get
+            </div>
+            <h2 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight text-slate-950 md:text-5xl">
+              Everything your sales team needs.
+            </h2>
+            <p className="mt-5 max-w-2xl text-lg leading-8 text-slate-700">
+              Lead generation, follow-up and tracking - built for real estate projects.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {features.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.title} className="rounded-lg border border-slate-200 bg-white p-6 shadow-lg shadow-slate-200/70">
+                  <Icon className="mb-5 h-8 w-8 text-teal-700" />
+                  <h3 className="font-black text-slate-950">{item.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{item.text}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-4 pt-20">
+        <div className="ld-container grid gap-6 md:grid-cols-3">
+          {[
+            { icon: Megaphone, title: 'Get leads', text: 'AI-made ads and social media campaigns bring buyer enquiries for your projects.' },
+            { icon: PhoneCall, title: 'Follow up automatically', text: 'AI calls and WhatsApp messages reach every lead quickly, with reminders for site visits.' },
+            { icon: Users, title: 'Close with your team', text: 'Your team works the leads in the CRM dashboard and tracks every deal to the end.' },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.title} className="rounded-lg bg-slate-950 p-7 text-white shadow-xl">
+                <Icon className="mb-5 h-8 w-8 text-amber-300" />
+                <h3 className="text-xl font-black">{item.title}</h3>
+                <p className="mt-3 text-sm leading-6 text-slate-300">{item.text}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
       <section className="py-20">
         <div className="ld-container grid gap-6 md:grid-cols-3">
           {[

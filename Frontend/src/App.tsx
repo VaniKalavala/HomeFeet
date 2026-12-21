@@ -177,9 +177,9 @@ const seoByPath: Record<string, SeoConfig> = {
     noIndex: true
   },
   '/about': {
-    title: 'About HomeFeet | Verified Marketplace for Apartments, Commercial Space & Buyers',
+    title: 'About HomeFeet | Verified Property Marketplace, AI Lead Generation, CRM & WhatsApp Follow-up',
     description:
-      'Learn about HomeFeet, a professional platform for verified apartment sales, commercial space, moderated listings, and trusted buyer conversations.'
+      'HomeFeet is a verified marketplace for apartments and commercial space that also generates leads for real estate projects with AI and social media, with a friendly CRM dashboard, AI calling and WhatsApp follow-up.'
   },
   '/testimonials': {
     title: 'HomeFeet Testimonials | Marketplace Feedback',
