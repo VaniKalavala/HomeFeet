@@ -1730,6 +1730,26 @@ const AdminPanel: React.FC = () => {
     }
   };
 
+  // Change Owner / Agent / Builder / Buyer (e.g. a buyer given an owner account).
+  const changeUserAccountType = async (user: any, accountType: string) => {
+    const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone;
+    const label: Record<string, string> = { owner: 'Owner', mediator: 'Agent', builder: 'Builder', buyer: 'Buyer' };
+    if (!accountType || accountType === (user.accountType || 'owner')) return;
+    if (!window.confirm(`Change ${name} from ${label[user.accountType] || user.accountType || 'Owner'} to ${label[accountType]}?${accountType === 'buyer' ? ' Buyers cannot post properties.' : ''}`)) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/users/${user._id}/account-type`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountType })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to change the account type');
+      setUsers((prev) => prev.map((item) => (item._id === user._id ? { ...item, accountType: data.accountType, builderVerificationStatus: data.builderVerificationStatus } : item)));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to change the account type');
+    }
+  };
+
   const extendMembershipAccess = async (user: any, plan: '3_months' | '6_months' | '12_months') => {
     const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone;
     const confirmed = window.confirm(`Extend membership for ${name} with ${plan.replace('_', ' ')} access?`);
@@ -3284,7 +3304,22 @@ const AdminPanel: React.FC = () => {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="font-semibold text-gray-900">{`${user.firstName || ''} ${user.lastName || ''}`.trim() || user.phone}</p>
-                      <p className="text-sm text-gray-600">{user.phone} | {user.accountType || 'owner'}</p>
+                      <p className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+                        <span>{user.phone} |</span>
+                        {user.accountType === 'admin' ? <span>admin</span> : (
+                          <select
+                            value={user.accountType || 'owner'}
+                            onChange={(e) => changeUserAccountType(user, e.target.value)}
+                            aria-label="Account type"
+                            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-700"
+                          >
+                            <option value="owner">Owner</option>
+                            <option value="mediator">Agent</option>
+                            <option value="builder">Builder</option>
+                            <option value="buyer">Buyer</option>
+                          </select>
+                        )}
+                      </p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-gray-600">
                         <span className="break-all">{user.email || 'No email'}</span>
                         <button type="button" onClick={() => editUserEmail(user)} className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">

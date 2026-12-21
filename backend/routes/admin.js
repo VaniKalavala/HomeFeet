@@ -2083,6 +2083,26 @@ router.patch('/users/:id/email', isAdmin, async (req, res) => {
   }
 });
 
+// Change a user's account type, e.g. a buyer whose WhatsApp message made an
+// owner account: { accountType: owner | mediator | builder | buyer }
+router.patch('/users/:id/account-type', isAdmin, async (req, res) => {
+  try {
+    const accountType = String(req.body?.accountType || '');
+    if (!['owner', 'mediator', 'builder', 'buyer'].includes(accountType)) return res.status(400).json({ error: 'Choose Owner, Agent, Builder or Buyer' });
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.accountType === 'admin') return res.status(400).json({ error: 'An admin account cannot be changed here' });
+    user.accountType = accountType;
+    if (accountType !== 'builder') user.builderVerificationStatus = 'not_required';
+    else if (user.builderVerificationStatus === 'not_required') user.builderVerificationStatus = 'pending';
+    await user.save();
+    res.json({ accountType: user.accountType, builderVerificationStatus: user.builderVerificationStatus });
+  } catch (error) {
+    console.error('Error updating account type:', error);
+    res.status(500).json({ error: 'Failed to change the account type' });
+  }
+});
+
 router.patch('/users/:id/extend-membership', isAdmin, async (req, res) => {
   try {
     const { plan } = req.body;
