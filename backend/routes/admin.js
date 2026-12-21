@@ -1556,8 +1556,9 @@ router.post('/builder-contacts/manual', isAdmin, async (req, res) => {
     const mobile = normalizePhone(rawMobile);
     const email = String(b.email || '').trim().toLowerCase();
     const location = String(b.location || '').trim();
+    const contactPersonName = String(b.contactPersonName || '').trim().replace(/\s+/g, ' ');
     if (!CONTACT_SOURCES.includes(source)) return res.status(400).json({ error: 'Choose Social Media or Walk-In' });
-    if (!companyName) return res.status(400).json({ error: 'Enter the builder name' });
+    if (!companyName) return res.status(400).json({ error: 'Enter the company name' });
     if (!mobile && !email) return res.status(400).json({ error: 'Enter a contact number or email ID' });
     if (rawMobile && mobile.length !== 10) return res.status(400).json({ error: 'Contact number must have 10 digits' });
     if (email && !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Email ID does not look right' });
@@ -1567,7 +1568,8 @@ router.post('/builder-contacts/manual', isAdmin, async (req, res) => {
       contactSource: source,
       ...(mobile ? { mobile } : {}),
       ...(email ? { email } : {}),
-      ...(location ? { location } : {})
+      ...(location ? { location } : {}),
+      ...(contactPersonName ? { contactPersonName } : {})
     };
     let contact;
     if (existing) {
@@ -1933,7 +1935,7 @@ router.patch('/builder-contacts/:id', isAdmin, async (req, res) => {
     }
     // Edits from the Social Media / Walk-In section are checked like new ones.
     if (CONTACT_SOURCES.includes(updates.contactSource)) {
-      if (updates.companyName !== undefined && !updates.companyName) return res.status(400).json({ error: 'Enter the builder name' });
+      if (updates.companyName !== undefined && !updates.companyName) return res.status(400).json({ error: 'Enter the company name' });
       if (updates.mobile && updates.mobile.replace(/\D/g, '').length !== 10) return res.status(400).json({ error: 'Contact number must have 10 digits' });
       if (updates.email && !EMAIL_RE.test(updates.email)) return res.status(400).json({ error: 'Email ID does not look right' });
     }

@@ -9,6 +9,7 @@ export type SourceContact = {
   _id: string;
   city: string;
   companyName: string;
+  contactPersonName?: string;
   mobile?: string;
   email?: string;
   location?: string;
@@ -29,7 +30,7 @@ export const sourceOf = (c: SourceContact): Source | '' => {
   return c.adLeadAt || c.portalCampaignName ? 'social_media' : '';
 };
 
-const EMPTY = { companyName: '', mobile: '', email: '', location: '', city: '' };
+const EMPTY = { contactPersonName: '', companyName: '', mobile: '', email: '', location: '', city: '' };
 const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
 
 const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: string[]; city: string; onChanged: () => void }> = ({ contacts, cities, city, onChanged }) => {
@@ -52,7 +53,7 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
     const digits = q.replace(/\D/g, '');
     return contacts
       .filter((c) => sourceOf(c) === tab)
-      .filter((c) => !q || [c.companyName, c.email, c.location, c.city].some((v) => String(v || '').toLowerCase().includes(q)) || (digits.length >= 3 && String(c.mobile || '').includes(digits)))
+      .filter((c) => !q || [c.companyName, c.contactPersonName, c.email, c.location, c.city].some((v) => String(v || '').toLowerCase().includes(q)) || (digits.length >= 3 && String(c.mobile || '').includes(digits)))
       .sort((a, b) => String(b.adLeadAt || b.createdAt || '').localeCompare(String(a.adLeadAt || a.createdAt || '')));
   }, [contacts, tab, query]);
 
@@ -65,7 +66,7 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
   const startEdit = (c: SourceContact) => {
     setEditing(c);
     setEditSource(sourceOf(c) || tab);
-    setForm({ companyName: c.companyName, mobile: c.mobile || '', email: c.email || '', location: c.location || '', city: c.city || defaultCity });
+    setForm({ contactPersonName: c.contactPersonName || '', companyName: c.companyName, mobile: c.mobile || '', email: c.email || '', location: c.location || '', city: c.city || defaultCity });
     setMessage(null);
   };
 
@@ -84,7 +85,7 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const digits = form.mobile.replace(/\D/g, '');
-    if (!form.companyName.trim()) return setMessage({ ok: false, text: 'Enter the builder name.' });
+    if (!form.companyName.trim()) return setMessage({ ok: false, text: 'Enter the company name.' });
     if (!digits && !form.email.trim()) return setMessage({ ok: false, text: 'Enter a contact number or email ID.' });
     if (digits && digits.slice(-10).length !== 10) return setMessage({ ok: false, text: 'Contact number must have 10 digits.' });
     setBusy(true);
@@ -157,8 +158,9 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
             </button>
           )}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-          <input aria-label="Builder name" placeholder="Builder name *" value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className={input} />
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+          <input aria-label="Builder executive name" placeholder="Builder executive name" value={form.contactPersonName} onChange={(e) => setForm({ ...form, contactPersonName: e.target.value })} className={input} />
+          <input aria-label="Company name" placeholder="Company name *" value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className={input} />
           <input aria-label="Contact number" placeholder="Contact number" inputMode="tel" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className={input} />
           <input aria-label="Email ID" placeholder="Email ID" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={input} />
           <input aria-label="Location" placeholder="Location (area / office)" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className={input} />
@@ -176,7 +178,7 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
             {editing ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
             {busy ? 'Saving...' : editing ? 'Save changes' : `Add to ${active.label}`}
           </button>
-          <span className="text-xs text-slate-500">Builder name and a contact number or email ID are needed.</span>
+          <span className="text-xs text-slate-500">Company name and a contact number or email ID are needed.</span>
         </div>
         {message && <p className={`mt-2 text-sm font-semibold ${message.ok ? 'text-green-700' : 'text-red-600'}`}>{message.text}</p>}
       </form>
@@ -200,6 +202,7 @@ const BuilderSourceContacts: React.FC<{ contacts: SourceContact[]; cities: strin
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate font-black text-slate-950">{c.companyName}</p>
+                  {c.contactPersonName && <p className="truncate text-sm font-semibold text-slate-700">{c.contactPersonName}</p>}
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-teal-700" />
                     {[c.location, c.city].filter(Boolean).join(', ')}
