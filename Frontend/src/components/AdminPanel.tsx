@@ -4865,6 +4865,16 @@ const AdminPanel: React.FC = () => {
                           <Pencil className="h-4 w-4" />
                           Edit Details
                         </button>
+                        <a
+                          href={`/project/${property._id}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open the full project page (floor plans, amenities, location, brochure) in a new tab"
+                          className="flex items-center justify-center gap-2 px-4 py-2 border border-slate-300 bg-white text-slate-700 rounded-lg hover:bg-slate-50"
+                        >
+                          <FileText className="h-4 w-4" />
+                          Advanced Details
+                        </a>
 
                         {property.status === 'pending' && (
                           <>
