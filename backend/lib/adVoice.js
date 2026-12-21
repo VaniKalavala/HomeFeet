@@ -4,6 +4,7 @@
 // SARVAM_API_KEY. The Sarvam Agents key used for AI calling is not accepted by text-to-speech.
 const SARVAM_TTS_URL = 'https://api.sarvam.ai/text-to-speech';
 const MODEL = 'bulbul:v3';
+const AD_MODEL = 'bulbul:v4-flash'; // Sarvam's newer model with voices made for ads
 const MAX_CHARS = 1500;
 const DAILY_LIMIT = 40; // voice-overs per user per day (admins: no limit)
 
@@ -11,14 +12,27 @@ const DAILY_LIMIT = 40; // voice-overs per user per day (admins: no limit)
 const VOICES = {
   female: [
     { id: 'priya', name: 'Priya' }, { id: 'ishita', name: 'Ishita' }, { id: 'neha', name: 'Neha' },
-    { id: 'kavya', name: 'Kavya' }, { id: 'simran', name: 'Simran' }, { id: 'ritu', name: 'Ritu' }
+    { id: 'kavya', name: 'Kavya' }, { id: 'simran', name: 'Simran' }, { id: 'ritu', name: 'Ritu' },
+    { id: 'suhani', name: 'Suhani' }, { id: 'roopa', name: 'Roopa' }
   ],
   male: [
     { id: 'shubh', name: 'Shubh' }, { id: 'aditya', name: 'Aditya' }, { id: 'rahul', name: 'Rahul' },
-    { id: 'rohan', name: 'Rohan' }, { id: 'amit', name: 'Amit' }, { id: 'kabir', name: 'Kabir' }
+    { id: 'rohan', name: 'Rohan' }, { id: 'amit', name: 'Amit' }, { id: 'kabir', name: 'Kabir' },
+    { id: 'ratan', name: 'Ratan' }, { id: 'ashutosh', name: 'Ashutosh' }
+  ],
+  // bulbul:v4-flash voices styled for ads; lang = the language the voice is made for
+  ads: [
+    { id: 'shubh_en_ads', name: 'Shubh', gender: 'male', lang: 'en-IN' },
+    { id: 'shubh_enhi_ads', name: 'Shubh (English + Hindi)', gender: 'male', lang: 'hi-IN' },
+    { id: 'varun_en_ads', name: 'Varun', gender: 'male', lang: 'en-IN' },
+    { id: 'nachiket_en_ads', name: 'Nachiket', gender: 'male', lang: 'en-IN' },
+    { id: 'simran_en_ads', name: 'Simran', gender: 'female', lang: 'en-IN' },
+    { id: 'sunny_hi_ads', name: 'Sunny', gender: 'male', lang: 'hi-IN' },
+    { id: 'ritu_hi_ads_formal', name: 'Ritu (formal)', gender: 'female', lang: 'hi-IN' }
   ]
 };
-const VOICE_IDS = new Set([...VOICES.female, ...VOICES.male].map((v) => v.id));
+const AD_VOICES = new Map(VOICES.ads.map((v) => [v.id, v]));
+const VOICE_IDS = new Set([...VOICES.female, ...VOICES.male, ...VOICES.ads].map((v) => v.id));
 const LANGUAGES = ['en-IN', 'hi-IN', 'te-IN', 'ta-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'bn-IN', 'gu-IN', 'pa-IN', 'od-IN'];
 
 // Short sample line per language for "Listen" (cached, so trying a voice again is free).
@@ -102,7 +116,7 @@ const callSarvam = async ({ text, language, voice, pace, pitch = 0 }) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      text, language_code: language, model: MODEL, speaker: voice, pace, pitch,
+      text, language_code: language, model: AD_VOICES.has(voice) ? AD_MODEL : MODEL, speaker: voice, pace, pitch,
       output_audio_codec: 'mp3', speech_sample_rate: 24000, enable_preprocessing: true
     })
   });
@@ -138,7 +152,8 @@ const makeVoiceover = async (input, { userId, isAdmin, user }) => {
 
 // A short sample of a voice in a language (cached).
 const voiceSample = async ({ voice, language, pitch }) => {
-  const lang = LANGUAGES.includes(language) ? language : 'en-IN';
+  // an ad voice is heard in the language it is made for
+  const lang = AD_VOICES.get(voice)?.lang || (LANGUAGES.includes(language) ? language : 'en-IN');
   const args = checkInput({ text: SAMPLE[lang] || SAMPLE['en-IN'], language: SAMPLE[lang] ? lang : 'en-IN', voice, pace: 1, pitch });
   if (args.voice === 'mine') throw fail(400, 'Please pick a voice.');
   const key = `${args.voice}|${args.language}|${args.pitch}`;

@@ -92,11 +92,14 @@ const OFFER_STYLES: Array<[string, string]> = [
   ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow']
 ];
 // short names for the size buttons (name, where to use it)
-// AI voice-over voices (Sarvam bulbul:v3) and the languages it speaks.
-const AI_VOICES: Record<'female' | 'male', [string, string][]> = {
-  female: [['priya', 'Priya'], ['ishita', 'Ishita'], ['neha', 'Neha'], ['kavya', 'Kavya'], ['simran', 'Simran'], ['ritu', 'Ritu']],
-  male: [['shubh', 'Shubh'], ['aditya', 'Aditya'], ['rahul', 'Rahul'], ['rohan', 'Rohan'], ['amit', 'Amit'], ['kabir', 'Kabir']]
+// AI voice-over voices (Sarvam bulbul:v3, and bulbul:v4-flash voices made for ads) and the languages it speaks.
+const AI_VOICES: Record<'ads' | 'female' | 'male', [string, string][]> = {
+  ads: [['shubh_en_ads', 'Shubh · M · Eng'], ['varun_en_ads', 'Varun · M · Eng'], ['nachiket_en_ads', 'Nachiket · M · Eng'], ['simran_en_ads', 'Simran · F · Eng'], ['shubh_enhi_ads', 'Shubh · M · Eng+Hin'], ['sunny_hi_ads', 'Sunny · M · Hindi'], ['ritu_hi_ads_formal', 'Ritu · F · Hindi']],
+  female: [['priya', 'Priya'], ['ishita', 'Ishita'], ['neha', 'Neha'], ['kavya', 'Kavya'], ['simran', 'Simran'], ['ritu', 'Ritu'], ['suhani', 'Suhani'], ['roopa', 'Roopa']],
+  male: [['shubh', 'Shubh'], ['aditya', 'Aditya'], ['rahul', 'Rahul'], ['rohan', 'Rohan'], ['amit', 'Amit'], ['kabir', 'Kabir'], ['ratan', 'Ratan'], ['ashutosh', 'Ashutosh']]
 };
+// the language each ad voice is made for (picking it switches the language)
+const AD_VOICE_LANG: Record<string, string> = { shubh_en_ads: 'en-IN', varun_en_ads: 'en-IN', nachiket_en_ads: 'en-IN', simran_en_ads: 'en-IN', shubh_enhi_ads: 'hi-IN', sunny_hi_ads: 'hi-IN', ritu_hi_ads_formal: 'hi-IN' };
 const AI_LANGS: [string, string][] = [['en-IN', 'English'], ['hi-IN', 'Hindi'], ['te-IN', 'Telugu'], ['ta-IN', 'Tamil'], ['kn-IN', 'Kannada'], ['ml-IN', 'Malayalam'], ['mr-IN', 'Marathi'], ['bn-IN', 'Bengali'], ['gu-IN', 'Gujarati'], ['pa-IN', 'Punjabi'], ['od-IN', 'Odia']];
 const SCRIPT_MAX = 1500;
 const MY_SCRIPT_MAX = 1000; // the AI's limit for your own (cloned) voice
@@ -747,7 +750,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [script, setScript] = useState('');
   const [aiLang, setAiLang] = useState('en-IN');
   const [scriptBefore, setScriptBefore] = useState('');
-  const [aiGender, setAiGender] = useState<'female' | 'male' | 'mine'>('female');
+  const [aiGender, setAiGender] = useState<'ads' | 'female' | 'male' | 'mine'>('female');
   const [aiPitch, setAiPitch] = useState(0);
   // your own voice for the AI: null = not made yet, undefined = still checking
   const [myVoice, setMyVoice] = useState<{ language: string; createdAt: string } | null | undefined>(undefined);
@@ -1220,7 +1223,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     try {
       const r = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: script, language: aiLang, voice: mine ? 'mine' : aiVoice, pace: aiPace, pitch: mine ? 0 : aiPitch }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not make the voice-over. Please try again.');
-      await decodeVoice(await r.blob(), mine ? 'My voice (AI)' : `AI voice · ${(AI_VOICES.female.concat(AI_VOICES.male).find(([k]) => k === aiVoice) || ['', 'AI'])[1]}`);
+      await decodeVoice(await r.blob(), mine ? 'My voice (AI)' : `AI voice · ${(AI_VOICES.ads.concat(AI_VOICES.female, AI_VOICES.male).find(([k]) => k === aiVoice) || ['', 'AI'])[1]}`);
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); }
     setAiBusy('');
   };
@@ -1710,14 +1713,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </div>
               <div>
                 <span className={label}>Voice</span>
-                <div className="mb-1.5 grid grid-cols-3 gap-1.5">
-                  {(['female', 'male', 'mine'] as const).map((g) => <button key={g} type="button" onClick={() => { setAiGender(g); if (g !== 'mine') setAiVoice(AI_VOICES[g][0][0]); }} className={opt(aiGender === g)}>{g === 'female' ? 'Female voices' : g === 'male' ? 'Male voices' : 'My voice'}</button>)}
+                <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(['ads', 'female', 'male', 'mine'] as const).map((g) => <button key={g} type="button" onClick={() => { setAiGender(g); if (g !== 'mine') { const v = AI_VOICES[g][0][0]; setAiVoice(v); if (AD_VOICE_LANG[v]) setAiLang(AD_VOICE_LANG[v]); } }} className={opt(aiGender === g)}>{g === 'ads' ? 'Ad voices ★' : g === 'female' ? 'Female voices' : g === 'male' ? 'Male voices' : 'My voice'}</button>)}
                 </div>
                 {!mine && <>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {AI_VOICES[aiGender as 'female' | 'male'].map(([id, n]) => (
+                  {aiGender === 'ads' && <p className="mb-1.5 text-[11px] text-slate-600">Voices made for ads (Sarvam's newest model). Each speaks the language shown - picking one sets the language.</p>}
+                  <div className={`grid gap-1.5 ${aiGender === 'ads' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                    {AI_VOICES[aiGender as 'ads' | 'female' | 'male'].map(([id, n]) => (
                       <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
-                        <button type="button" onClick={() => setAiVoice(id)} className="min-w-0 flex-1 py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
+                        <button type="button" onClick={() => { setAiVoice(id); if (AD_VOICE_LANG[id]) setAiLang(AD_VOICE_LANG[id]); }} className="min-w-0 flex-1 truncate py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
                         <button type="button" onClick={() => playSample(id)} disabled={!!aiBusy} title={`Listen to ${n}`} aria-label={`Listen to ${n}`} className="px-1.5 py-1.5 disabled:opacity-50">
                           {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
                         </button>
