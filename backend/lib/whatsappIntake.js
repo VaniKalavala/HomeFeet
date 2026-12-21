@@ -139,7 +139,26 @@ const createPendingPropertyFromIntake = async ({
   return { intake, property };
 };
 
+// WhatsApp messages used to make an owner account for whoever sent them
+// (often a buyer). Such an account - owner, never set a password, and every
+// listing it has came from a WhatsApp message - becomes a buyer account.
+const fixWhatsAppOwnerAccounts = async () => {
+  const ids = await Property.distinct('userId', { source: 'whatsapp_webhook' });
+  const valid = ids.filter((id) => /^[a-f\d]{24}$/i.test(String(id)));
+  if (!valid.length) return 0;
+  const owners = await User.find({ _id: { $in: valid }, accountType: 'owner', $or: [{ password: null }, { password: '' }, { password: { $exists: false } }] }).select('_id').lean();
+  let changed = 0;
+  for (const u of owners) {
+    const other = await Property.exists({ userId: String(u._id), source: { $ne: 'whatsapp_webhook' } });
+    if (other) continue;
+    const r = await User.updateOne({ _id: u._id, accountType: 'owner' }, { $set: { accountType: 'buyer', builderVerificationStatus: 'not_required' } });
+    changed += r.modifiedCount || 0;
+  }
+  return changed;
+};
+
 module.exports = {
+  fixWhatsAppOwnerAccounts,
   createPendingPropertyFromIntake,
   getIntakePeriod,
   normalizePhone

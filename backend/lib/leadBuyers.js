@@ -95,7 +95,10 @@ const syncLeadBuyers = async ({ dryRun = false } = {}) => {
 // Run once now and then every hour (new leads arrive from sheets and ad forms).
 const runOnce = () => {
   if (running) return running;
-  running = syncLeadBuyers()
+  running = require('./whatsappIntake').fixWhatsAppOwnerAccounts()
+    .then((n) => { if (n) console.log(`[lead buyers] ${n} WhatsApp-made owner accounts changed to buyer`); })
+    .catch((err) => console.error('[whatsapp owners]', err.message))
+    .then(() => syncLeadBuyers())
     .then((c) => { if (c.added) console.log(`[lead buyers] added ${c.added} buyer accounts from marketing leads`); return c; })
     .catch((err) => { console.error('[lead buyers]', err.message); return null; })
     .finally(() => { running = null; });
