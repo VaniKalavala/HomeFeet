@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, BadgeCheck, BarChart3, Bot, Building2, Clock, LayoutDashboard, MapPin, Megaphone, MessageCircle, PhoneCall, Share2, Sparkles, Users, Wallet } from 'lucide-react';
+import { Award, BadgeCheck, BarChart3, Bot, Building2, Clapperboard, Clock, LayoutDashboard, MapPin, Megaphone, MessageCircle, Mic, PhoneCall, Share2, Sparkles, Users, Wallet } from 'lucide-react';
 
 const AboutUs: React.FC = () => {
   const stats = [
@@ -17,7 +17,7 @@ const AboutUs: React.FC = () => {
     { icon: MessageCircle, title: 'WhatsApp follow-up', text: 'Welcome messages, brochure and location sharing, and follow-up reminders on WhatsApp - so no lead goes cold.' },
     { icon: Wallet, title: 'Budget friendly', text: 'Plans that fit builders and owners of every size. Pay for what you use, without big agency costs.' },
     { icon: Building2, title: 'Deploy different projects', text: 'Put all your projects on one portal. Each project gets its own page, leads, campaigns and reports.' },
-    { icon: Megaphone, title: 'Your own social media, through our tool', text: 'Make ad videos and posts with our tool and publish them on your own social media pages.' }
+    { icon: Megaphone, title: 'Your own social media, through our tool', text: 'Create social media reels and ad reels with our inbuilt AI workflow, in your own voice, and post them on your own pages.' }
   ];
 
   return (
@@ -35,7 +35,7 @@ const AboutUs: React.FC = () => {
             A sharper way to connect property owners, buyers, and serious builders.
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-200">
-            HomeFeet is built for high-trust apartment sales and commercial space opportunities: owners can list with confidence, builders can evaluate richer property data, and admins can keep the marketplace curated. We also generate leads for your projects with AI and social media, with a friendly CRM dashboard, AI calling and WhatsApp follow-up - budget friendly, for all your projects on one portal.
+            HomeFeet is built for high-trust apartment sales and commercial space opportunities: owners can list with confidence, builders can evaluate richer property data, and admins can keep the marketplace curated. We also generate leads for your projects with AI and social media, with a friendly CRM dashboard, AI calling and WhatsApp follow-up - budget friendly, for all your projects on one portal. You can even create your own social media reels and ad reels with our inbuilt AI workflow, in your own voice.
           </p>
         </div>
       </section>
@@ -189,6 +189,40 @@ const AboutUs: React.FC = () => {
                   <Icon className="mb-5 h-8 w-8 text-teal-700" />
                   <h3 className="font-black text-slate-950">{item.title}</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">{item.text}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="bg-slate-950 py-20 text-white">
+        <div className="ld-container grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
+          <div>
+            <div className="flex items-center gap-3 text-sm font-black uppercase tracking-[0.18em] text-amber-300">
+              <span className="h-px w-9 bg-amber-300" />
+              AI Reel Studio
+            </div>
+            <h2 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight md:text-5xl">
+              Make your own reels and ad reels - in your own voice.
+            </h2>
+            <p className="mt-5 max-w-xl text-lg leading-8 text-slate-300">
+              Create social media reels and ad reels for your projects with our inbuilt AI workflow. Add your own voice, and post them on your social media - everything in one portal.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[
+              { icon: Clapperboard, title: 'Social media reels', text: 'Turn your project photos and videos into ready-to-post reels for Instagram, Facebook and more.' },
+              { icon: Megaphone, title: 'Ad reels', text: 'Make ad reels with music, text and a contact card for your campaigns.' },
+              { icon: Sparkles, title: 'Inbuilt AI workflow', text: 'AI writes and polishes the voice-over script to fit your video, step by step.' },
+              { icon: Mic, title: 'Use your own voice', text: 'Record or upload your own voice for the reel, or pick an AI voice in your language.' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.title} className="rounded-lg border border-white/10 bg-white/5 p-6">
+                  <Icon className="mb-4 h-8 w-8 text-amber-300" />
+                  <h3 className="font-black">{item.title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-300">{item.text}</p>
                 </div>
               );
             })}
