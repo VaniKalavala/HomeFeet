@@ -31,15 +31,15 @@ const AboutUs: React.FC = () => {
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-950/30" />
         <div className="ld-container relative py-24">
           <p className="text-sm font-bold uppercase tracking-wide text-amber-300">About HomeFeet</p>
-          <h1 className="mt-4 max-w-4xl text-4xl font-black leading-tight tracking-tight md:text-6xl">
+          <h1 className="mt-4 max-w-4xl text-[2.025rem] font-black leading-tight tracking-tight md:text-[3.375rem]">
             A sharper way to connect builders, owners, and serious buyers - with an AI lead generation process for better results.
           </h1>
-          <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-200">
+          <p className="mt-6 max-w-2xl text-[1.0125rem] leading-[1.8rem] text-slate-200">
             Verified listings for apartments and commercial space - plus AI-powered leads and sales support for your projects.
           </p>
           <ul className="mt-6 flex max-w-3xl flex-wrap gap-2">
             {['AI & social media leads', 'Friendly CRM dashboard', 'AI calling', 'WhatsApp follow-up', 'Reels & ad reels in your voice', 'All projects, one portal', 'Budget friendly'].map((item) => (
-              <li key={item} className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm font-semibold text-white">{item}</li>
+              <li key={item} className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[0.7875rem] font-semibold text-white">{item}</li>
             ))}
           </ul>
         </div>
