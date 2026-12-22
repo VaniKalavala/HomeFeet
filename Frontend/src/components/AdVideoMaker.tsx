@@ -28,6 +28,17 @@ const waveOf = (buf: AudioBuffer) => {
 const thumbOf = (v: HTMLVideoElement) => {
   try { const c = document.createElement('canvas'); c.width = 96; c.height = Math.round(96 * (v.videoHeight || 9) / (v.videoWidth || 16)); c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.7); } catch { return ''; }
 };
+// A clip as a small JPEG picture (photo, or the current frame of a video) for the AI Director.
+const frameOf = (el: HTMLImageElement | HTMLVideoElement, max: number) => {
+  const w = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth, h = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+  const k = Math.min(1, max / Math.max(w || 1, h || 1));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round((w || max) * k)); c.height = Math.max(1, Math.round((h || max) * k));
+  const x = c.getContext('2d'); if (!x) return '';
+  x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+  try { x.drawImage(el, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); } catch { return ''; }
+};
+const DIRECTOR_TAG = 'AI Director';
+const DIRECTOR_LENGTHS: Array<[number, string]> = [[15, '15 sec'], [30, '30 sec'], [45, '45 sec'], [60, '1 min']];
 const DUCK_LEVELS: Array<[number, string]> = [[1, 'Keep the same'], [0.55, 'A little quieter'], [0.3, 'Much quieter'], [0.08, 'Almost silent']];
 type Seg = { kind: 'image' | 'video' | 'end'; clip?: Clip; start: number; duration: number; index: number };
 type Format = 'square' | 'portrait' | 'landscape';
@@ -765,6 +776,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [aiVoice, setAiVoice] = useState('priya');
   const [aiPace, setAiPace] = useState(1);
   const [aiBusy, setAiBusy] = useState('');
+  // AI Director: Claude plans the whole ad from the photos and details
+  const [dirOpen, setDirOpen] = useState(false);
+  const [dirNotes, setDirNotes] = useState('');
+  const [dirLen, setDirLen] = useState(30);
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
   const [musicId, setMusicId] = useState('corporate-uplift');
@@ -1299,6 +1314,70 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       if (script.trim()) setScriptBefore(script);
       setScript(String(d.script || '').slice(0, SCRIPT_MAX));
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not rewrite the script.'); }
+    setAiBusy('');
+  };
+  // AI Director: send small pictures of the clips + the details; Claude sends back the plan
+  // (order, time and camera move per clip, text, colours, music, script, voice), applied here.
+  const runDirector = async () => {
+    if (!clips.length) { setMsg('Add your project photos or video clips first, then press "Create With AI Director".'); return; }
+    setMsg(''); setAiBusy('director');
+    try {
+      let shots = clips.map((c) => ({ kind: c.kind, name: c.name, seconds: c.kind === 'video' ? c.maxDuration : c.duration, image: frameOf(c.el, 512) }));
+      if (JSON.stringify(shots).length > 1500000) shots = shots.map((x, k) => ({ ...x, image: frameOf(clips[k].el, 320) })); // stay under the upload limit
+      if (shots.some((x) => !x.image)) throw new Error('Could not read one of the clips. Please remove it and try again.');
+      const others = voices.filter((v) => !v.bg && !v.label.startsWith(DIRECTOR_TAG));
+      const tracks = [...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))];
+      const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
+      if (!r.ok) throw new Error((await readError(r)) || 'The AI Director could not plan the video. Please try again.');
+      const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string }>; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
+      const next = (p.clips || []).map((x) => {
+        const c = clips[x.clip]; if (!c) return null;
+        return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)) };
+      }).filter((c): c is Clip => !!c);
+      if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
+      snap();
+      const left = clips.length - next.length;
+      setClips(next); setAllMove('mixed'); setSel(null); setHead(0);
+      if (p.title) setTitle(p.title);
+      if (p.offer) setOffer(p.offer);
+      if (p.moreOffers?.length) setMoreOffers(p.moreOffers);
+      if (COLOURS[p.theme]) setTheme(p.theme);
+      if (OFFER_STYLES.some(([k]) => k === p.offerStyle)) setOfferStyle(p.offerStyle);
+      if (p.music) setMusicId(p.music);
+      if (p.script) { setScript(p.script.slice(0, SCRIPT_MAX)); setScriptBefore(''); }
+      if (p.language) setAiLang(p.language);
+      setAiGender(p.voiceGender); setAiVoice(p.voice);
+      const done = `AI Director: ${p.note || 'your ad is ready.'}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
+      if (others.length || !p.script) {
+        setMsg(`${done}${others.length ? ' Your video already has a voice-over, so the new script is in Voice-over - press "Make AI voice" to use it.' : ''}`);
+      } else {
+        setAiBusy('director-voice');
+        const vr = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: p.script, language: p.language || aiLang, voice: p.voice, pace: aiPace, pitch: 0 }) });
+        if (!vr.ok) { setMsg(`${done} The voice-over could not be made (${(await readError(vr)) || 'please try again'}) - the script is in Voice-over; press "Make AI voice".`); }
+        else {
+          const blob = await vr.blob();
+          const buf = await ac().decodeAudioData(await blob.arrayBuffer());
+          const name = (AI_VOICES.female.concat(AI_VOICES.male).find(([k]) => k === p.voice) || ['', 'AI'])[1];
+          const id = uid();
+          setVoices((l) => [...l.filter((v) => !v.label.startsWith(DIRECTOR_TAG)), { id, buf, url: URL.createObjectURL(blob), start: 0.5, vol: 1, label: `${DIRECTOR_TAG} voice · ${name}`, wave: waveOf(buf) }]);
+          setSelVoice('new');
+          // make the photos a little longer if the voice runs past the end
+          let need = 0.5 + buf.duration + 0.4 - buildTimeline(next, endCard, endDur).total;
+          if (need > 0.05) {
+            const durs = next.map((c) => c.duration);
+            for (let round = 0; round < 20 && need > 0.05; round++) {
+              const open = next.map((_, k) => k).filter((k) => next[k].kind === 'image' && durs[k] < 11.95);
+              if (!open.length) break;
+              const per = need / open.length;
+              for (const k of open) { const add = Math.min(per, 12 - durs[k]); durs[k] += add; need -= add; }
+            }
+            setClips(next.map((c, k) => (c.kind === 'image' ? { ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) } : c)));
+          }
+          setMsg(done);
+        }
+      }
+      setDirOpen(false); setSheet(null);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'The AI Director could not plan the video.'); }
     setAiBusy('');
   };
   const writeShortScript = () => {
@@ -1906,7 +1985,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, after); e.target.value = ''; }} />
     </label>
   );
-  const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video' };
+  const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video', director: 'Create With AI Director' };
   const goTo = (t: number) => setHead(Math.max(0, Math.min(total, t)));
   onPlayTick.current = (t) => {
     const el = tlRef.current;
@@ -2102,6 +2181,26 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Drag the yellow handles at the ends of a selected clip or voice-over to make it shorter. Cut before / Cut after removes the part of the clip before or after the playhead. To cut out a part in the middle: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
     </div>
   );
+  const dirBusy = aiBusy === 'director' || aiBusy === 'director-voice';
+  const directorPanel = (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600">Claude AI looks at your photos and project details and makes the whole ad: the order, time and camera move for each photo, the headline and offer text, colours, music and a voice-over in your language. You can change everything after.</p>
+      <label className="block"><span className={label}>Anything the AI should know? (optional)</span>
+        <textarea value={dirNotes} onChange={(e) => setDirNotes(e.target.value.slice(0, 800))} rows={3} placeholder="e.g. 2 & 3 BHK flats near ORR, gated community, launch offer till 31 Jan" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+      </label>
+      <div><span className={label}>Video length</span>
+        <div className="grid grid-cols-4 gap-1.5">{DIRECTOR_LENGTHS.map(([n, t]) => <button key={n} type="button" onClick={() => setDirLen(n)} className={opt(dirLen === n)}>{t}</button>)}</div>
+      </div>
+      <label className="block"><span className={label}>Voice-over language</span>
+        <select value={aiLang} onChange={(e) => setAiLang(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{AI_LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+      </label>
+      <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
+      <button type="button" onClick={runDirector} disabled={dirBusy || !clips.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
+        {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
+      </button>
+      {!clips.length && <p className="text-xs font-semibold text-amber-700">Add your project photos or video clips first.</p>}
+    </div>
+  );
   const cameraEditor = (
     <div className="space-y-3 text-sm">
       <div><span className={label}>Camera move for all photos</span>
@@ -2116,8 +2215,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     <div ref={rootRef} className="flex scroll-mt-14 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50" style={{ height: 'calc(100dvh - 4rem)' }}>
       {/* top bar */}
       <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-        <Film className="h-5 w-5 text-teal-600" /><span className="font-black text-slate-900">AD Video Maker</span>
-        <button type="button" onClick={() => { run(true); setSheet('export'); }} disabled={busy || !segs.length} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
+        <Film className="h-5 w-5 shrink-0 text-teal-600" /><span className="hidden font-black text-slate-900 min-[440px]:inline">AD Video Maker</span>
+        <button type="button" onClick={() => setSheet('director')} disabled={busy} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
+        <button type="button" onClick={() => { run(true); setSheet('export'); }} disabled={busy || !segs.length} className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
       </div>
       {/* preview */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2">
@@ -2144,8 +2244,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             <div className="overflow-y-auto overscroll-contain px-4 pb-6 pt-3">
               {sheet === 'clip' && selClip && clipEditor}
               {sheet === 'camera' && cameraEditor}
+              {sheet === 'director' && directorPanel}
               {sheet === 'export' && (exporting || result ? exportStatus : <p className="text-sm text-slate-500">Getting ready…</p>)}
-              <SheetCtx.Provider value={sheet && !['clip', 'camera', 'export'].includes(sheet) ? sheet : recording ? 'voice' : null}>{settingsPanel}</SheetCtx.Provider>
+              <SheetCtx.Provider value={sheet && !['clip', 'camera', 'export', 'director'].includes(sheet) ? sheet : recording ? 'voice' : null}>{settingsPanel}</SheetCtx.Provider>
             </div>
           </div>
         </>
@@ -2159,7 +2260,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <div className="lg:flex lg:items-baseline lg:gap-4">
         <h1 className="flex shrink-0 items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
         <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Stays on your device until you download it.</p>
+        <button type="button" onClick={() => setDirOpen((o) => !o)} className="mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white shadow hover:from-fuchsia-700 hover:to-indigo-700 lg:ml-auto lg:mt-0"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
       </div>
+      {dirOpen && (
+        <div className={`${box} border-fuchsia-200`}>
+          <div className="mb-2 flex items-center gap-2">
+            <h2 className="flex items-center gap-1.5 font-bold text-slate-900"><Wand2 className="h-4 w-4 text-fuchsia-600" /> Create With AI Director</h2>
+            <button type="button" onClick={() => setDirOpen(false)} aria-label="Close" className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          </div>
+          {directorPanel}
+        </div>
+      )}
       {msg && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">{msg}</p>}
 
       <FocusCtx.Provider value={focusReq}>

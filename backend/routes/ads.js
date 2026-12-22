@@ -125,6 +125,10 @@ router.post('/voiceover', requireUser, async (req, res) => {
 router.post('/voiceover-script', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adScript').rewriteScript(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });
+// AI Director: Claude plans the whole ad from the photos and project details.
+router.post('/video-director', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adDirector').planVideo(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
 // A short sample of one voice, to hear it before making the voice-over.
 router.get('/voice-sample', requireUser, async (req, res) => {
   try {
