@@ -127,7 +127,17 @@ router.post('/voiceover-script', requireUser, async (req, res) => {
 });
 // AI Director: Claude plans the whole ad from the photos and project details.
 router.post('/video-director', requireUser, async (req, res) => {
-  try { res.json(await require('../lib/adDirector').planVideo(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+  try { res.json(await require('../lib/adDirector').planVideo(req.body || {}, req.user)); } catch (e) { send(res, e); }
+});
+// Photos, plans, video and brochure already uploaded with the user's projects.
+router.get('/my-project-media', requireUser, async (req, res) => {
+  try { res.json({ projects: await require('../lib/adProjectMedia').listProjects(req.user) }); } catch (e) { send(res, e); }
+});
+router.get('/project-file', requireUser, async (req, res) => {
+  try {
+    const f = await require('../lib/adProjectMedia').projectFile(req.user, String(req.query.project || ''), String(req.query.url || ''));
+    res.set('Cache-Control', 'private, max-age=3600').set('X-Content-Type-Options', 'nosniff').set('Content-Security-Policy', "default-src 'none'; sandbox").type(f.type).send(f.buffer);
+  } catch (e) { send(res, e); }
 });
 // A short sample of one voice, to hear it before making the voice-over.
 router.get('/voice-sample', requireUser, async (req, res) => {

@@ -2739,4 +2739,6 @@ router.patch('/properties/:id/close', async (req, res) => {
   }
 });
 
+// used by lib/adProjectMedia (AD Video Maker: pictures saved from other websites)
+router.fetchExternalUrlSafely = fetchExternalUrlSafely;
 module.exports = router;

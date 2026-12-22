@@ -38,6 +38,10 @@ const frameOf = (el: HTMLImageElement | HTMLVideoElement, max: number) => {
   try { x.drawImage(el, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); } catch { return ''; }
 };
 const DIRECTOR_TAG = 'AI Director';
+type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
+// where a saved project file can be shown (uploads live on the API server)
+const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
+const mediaSrc = (u: string) => (/^https?:\/\//i.test(u) ? u : `${API_ORIGIN}${u}`);
 const DIRECTOR_LENGTHS: Array<[number, string]> = [[15, '15 sec'], [30, '30 sec'], [45, '45 sec'], [60, '1 min']];
 const DUCK_LEVELS: Array<[number, string]> = [[1, 'Keep the same'], [0.55, 'A little quieter'], [0.3, 'Much quieter'], [0.08, 'Almost silent']];
 type Seg = { kind: 'image' | 'video' | 'end'; clip?: Clip; start: number; duration: number; index: number };
@@ -780,6 +784,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [dirOpen, setDirOpen] = useState(false);
   const [dirNotes, setDirNotes] = useState('');
   const [dirLen, setDirLen] = useState(30);
+  // photos, plans, video and brochure already uploaded with the user's projects
+  const [projects, setProjects] = useState<ProjectMedia[] | null>(null);
+  const [projId, setProjId] = useState('');
+  const [projPick, setProjPick] = useState<string[]>([]);
+  const [useBrochure, setUseBrochure] = useState(true);
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
   const [musicId, setMusicId] = useState('corporate-uplift');
@@ -887,8 +896,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       return out;
     } catch { return null; } // no sound track, or the browser cannot read it
   };
-  const addFiles = async (files: FileList | null, after = -1) => {
-    if (!files) return;
+  const addFiles = async (files: FileList | File[] | null, after = -1): Promise<Clip[]> => {
+    if (!files) return clips;
     setMsg('');
     const added: Clip[] = [];
     const sounds: Array<{ clipId: string; buf: AudioBuffer; name: string }> = [];
@@ -929,6 +938,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       setEndCard(false);
       setMsg(`Kept the video's own voice as a voice-over${dropMusic ? ', and removed the default music' : ''} and the contact card. To use a different voice, delete it in Voice-over and add a new one. You can turn music and the contact card on again any time.`);
     }
+    return next;
   };
   const move = (i: number, d: number) => setClips((c) => { const n = [...c]; const j = i + d; if (j < 0 || j >= n.length) return c; [n[i], n[j]] = [n[j], n[i]]; return n; });
   const remove = (i: number) => setClips((c) => { if (!c.some((x, k) => k !== i && x.url === c[i].url)) URL.revokeObjectURL(c[i].url); return c.filter((_, k) => k !== i); });
@@ -1316,27 +1326,62 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not rewrite the script.'); }
     setAiBusy('');
   };
+  // the user's projects with their saved photos (loaded when the AI Director opens)
+  const dirShown = dirOpen || sheet === 'director';
+  useEffect(() => {
+    if (!dirShown || projects) return;
+    fetch(`${API_BASE}/ads/my-project-media`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { projects: [] })).then((d) => setProjects(Array.isArray(d.projects) ? d.projects : [])).catch(() => setProjects([]));
+  }, [dirShown, projects]); // eslint-disable-line react-hooks/exhaustive-deps
+  const proj = projects?.find((p) => p.id === projId) || null;
+  const chooseProject = (id: string) => {
+    setProjId(id);
+    const p = projects?.find((x) => x.id === id);
+    setProjPick(p ? p.media.filter((m) => m.kind !== 'plan').slice(0, MAX_CLIPS).map((m) => m.url) : []);
+    if (p) { if (!title.trim()) setTitle(p.name); if (!company.trim() && p.company) setCompany(p.company); if (!phone.trim() && p.phone) setPhone(p.phone); }
+  };
+  // download the ticked project photos / plans / video and add them as clips
+  const addProjectMedia = async (): Promise<Clip[]> => {
+    if (!proj || !projPick.length) return clips;
+    setAiBusy('project'); setMsg('');
+    const files: File[] = []; let bad = 0;
+    for (const m of proj.media.filter((x) => projPick.includes(x.url))) {
+      try {
+        const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(proj.id)}&url=${encodeURIComponent(m.url)}`, { headers: authHeader() });
+        if (!r.ok) throw new Error('');
+        const blob = await r.blob();
+        const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg').replace('quicktime', 'mov') || 'jpg';
+        files.push(new File([blob], `${proj.name} - ${m.label}.${ext}`.replace(/[\\/:*?"<>|]/g, ' '), { type: blob.type }));
+      } catch { bad++; }
+    }
+    const next = files.length ? await addFiles(files, -1) : clips;
+    setProjPick([]);
+    setAiBusy('');
+    if (bad) setMsg(`${bad} of the project's files could not be opened and were left out.`);
+    return next;
+  };
   // AI Director: send small pictures of the clips + the details; Claude sends back the plan
   // (order, time and camera move per clip, text, colours, music, script, voice), applied here.
   const runDirector = async () => {
-    if (!clips.length) { setMsg('Add your project photos or video clips first, then press "Create With AI Director".'); return; }
+    let list = clips;
+    if (!list.length && projId && projPick.length) list = await addProjectMedia();
+    if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
     setMsg(''); setAiBusy('director');
     try {
-      let shots = clips.map((c) => ({ kind: c.kind, name: c.name, seconds: c.kind === 'video' ? c.maxDuration : c.duration, image: frameOf(c.el, 512) }));
-      if (JSON.stringify(shots).length > 1500000) shots = shots.map((x, k) => ({ ...x, image: frameOf(clips[k].el, 320) })); // stay under the upload limit
+      let shots = list.map((c) => ({ kind: c.kind, name: c.name, seconds: c.kind === 'video' ? c.maxDuration : c.duration, image: frameOf(c.el, 512) }));
+      if (JSON.stringify(shots).length > 1500000) shots = shots.map((x, k) => ({ ...x, image: frameOf(list[k].el, 320) })); // stay under the upload limit
       if (shots.some((x) => !x.image)) throw new Error('Could not read one of the clips. Please remove it and try again.');
       const others = voices.filter((v) => !v.bg && !v.label.startsWith(DIRECTOR_TAG));
       const tracks = [...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))];
-      const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
+      const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, projectId: projId || undefined, useBrochure, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
       if (!r.ok) throw new Error((await readError(r)) || 'The AI Director could not plan the video. Please try again.');
       const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string }>; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
       const next = (p.clips || []).map((x) => {
-        const c = clips[x.clip]; if (!c) return null;
+        const c = list[x.clip]; if (!c) return null;
         return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)) };
       }).filter((c): c is Clip => !!c);
       if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
       snap();
-      const left = clips.length - next.length;
+      const left = list.length - next.length;
       setClips(next); setAllMove('mixed'); setSel(null); setHead(0);
       if (p.title) setTitle(p.title);
       if (p.offer) setOffer(p.offer);
@@ -2184,6 +2229,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const dirBusy = aiBusy === 'director' || aiBusy === 'director-voice';
   const directorPanel = (
     <div className="space-y-3">
+      {projects === null ? <p className="text-xs text-slate-500">Looking for your projects…</p> : projects.length > 0 && (
+        <div className="space-y-2 rounded-lg border border-fuchsia-100 bg-fuchsia-50/40 p-3">
+          <label className="block"><span className={label}>Use photos from your project</span>
+            <select value={projId} onChange={(e) => chooseProject(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+              <option value="">- Choose a project -</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.place ? ` · ${p.place}` : ''}</option>)}
+            </select>
+          </label>
+          {proj && (<>
+            {proj.media.length > 0 && <>
+              <div className="flex items-center gap-2 text-xs text-slate-600"><span>Tick the ones to use ({projPick.length} of {proj.media.length})</span>
+                <button type="button" onClick={() => setProjPick(proj.media.slice(0, MAX_CLIPS).map((m) => m.url))} className="ml-auto font-semibold text-teal-700">All</button>
+                <button type="button" onClick={() => setProjPick([])} className="font-semibold text-teal-700">None</button></div>
+              <div className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto sm:grid-cols-5">
+                {proj.media.map((m) => { const on = projPick.includes(m.url); return (
+                  <button key={m.url} type="button" title={m.label} aria-pressed={on} onClick={() => setProjPick((l) => (on ? l.filter((x) => x !== m.url) : [...l, m.url]))} className={`relative aspect-square overflow-hidden rounded-md border-2 bg-slate-200 ${on ? 'border-fuchsia-600' : 'border-transparent opacity-60'}`}>
+                    {m.kind === 'video' ? <video src={mediaSrc(m.url)} muted preload="metadata" className="h-full w-full object-cover" /> : <img src={mediaSrc(m.url)} alt={m.label} loading="lazy" className="h-full w-full object-cover" />}
+                    <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{m.kind === 'video' ? '🎬 ' : ''}{m.label}</span>
+                    {on && <span className="absolute right-0.5 top-0.5 rounded-full bg-fuchsia-600 p-0.5 text-white"><Check className="h-3 w-3" /></span>}
+                  </button>); })}
+              </div>
+              <button type="button" onClick={() => { addProjectMedia(); }} disabled={!projPick.length || aiBusy === 'project'} className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 text-xs font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> Adding…</> : <><ImagePlus className="h-3.5 w-3.5" /> Add {projPick.length} to the video</>}</button>
+            </>}
+            {proj.brochure && <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={useBrochure} onChange={(e) => setUseBrochure(e.target.checked)} className="mt-0.5" /> <span>Read the project brochure for details (sizes, amenities, location). <a href={mediaSrc(proj.brochure)} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 underline">Open brochure</a></span></label>}
+          </>)}
+        </div>
+      )}
       <p className="text-sm text-slate-600">Claude AI looks at your photos and project details and makes the whole ad: the order, time and camera move for each photo, the headline and offer text, colours, music and a voice-over in your language. You can change everything after.</p>
       <label className="block"><span className={label}>Anything the AI should know? (optional)</span>
         <textarea value={dirNotes} onChange={(e) => setDirNotes(e.target.value.slice(0, 800))} rows={3} placeholder="e.g. 2 & 3 BHK flats near ORR, gated community, launch offer till 31 Jan" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -2195,10 +2267,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
         <select value={aiLang} onChange={(e) => setAiLang(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{AI_LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
       </label>
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
-      <button type="button" onClick={runDirector} disabled={dirBusy || !clips.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
+      <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
       </button>
-      {!clips.length && <p className="text-xs font-semibold text-amber-700">Add your project photos or video clips first.</p>}
+      {!clips.length && !projPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}
     </div>
   );
   const cameraEditor = (
@@ -2309,7 +2381,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   <h2 className="font-bold text-slate-900">Photos &amp; video clips ({clips.length})</h2>
-                  <label className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 ${busy ? 'pointer-events-none opacity-50' : ''}`}>
+                  <button type="button" onClick={() => { setDirOpen(true); rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 px-3 py-2 text-sm font-bold text-fuchsia-700 hover:bg-fuchsia-50">From my projects</button>
+                  <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold text-white hover:bg-teal-700 ${busy ? 'pointer-events-none opacity-50' : ''}`}>
                     <ImagePlus className="h-4 w-4" /> Add photos / videos
                     <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, -1); e.target.value = ''; }} />
                   </label>
