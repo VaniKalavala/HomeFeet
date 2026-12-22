@@ -3283,7 +3283,7 @@ const PostProperty = () => {
             >
               <option value="">Property share</option>
               <option value="builder">Builder</option>
-              <option value="owner">Owner (Land Lord)</option>
+              <option value="owner">Land Lord or Flat Owner</option>
             </select>
             <label className="block rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 col-span-2">
               <span className="mb-1 flex items-center gap-2 font-semibold text-slate-800">
