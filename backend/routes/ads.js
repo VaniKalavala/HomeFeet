@@ -123,7 +123,7 @@ router.post('/voiceover', requireUser, async (req, res) => {
 });
 // Rewrite the user's script with AI so it sounds like a spoken ad and fits the video.
 router.post('/voiceover-script', requireUser, async (req, res) => {
-  try { res.json(await require('../lib/adScript').rewriteScript(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+  try { res.json(await require('../lib/adScript').rewriteScript(req.body || {}, req.user)); } catch (e) { send(res, e); }
 });
 // AI Director: Claude plans the whole ad from the photos and project details.
 router.post('/video-director', requireUser, async (req, res) => {

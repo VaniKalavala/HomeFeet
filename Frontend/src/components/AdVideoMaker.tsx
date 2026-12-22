@@ -789,6 +789,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [projId, setProjId] = useState('');
   const [projPick, setProjPick] = useState<string[]>([]);
   const [useBrochure, setUseBrochure] = useState(true);
+  const [dirStep, setDirStep] = useState(0); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
   const [musicId, setMusicId] = useState('corporate-uplift');
@@ -1315,10 +1316,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   // a script short enough for this video (most important lines first)
   // AI rewrite: keeps the user's facts, makes it sound like a spoken ad and fits the video length
   const aiRewriteScript = async () => {
-    if (!script.trim() && !title.trim() && !company.trim() && !offer.trim()) { setMsg('Type a few lines about the project first, then press "Rewrite with AI".'); return; }
+    if (!script.trim() && !title.trim() && !company.trim() && !offer.trim() && !projId) { setMsg('Type a few lines about the project (or choose your project) first, then press "Rewrite with AI".'); return; }
     setMsg(''); setAiBusy('rewrite');
     try {
-      const r = await fetch(`${API_BASE}/ads/voiceover-script`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ script, title, company, offer, moreOffers, phone, language: aiLang, pace: aiPace, seconds: clips.length ? total : 0 }) });
+      const r = await fetch(`${API_BASE}/ads/voiceover-script`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ script, title, company, offer, moreOffers, phone, language: aiLang, pace: aiPace, seconds: clips.length ? total : 0, projectId: projId || undefined, useBrochure, images: clips.filter((c) => c.kind === 'image').slice(0, 8).map((c) => frameOf(c.el, 384)).filter(Boolean) }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not rewrite the script. Please try again.');
       const d = await r.json();
       if (script.trim()) setScriptBefore(script);
@@ -1327,12 +1328,22 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     setAiBusy('');
   };
   // the user's projects with their saved photos (loaded when the AI Director opens)
-  const dirShown = dirOpen || sheet === 'director';
   useEffect(() => {
-    if (!dirShown || projects) return;
+    if (projects) return;
     fetch(`${API_BASE}/ads/my-project-media`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { projects: [] })).then((d) => setProjects(Array.isArray(d.projects) ? d.projects : [])).catch(() => setProjects([]));
-  }, [dirShown, projects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projects]); // eslint-disable-line react-hooks/exhaustive-deps
   const proj = projects?.find((p) => p.id === projId) || null;
+  // the project this video is for: the one named like the project name on the video, or the only one
+  const projAuto = useRef(false);
+  useEffect(() => {
+    if (!projects?.length || projId || projAuto.current) return;
+    const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const t = norm(title);
+    const hit = (t && projects.find((p) => norm(p.name) === t)) || (projects.length === 1 ? projects[0] : null);
+    if (!hit) return;
+    projAuto.current = true;
+    if (clips.length) setProjId(hit.id); else chooseProject(hit.id);
+  }, [projects, title]); // eslint-disable-line react-hooks/exhaustive-deps
   const chooseProject = (id: string) => {
     setProjId(id);
     const p = projects?.find((x) => x.id === id);
@@ -1365,7 +1376,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     let list = clips;
     if (!list.length && projId && projPick.length) list = await addProjectMedia();
     if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
-    setMsg(''); setAiBusy('director');
+    setMsg(''); setAiBusy('director'); setDirStep(1);
+    const pause = () => new Promise((res) => setTimeout(res, 350)); // so each step can be seen
     try {
       let shots = list.map((c) => ({ kind: c.kind, name: c.name, seconds: c.kind === 'video' ? c.maxDuration : c.duration, image: frameOf(c.el, 512) }));
       if (JSON.stringify(shots).length > 1500000) shots = shots.map((x, k) => ({ ...x, image: frameOf(list[k].el, 320) })); // stay under the upload limit
@@ -1382,15 +1394,21 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
       snap();
       const left = list.length - next.length;
+      // 1. the video: clip order, time and camera move, text on the video, colours
       setClips(next); setAllMove('mixed'); setSel(null); setHead(0);
       if (p.title) setTitle(p.title);
       if (p.offer) setOffer(p.offer);
       if (p.moreOffers?.length) setMoreOffers(p.moreOffers);
       if (COLOURS[p.theme]) setTheme(p.theme);
       if (OFFER_STYLES.some(([k]) => k === p.offerStyle)) setOfferStyle(p.offerStyle);
-      if (p.music) setMusicId(p.music);
+      setDirStep(2); await pause();
+      // 2. the script, written from the photos in the chosen language
       if (p.script) { setScript(p.script.slice(0, SCRIPT_MAX)); setScriptBefore(''); }
       if (p.language) setAiLang(p.language);
+      setDirStep(3); await pause();
+      // 3. background music
+      if (p.music) setMusicId(p.music);
+      setDirStep(4); await pause();
       setAiGender(p.voiceGender); setAiVoice(p.voice);
       const done = `AI Director: ${p.note || 'your ad is ready.'}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
       if (others.length || !p.script) {
@@ -1421,8 +1439,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           setMsg(done);
         }
       }
-      setDirOpen(false); setSheet(null);
-    } catch (e) { setMsg(e instanceof Error ? e.message : 'The AI Director could not plan the video.'); }
+      setDirStep(5); await pause();
+      setDirOpen(false); setSheet(null); setDirStep(0);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'The AI Director could not plan the video.'); setDirStep(0); }
     setAiBusy('');
   };
   const writeShortScript = () => {
@@ -1830,8 +1849,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                   <button type="button" onClick={aiRewriteScript} disabled={aiBusy === 'rewrite'} className="inline-flex items-center gap-1 rounded-full bg-teal-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-60">{aiBusy === 'rewrite' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Rewriting…</> : <><Sparkles className="h-3.5 w-3.5" /> Rewrite with AI</>}</button>
                 </span>
               </div>
+              {projects && projects.length > 0 && (
+                <label className="flex items-center gap-2 text-xs text-slate-600"><span className="shrink-0 font-semibold">Project details from</span>
+                  <select value={projId} onChange={(e) => setProjId(e.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs">
+                    <option value="">- none -</option>
+                    {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.brochure ? ' (with brochure)' : ''}</option>)}
+                  </select>
+                </label>
+              )}
               <textarea value={script} onChange={(e) => { setScript(e.target.value.slice(0, SCRIPT_MAX)); setScriptBefore(''); }} rows={4} className={input} placeholder="Introducing Green Meadows by APR Group. 2 and 3 BHK flats near the metro. Special offer: free car parking. Call 9 8 7 6 5 4 3 2 1 0." />
-              {scriptBefore && <p className="text-[11px] text-slate-500">AI rewrote your script to fit {clips.length ? `the ${fmtTime(total)} video` : 'a 30-second ad'} using only your details - please check it. <button type="button" onClick={() => { setScript(scriptBefore); setScriptBefore(''); }} className="font-bold text-teal-700 underline">Undo</button></p>}
+              {scriptBefore && <p className="text-[11px] text-slate-500">AI rewrote your script to fit {clips.length ? `the ${fmtTime(total)} video` : 'a 30-second ad'} using only your details{proj ? `, ${proj.name}'s saved details${proj.brochure && useBrochure ? ' and brochure' : ''}` : ''}{clips.some((c) => c.kind === 'image') ? ' and your photos' : ''} - please check it. <button type="button" onClick={() => { setScript(scriptBefore); setScriptBefore(''); }} className="font-bold text-teal-700 underline">Undo</button></p>}
               {script.trim() && (() => {
                 const est = speechSecs(script), long = clips.length > 0 && est > total + 0.5;
                 return (
@@ -2270,6 +2297,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
       </button>
+      {dirStep > 0 && (
+        <ol className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
+          {[`Making the video from your photos (order, timing, camera moves, text)`, `Writing the script from your photos in ${(AI_LANGS.find(([k]) => k === aiLang) || ['', 'English'])[1]}`, 'Adding background music', 'Making the voice-over'].map((t, k) => {
+            const n = k + 1, done = dirStep > n, now = dirStep === n;
+            return <li key={t} className={`flex items-center gap-2 ${done ? 'text-teal-700' : now ? 'font-semibold text-slate-900' : 'text-slate-400'}`}>
+              {done ? <Check className="h-4 w-4 shrink-0" /> : now ? <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> : <span className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-300" />}
+              <span>{n}. {t}</span></li>;
+          })}
+        </ol>
+      )}
       {!clips.length && !projPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}
     </div>
   );
