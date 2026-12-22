@@ -102,12 +102,12 @@ const parseCoordinatesFromMapText = (value = '') => {
   return null;
 };
 
+// Google Maps links: goo.gl short links and google.com / google.<country>
+// (google.co.in, google.com.au ...) with their subdomains. Anchored, so a
+// host like google.example.com is not accepted.
 const isAllowedGoogleMapHost = (hostname = '') =>
-  /(^|\.)maps\.app\.goo\.gl$/i.test(hostname) ||
-  /(^|\.)goo\.gl$/i.test(hostname) ||
-  /(^|\.)google\.com$/i.test(hostname) ||
-  /(^|\.)google\.[a-z.]+$/i.test(hostname) ||
-  /(^|\.)maps\.google\.[a-z.]+$/i.test(hostname);
+  /^([a-z0-9-]+\.)*goo\.gl$/i.test(hostname) ||
+  /^([a-z0-9-]+\.)*google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/i.test(hostname);
 
 const escapeRegex = (value = '') =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -130,16 +130,32 @@ const isPrivateOrReservedIp = (ip) => {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
+    if (a === 192 && b === 0 && parts[2] === 0) return true; // IETF reserved
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+    if (a >= 224) return true; // multicast / reserved / broadcast
     return false;
   }
   if (net.isIPv6(ip)) {
     const lower = ip.toLowerCase();
-    if (lower === '::1') return true;
+    if (lower === '::1' || lower === '::') return true;
     if (lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) return true;
     if (lower.startsWith('::ffff:')) return isPrivateOrReservedIp(lower.replace('::ffff:', ''));
     return false;
   }
   return true; // not a recognizable literal IP - treat cautiously
+};
+
+// DNS lookup used for every outside fetch, so the address actually connected
+// to is checked as well (a host cannot answer with a public address for the
+// check and a private one for the request).
+const safeLookup = (hostname, options, cb) => {
+  require('dns').lookup(hostname, { ...(options || {}), all: true }, (err, addresses) => {
+    if (err) return cb(err);
+    if (!addresses.length || addresses.some((entry) => isPrivateOrReservedIp(entry.address))) {
+      return cb(new Error('This host cannot be fetched'));
+    }
+    return cb(null, addresses);
+  });
 };
 
 const assertPublicHostname = async (hostname) => {
@@ -154,11 +170,14 @@ const assertPublicHostname = async (hostname) => {
 // re-validates the hostname's resolved IP at every redirect hop (axios's
 // own maxRedirects would otherwise happily follow a redirect straight to
 // an internal address), and caps response size and redirect count.
-const fetchExternalUrlSafely = async (rawUrl, { maxHops = 5, timeout = 10000, maxBytes = 3_000_000 } = {}) => {
+// allowHost(hostname): optional extra rule every hop must pass.
+// responseType 'arraybuffer' for images (then use .data, not .html).
+const fetchExternalUrlSafely = async (rawUrl, { maxHops = 5, timeout = 10000, maxBytes = 3_000_000, allowHost = null, responseType, headers = {} } = {}) => {
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxHops; hop += 1) {
     const parsed = new URL(currentUrl);
     if (!/^https?:$/i.test(parsed.protocol)) throw new Error('Only http/https links are supported');
+    if (allowHost && !allowHost(parsed.hostname)) throw new Error('This link cannot be followed');
     await assertPublicHostname(parsed.hostname);
 
     const response = await axios.get(currentUrl, {
@@ -166,8 +185,10 @@ const fetchExternalUrlSafely = async (rawUrl, { maxHops = 5, timeout = 10000, ma
       timeout,
       maxContentLength: maxBytes,
       maxBodyLength: maxBytes,
-      validateStatus: (status) => (status >= 200 && status < 400) || (status >= 300 && status < 400),
-      headers: { 'User-Agent': 'Mozilla/5.0 HomeFeet property link resolver' }
+      lookup: safeLookup,
+      ...(responseType ? { responseType } : {}),
+      validateStatus: (status) => status >= 200 && status < 400,
+      headers: { 'User-Agent': 'Mozilla/5.0 HomeFeet property link resolver', ...headers }
     }).catch((err) => {
       if (err.response && err.response.status >= 300 && err.response.status < 400) return err.response;
       throw err;
@@ -178,7 +199,12 @@ const fetchExternalUrlSafely = async (rawUrl, { maxHops = 5, timeout = 10000, ma
       continue;
     }
 
-    return { html: String(response.data || ''), finalUrl: currentUrl };
+    return {
+      html: responseType ? '' : String(response.data || ''),
+      data: response.data,
+      headers: response.headers || {},
+      finalUrl: currentUrl
+    };
   }
   throw new Error('Too many redirects');
 };
@@ -818,16 +844,15 @@ router.get('/resolve-map-link', async (req, res) => {
     const directCoords = parseCoordinatesFromMapText(rawUrl);
     if (directCoords) return res.json({ success: true, coordinates: directCoords, resolvedUrl: rawUrl });
 
-    const response = await axios.get(rawUrl, {
-      maxRedirects: 8,
+    // Every redirect must stay on Google and on a public address.
+    const { html, finalUrl: resolvedUrl } = await fetchExternalUrlSafely(rawUrl, {
+      maxHops: 8,
       timeout: 8000,
-      validateStatus: (status) => status >= 200 && status < 400,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 HomeFeet map resolver'
-      }
+      maxBytes: 10_000_000,
+      allowHost: isAllowedGoogleMapHost,
+      headers: { 'User-Agent': 'Mozilla/5.0 HomeFeet map resolver' }
     });
-    const resolvedUrl = response.request?.res?.responseUrl || rawUrl;
-    const coords = parseCoordinatesFromMapText(resolvedUrl) || parseCoordinatesFromMapText(response.data);
+    const coords = parseCoordinatesFromMapText(resolvedUrl) || parseCoordinatesFromMapText(html);
 
     if (!coords) {
       return res.status(404).json({ error: 'Coordinates were not found in this map link', resolvedUrl });
@@ -939,14 +964,13 @@ router.post('/fetch-property-image', async (req, res) => {
       }
     }
 
-    const response = await axios.get(rawUrl, {
+    // Every redirect is checked for a public address too.
+    const response = await fetchExternalUrlSafely(rawUrl, {
       responseType: 'arraybuffer',
-      maxRedirects: 3,
+      maxHops: 3,
       timeout: 10000,
-      maxContentLength: 8_000_000,
-      maxBodyLength: 8_000_000,
+      maxBytes: 8_000_000,
       headers: {
-        'User-Agent': 'Mozilla/5.0 HomeFeet property link resolver',
         Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         ...(refererHeader ? { Referer: refererHeader } : {})
       }

@@ -8,6 +8,7 @@ const { handleBuilderCampaignReply, recordCampaignDelivery, alertAdmin } = requi
 const MarketingLead = require('../models/MarketingLead');
 const LeadMessage = require('../models/LeadMessage');
 const WhatsAppIntake = require('../models/WhatsAppIntake');
+const { checkWhatsAppWebhook } = require('../lib/webhookSignature');
 
 // Used to flag a WhatsApp message that reads like property details (photos,
 // or a longer text with property words) for the admin. It is never posted.
@@ -244,6 +245,8 @@ router.get('/webhook', (req, res) => {
 
 router.post('/webhook', async (req, res) => {
   try {
+    // Only Meta's signed requests (see lib/webhookSignature).
+    if (!(await checkWhatsAppWebhook(req))) return res.sendStatus(401);
     const entries = req.body?.entry || [];
 
     for (const entry of entries) {
