@@ -89,6 +89,10 @@ const marketingLeadSchema = new mongoose.Schema({
   lastReplyAt: { type: Date, default: null },
   replyAlertStatus: { type: String, default: '' },
   replyAlertError: { type: String, default: '' },
+  // WhatsApp alert to the builder/owner when the lead arrives.
+  newLeadAlertStatus: { type: String, default: '' },
+  newLeadAlertError: { type: String, default: '' },
+  newLeadAlertAt: { type: Date, default: null },
   // Exactly what was last written into the sheet (status, notes, combined),
   // so the next write replaces it and the importer skips it.
   sheetWritten: { type: [String], default: [] },

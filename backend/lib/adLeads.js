@@ -52,6 +52,9 @@ const saveAdLead = async (campaign, { rowKey, leadAt, name, phone, email, answer
   // WhatsApp welcome now (the shared function never sends twice).
   require('./marketingLeadWhatsApp').sendWelcomeForLead(lead._id)
     .catch((err) => console.error('[ad lead welcome]', err.message));
+  // And tell the builder/owner on WhatsApp.
+  require('./marketingLeadWhatsApp').alertBuilderNewLead(lead._id)
+    .catch((err) => console.error('[ad lead builder alert]', err.message));
   return lead;
 };
 

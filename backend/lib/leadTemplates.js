@@ -1,4 +1,4 @@
-// The three WhatsApp templates used for marketing leads, and creating them
+// The WhatsApp templates used for marketing leads, and creating them
 // in Meta automatically.
 //
 // They are generic: one set serves every project and every builder. Each
@@ -62,6 +62,18 @@ const REPLY_ALERT_TEMPLATE_BODY = [
   '- Team HomeFeet'
 ].join('\n');
 
+const NEW_LEAD_ALERT_TEMPLATE_BODY = [
+  '🔔 New lead for *{{1}}*',
+  '',
+  '👤 Name: {{2}}',
+  '📞 Phone: {{3}}',
+  '📣 From: {{4}}',
+  '',
+  'Call them soon. All lead details in HomeFeet Marketing Leads: {{5}}',
+  '',
+  '- Team HomeFeet'
+].join('\n');
+
 const SAMPLE_MAP = 'https://www.google.com/maps/search/?api=1&query=17.29,78.60';
 const SAMPLE_PAGE = 'https://www.homefeet.in/share/property/6a82a5d130f820acee09729c';
 const SAMPLE_IMAGE = 'https://www.homefeet.in/HomeFeet_logo.png';
@@ -97,6 +109,15 @@ const LEAD_TEMPLATES = {
     purpose: 'Customer replies → builder/owner: alert with the reply',
     body: REPLY_ALERT_TEMPLATE_BODY,
     examples: ['Vaarahi Heights', 'Venkat Vijay', '+918810566557', 'Yes, coming at 11 am with family', 'https://www.homefeet.in/dashboard']
+  },
+  newLeadAlert: {
+    env: 'WHATSAPP_NEW_LEAD_ALERT_TEMPLATE',
+    name: 'lead_new_alert',
+    category: 'UTILITY',
+    headerImage: false,
+    purpose: 'New lead → builder/owner: alert with the customer\'s name and number',
+    body: NEW_LEAD_ALERT_TEMPLATE_BODY,
+    examples: ['Vaarahi Heights', 'Venkat Vijay', '+918810566557', 'Facebook ad', 'https://www.homefeet.in/dashboard']
   }
 };
 
@@ -386,6 +407,7 @@ module.exports = {
   LEAD_TEMPLATE_BODY,
   REMINDER_TEMPLATE_BODY,
   REPLY_ALERT_TEMPLATE_BODY,
+  NEW_LEAD_ALERT_TEMPLATE_BODY,
   templateName,
   getLeadTemplateStatuses,
   isTemplateApproved,

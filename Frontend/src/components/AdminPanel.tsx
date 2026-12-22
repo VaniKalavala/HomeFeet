@@ -393,7 +393,7 @@ const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
 
 // Per project: follow-up reminders to customers, and the builder/owner's
 // WhatsApp number that is alerted when a customer replies.
-// "Customer replies alert to": the WhatsApp number the builder/owner gets
+// "New lead & reply alerts to": the WhatsApp number the builder/owner gets
 // customer replies on. Shown for every project (ad leads need no sheet), with
 // the number alerts go to right now.
 const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
@@ -404,7 +404,7 @@ const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: Admin
   const goesTo = property.marketingWhatsAppNumber || fallbackNumber;
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-sm font-bold text-slate-700">Customer replies alert to:</span>
+      <span className="text-sm font-bold text-slate-700">New lead & reply alerts to:</span>
       <input
         value={number}
         onChange={(e) => setNumber(e.target.value)}
@@ -426,7 +426,7 @@ const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: Admin
           Now going to {goesTo}{property.marketingWhatsAppNumber ? '' : ' (project contact)'}
         </span>
       )}
-      <span>When a customer replies to our WhatsApp, the builder/owner gets their name, number and message on this WhatsApp number. Leave empty to use the project contact number.</span>
+      <span>The builder/owner gets a WhatsApp alert on this number for every new lead (name, number, source) and when a customer replies. Leave empty to use the project contact number.</span>
     </div>
   );
 };
@@ -481,6 +481,7 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
 
       <ReplyAlertNumber property={property} busy={busy} call={call} />
       {waiting(Boolean(property.marketingWhatsAppNumber || fallbackNumber), 'replyAlert', 'Reply alerts')}
+      {waiting(Boolean(property.marketingWhatsAppNumber || fallbackNumber), 'newLeadAlert', 'New lead alerts')}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-bold text-slate-700">WhatsApp templates:</span>
@@ -591,7 +592,7 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
       {showTemplates && (
         <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-slate-200">
           <p className="text-slate-500">
-            These three templates are generic: each message fills the blanks with the project's own name, image, price, brochure, map and
+            These templates are generic: each message fills the blanks with the project's own name, image, price, brochure, map and
             builder phone, so every project uses the same three. HomeFeet creates them in Meta and sends only once Meta approves.
           </p>
           {setup?.templates.map((t) => {

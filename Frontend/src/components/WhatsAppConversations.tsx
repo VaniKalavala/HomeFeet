@@ -12,6 +12,7 @@ const CONV_KIND: Record<string, string> = {
   welcome: 'Welcome message',
   reminder: 'Follow-up reminder',
   reply_alert: 'Reply alert to builder',
+  new_lead_alert: 'New lead alert to builder',
   reply: 'Reply',
   button: 'Tapped a button'
 };

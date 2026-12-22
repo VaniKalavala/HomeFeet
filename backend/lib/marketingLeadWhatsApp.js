@@ -511,6 +511,89 @@ const handleLeadReply = async ({ from, name, text, messageId, kind = 'reply', co
   return true;
 };
 
+// ---------- New lead (alert the builder/owner on WhatsApp) ----------
+//
+// Every new lead from ads or the project's sheet: the builder/owner gets its
+// name, number and source on the same number as reply alerts. Leads added by
+// hand (Direct Leads) are not alerted - the builder's team entered them.
+// Only leads that reached HomeFeet in the last NEW_LEAD_WINDOW_MS (and are
+// from the last day), so a first sheet import never alerts old leads, and
+// leads waiting for Meta's approval are not sent in a burst later.
+const NEW_LEAD_WINDOW_MS = 3 * 60 * 60 * 1000;
+const SOURCE_LABEL = { meta_ads: 'Facebook / Instagram ad', google_ads: 'Google ad', sheet: 'Leads sheet' };
+
+const alertBuilderNewLead = async (leadId) => {
+  if (getMissingConfig().length || !(await isTemplateApproved('newLeadAlert').catch(() => false))) return '';
+  const now = Date.now();
+  // Claim first so the ad webhook and the 10-minute run never both send.
+  const lead = await MarketingLead.findOneAndUpdate(
+    {
+      _id: leadId,
+      newLeadAlertStatus: { $in: [null, ''] },
+      source: { $ne: 'manual' },
+      createdAt: { $gte: new Date(now - NEW_LEAD_WINDOW_MS) },
+      leadAt: { $gte: new Date(now - 24 * 60 * 60 * 1000) }
+    },
+    { $set: { newLeadAlertStatus: 'sending' } },
+    { new: true }
+  );
+  if (!lead) return '';
+  const property = await Property.findById(lead.propertyId).catch(() => null);
+  const owner = property?.userId ? await User.findById(property.userId).catch(() => null) : null;
+  const to = property ? replyAlertNumber(property, owner) : '';
+  let messageId = '';
+  if (!to) {
+    lead.newLeadAlertStatus = 'skipped';
+    lead.newLeadAlertError = 'No WhatsApp number for this project';
+  } else {
+    const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
+    const from = [SOURCE_LABEL[lead.source] || 'Marketing lead', lead.isRepeated ? `enquired ${lead.repeatCount || 2} times` : ''].filter(Boolean).join(' · ');
+    try {
+      messageId = await sendTemplate(to, templateName('newLeadAlert'), [
+        param(property.projectName, 'your project'),
+        param(lead.name, 'Customer'),
+        param(lead.phone, 'not given'),
+        param(from),
+        param(`${site}/dashboard`)
+      ]);
+      lead.newLeadAlertStatus = 'sent';
+      lead.newLeadAlertError = '';
+    } catch (err) {
+      lead.newLeadAlertStatus = 'failed';
+      lead.newLeadAlertError = err.message;
+    }
+    logMessage({
+      propertyId: lead.propertyId, leadId: String(lead._id), party: 'builder', direction: 'out', kind: 'new_lead_alert',
+      phone: `+${to}`, name: 'Builder/owner', text: `Alert: new lead ${lead.name || ''} ${lead.phone || ''}`.replace(/\s+/g, ' ').trim(),
+      messageId, status: lead.newLeadAlertStatus, error: lead.newLeadAlertError
+    });
+  }
+  lead.newLeadAlertAt = new Date();
+  await lead.save();
+  return lead.newLeadAlertStatus;
+};
+
+// Every run: alert any new lead not alerted yet (sheet leads, or an ad lead
+// whose alert could not go at once).
+const alertNewLeads = async () => {
+  const counts = { sent: 0, failed: 0 };
+  if (getMissingConfig().length || !(await isTemplateApproved('newLeadAlert').catch(() => false))) return counts;
+  const now = Date.now();
+  const due = await MarketingLead.find({
+    newLeadAlertStatus: { $in: [null, ''] },
+    source: { $ne: 'manual' },
+    createdAt: { $gte: new Date(now - NEW_LEAD_WINDOW_MS) },
+    leadAt: { $gte: new Date(now - 24 * 60 * 60 * 1000) }
+  }).select('_id').sort({ createdAt: 1 }).limit(100).lean();
+  for (const { _id } of due) {
+    const status = await alertBuilderNewLead(_id).catch(() => 'failed');
+    if (status === 'sent') counts.sent += 1;
+    else if (status === 'failed') counts.failed += 1;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return counts;
+};
+
 // Called by the webhook for an incoming message that is not from a lead.
 // Returns true when it is an interaction to log (not a property submission):
 //  - from a project's builder/owner number (unless it carries photos or a
@@ -608,6 +691,14 @@ const runAutoWhatsAppCycle = async () => {
         }
       }
       await property.save().catch(() => {});
+    }
+    // New leads: alert the builder/owner on WhatsApp.
+    if (!missing.length) {
+      const alerted = await alertNewLeads().catch((err) => {
+        summary.errors.push(`new lead alerts: ${err.message}`);
+        return { sent: 0, failed: 0 };
+      });
+      if (alerted.sent || alerted.failed) console.log('[marketing auto-whatsapp] new lead alerts', JSON.stringify(alerted));
     }
     // Welcomes Meta held back 2+ days ago: send them once more.
     if (!missing.length && approved.welcome) {
@@ -751,6 +842,8 @@ const sendWelcomeForLead = async (leadId) => {
 
 module.exports = {
   mapsLink,
+  alertBuilderNewLead,
+  alertNewLeads,
   sendWelcomeForLead,
   retryHeldBackWelcomes,
   isEcosystemFailure,
