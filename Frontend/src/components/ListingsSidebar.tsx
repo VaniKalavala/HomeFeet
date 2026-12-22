@@ -9,7 +9,8 @@ const ListingsSidebar: React.FC<{ activePage: string; flush?: boolean }> = ({ ac
   const links = [
     { page: 'dashboard', to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     // Subscription Plans, Social Media Marketing Plans and AI Calling Plan (tabs inside).
-    { page: 'plans', to: '/dashboard?tab=subscription', label: 'Subscription Plans', icon: BadgeIndianRupee },
+    // Builders land on the Social Media Marketing Plans tab.
+    { page: 'plans', to: `/dashboard?tab=${localStorage.getItem('accountType') === 'builder' ? 'socialMedia' : 'subscription'}`, label: 'Subscription Plans', icon: BadgeIndianRupee },
     { page: 'billing', to: '/billing', label: 'Billing', icon: Receipt },
     { page: 'profile', to: '/profile', label: 'Profile', icon: User },
   ];

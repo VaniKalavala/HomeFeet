@@ -1050,8 +1050,11 @@ const Dashboard: React.FC = () => {
             <div className="-mx-4 mb-6 flex items-end gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-2 sm:px-0 [&::-webkit-scrollbar]:hidden [&>button]:shrink-0 [&>button]:whitespace-nowrap">
               {planTabs.map(([key, label]) => (
                 <button key={key} type="button" onClick={() => navigate(`/dashboard?tab=${key}`)}
-                  className={`px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
-                  {label}
+                  className={key === 'socialMedia'
+                    // Social Media Marketing Plans stands out.
+                    ? `mb-1 rounded-t-lg px-4 py-2 text-sm font-black transition ${activeTab === key ? 'border-b-2 border-pink-600 bg-pink-50 text-pink-700' : 'bg-pink-50/70 text-pink-600 hover:bg-pink-100'}`
+                    : `px-4 py-2 text-sm font-bold transition ${activeTab === key ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'}`}>
+                  {key === 'socialMedia' ? <>★ {label}</> : label}
                 </button>
               ))}
               <button type="button" onClick={() => { setActiveTab(isAdmin ? 'campaignReport' : accountType === 'buyer' ? 'shortlisted' : 'posted'); navigate('/dashboard'); }}
