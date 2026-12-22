@@ -393,17 +393,51 @@ const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
 
 // Per project: follow-up reminders to customers, and the builder/owner's
 // WhatsApp number that is alerted when a customer replies.
+// "Customer replies alert to": the WhatsApp number the builder/owner gets
+// customer replies on. Shown for every project (ad leads need no sheet), with
+// the number alerts go to right now.
+const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
+  const [number, setNumber] = useState(property.marketingWhatsAppNumber || '');
+  useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
+  const fallbackNumber = property.contactPhone || property.phone || '';
+  const changed = number.trim() !== (property.marketingWhatsAppNumber || '');
+  const goesTo = property.marketingWhatsAppNumber || fallbackNumber;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-sm font-bold text-slate-700">Customer replies alert to:</span>
+      <input
+        value={number}
+        onChange={(e) => setNumber(e.target.value)}
+        placeholder={fallbackNumber ? `${fallbackNumber} (project contact)` : 'Builder/owner WhatsApp number'}
+        className="w-56 rounded-lg border border-slate-300 bg-white px-2 py-1 text-slate-800"
+      />
+      {changed && (
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => call('waNumber', 'PATCH', 'marketing-whatsapp-settings', { whatsappNumber: number })}
+          className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+        >
+          {busy === 'waNumber' ? 'Saving...' : 'Save'}
+        </button>
+      )}
+      {goesTo && (
+        <span className="rounded-full bg-green-50 px-2 py-0.5 font-semibold text-green-800">
+          Now going to {goesTo}{property.marketingWhatsAppNumber ? '' : ' (project contact)'}
+        </span>
+      )}
+      <span>When a customer replies to our WhatsApp, the builder/owner gets their name, number and message on this WhatsApp number. Leave empty to use the project contact number.</span>
+    </div>
+  );
+};
+
 const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
   const setup = useLeadWhatsAppSetup();
-  const [number, setNumber] = useState(property.marketingWhatsAppNumber || '');
   const [showTemplates, setShowTemplates] = useState(false);
   const [working, setWorking] = useState('');
   const [copied, setCopied] = useState('');
   const [testPhone, setTestPhone] = useState('');
-  useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
-
   const fallbackNumber = property.contactPhone || property.phone || '';
-  const changed = number.trim() !== (property.marketingWhatsAppNumber || '');
   const byKey = Object.fromEntries((setup?.templates || []).map((t) => [t.key, t]));
   const allApproved = (setup?.templates || []).length > 0 && setup!.templates.every((t) => t.status === 'APPROVED');
   const anyMissing = (setup?.templates || []).some((t) => t.status === 'MISSING');
@@ -445,26 +479,7 @@ const LeadWhatsAppSettings: React.FC<{ property: Property; busy: string; call: A
       </div>
       {waiting(property.marketingFollowUpReminders, 'reminder', 'Reminders')}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-bold text-slate-700">Customer replies alert to:</span>
-        <input
-          value={number}
-          onChange={(e) => setNumber(e.target.value)}
-          placeholder={fallbackNumber ? `${fallbackNumber} (project contact)` : 'Builder/owner WhatsApp number'}
-          className="w-56 rounded-lg border border-slate-300 bg-white px-2 py-1 text-slate-800"
-        />
-        {changed && (
-          <button
-            type="button"
-            disabled={Boolean(busy)}
-            onClick={() => call('waNumber', 'PATCH', 'marketing-whatsapp-settings', { whatsappNumber: number })}
-            className="rounded-lg bg-teal-600 px-3 py-1 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-          >
-            {busy === 'waNumber' ? 'Saving...' : 'Save'}
-          </button>
-        )}
-        <span>When a customer replies to our WhatsApp, the builder/owner gets their name, number and message on this WhatsApp number.</span>
-      </div>
+      <ReplyAlertNumber property={property} busy={busy} call={call} />
       {waiting(Boolean(property.marketingWhatsAppNumber || fallbackNumber), 'replyAlert', 'Reply alerts')}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -946,6 +961,12 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
             </p>
           )}
         </>
+      )}
+
+      {!linked && (
+        <div className="mb-3 border-b border-slate-200 pb-3">
+          <ReplyAlertNumber property={property} busy={busy} call={call} />
+        </div>
       )}
 
       {editing && (
