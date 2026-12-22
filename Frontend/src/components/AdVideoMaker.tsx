@@ -9,7 +9,9 @@ import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string;
   trimStart?: number; srcDur?: number; thumb?: string }; // video: skip the first trimStart seconds of a srcDur-long file
 // One voice-over piece on the timeline (several allowed, each at its own time).
-type VoiceClip = { id: string; buf: AudioBuffer; url: string; start: number; vol: number; label: string; wave: string };
+// bg: moved to the music row - plays as background music (music volume,
+// quieter while a voice speaks) instead of as a voice-over.
+type VoiceClip = { id: string; buf: AudioBuffer; url: string; start: number; vol: number; label: string; wave: string; bg?: boolean };
 // Small waveform picture of a voice-over for the timeline.
 const waveOf = (buf: AudioBuffer) => {
   const c = document.createElement('canvas'); c.width = 240; c.height = 28;
@@ -1237,7 +1239,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   // ---- fit the voice-over to the video ----
   const CHARS_PER_SEC = 11; // about how fast the AI voice speaks at Normal speed
   const speechSecs = (text: string) => text.trim().length / (CHARS_PER_SEC * aiPace);
-  const voiceEnd = voices.length ? Math.max(...voices.map((v) => v.start + v.buf.duration)) : 0;
+  const speechVoices = voices.filter((v) => !v.bg);
+  const voiceEnd = speechVoices.length ? Math.max(...speechVoices.map((v) => v.start + v.buf.duration)) : 0;
   const overBy = Math.max(0, voiceEnd + 0.5 - total);
   // longer photos (up to 12s each) and more of each video (up to what the file has)
   const fitVideo = () => {
@@ -1368,9 +1371,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     const sources: AudioScheduledSourceNode[] = [];
     const left = total - from; // seconds still to play
     // voice pieces still to come, in this run's time (0 = now)
-    const vlist = voices.map((v) => ({ v, at: v.start - from, end: v.start + v.buf.duration - from })).filter((x) => x.end > 0 && x.at < left);
-    if (music) {
-      const src = ctx.createBufferSource(); src.buffer = music; src.loop = true;
+    const all = voices.map((v) => ({ v, at: v.start - from, end: v.start + v.buf.duration - from })).filter((x) => x.end > 0 && x.at < left);
+    const vlist = all.filter((x) => !x.v.bg); // voice-overs
+    const blist = all.filter((x) => x.v.bg); // sounds moved to the music row
+    if (music || blist.length) {
       const g = ctx.createGain();
       g.gain.setValueAtTime(musicVol, now);
       // music gets quieter while a voice plays (merged when pieces are close)
@@ -1385,8 +1389,19 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       }
       g.gain.setValueAtTime(musicVol, now + Math.max(0, left - 1.5));
       g.gain.linearRampToValueAtTime(0.0001, now + left);
-      src.connect(g); outs.forEach((o) => g.connect(o));
-      src.start(now, from % music.duration); src.stop(now + left + 0.1); sources.push(src);
+      outs.forEach((o) => g.connect(o));
+      if (music) {
+        const src = ctx.createBufferSource(); src.buffer = music; src.loop = true;
+        src.connect(g);
+        src.start(now, from % music.duration); src.stop(now + left + 0.1); sources.push(src);
+      }
+      blist.forEach(({ v, at }) => {
+        const src = ctx.createBufferSource(); src.buffer = v.buf;
+        const pg = ctx.createGain(); pg.gain.value = v.vol;
+        src.connect(pg); pg.connect(g);
+        const offset = Math.max(0, -at);
+        src.start(now + Math.max(0, at), offset, Math.max(0.1, Math.min(v.buf.duration - offset, left - Math.max(0, at)))); sources.push(src);
+      });
     }
     // voice clean-up: cut low rumble and hiss, then even out loud / quiet words
     let voiceIn: AudioNode | null = null;
@@ -1496,7 +1511,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     cancelAnimationFrame(scrollRaf.current);
     scrollRaf.current = requestAnimationFrame(() => { const el = tlRef.current; if (el) setHead(Math.max(0, Math.min(total, Math.round((el.scrollLeft / pps) * 10) / 10))); });
   };
-  const voiceLong = voices.some((v) => v.start + v.buf.duration > total + 0.05);
+  const voiceLong = voices.some((v) => !v.bg && v.start + v.buf.duration > total + 0.05);
   const box = 'rounded-lg border border-slate-200 bg-white p-4 shadow-sm';
   const label = 'mb-1 block text-xs font-bold uppercase tracking-wide text-slate-500';
   const input = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30';
@@ -1673,7 +1688,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 <span className={label}>Your voice-overs</span>
                 {voices.map((v, i) => (
                   <button key={v.id} type="button" onClick={() => setSelVoice(v.id)} className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs ${selVoice === v.id ? 'border-teal-600 bg-teal-50' : 'border-slate-200 bg-white hover:border-teal-300'}`}>
-                    <b className="text-slate-800">{i + 1}.</b><span className="min-w-0 flex-1 truncate text-slate-700">{v.label}</span>
+                    <b className="text-slate-800">{i + 1}.</b><span className="min-w-0 flex-1 truncate text-slate-700">{v.bg ? `🎵 ${v.label} (background music)` : v.label}</span>
                     <span className="shrink-0 tabular-nums text-slate-500">{fmtT(v.start)} – {fmtT(v.start + v.buf.duration)}</span>
                   </button>
                 ))}
@@ -1928,6 +1943,25 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <button type="button" onClick={() => { userZoom.current = true; setPps((p) => Math.min(140, Math.round(p * 1.5))); }} aria-label="Zoom in" className="rounded p-1.5 text-slate-500"><Plus className="h-4 w-4" /></button>
     </div>
   );
+  // One sound piece on the timeline (voice-over row, or music row when moved there): drag to move, tap to select.
+  const pieceEl = (v: VoiceClip) => {
+    const isSel = sel?.kind === 'voice' && sel.id === v.id;
+    const td = trimDrag?.kind === 'voice' && trimDrag.id === v.id ? trimDrag : null;
+    const dl = td?.side === 'l' ? td.d : 0, vdur = v.buf.duration + (td ? (td.side === 'r' ? td.d : -td.d) : 0);
+    return (
+      <div key={v.id} role="button" tabIndex={0} aria-label={`${v.bg ? 'Background music' : 'Voice-over'}: ${v.label}`}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceDrag.current = { id: v.id, x: e.clientX, start: v.start, moved: false }; }}
+        onPointerMove={(e) => { const d = voiceDrag.current; if (!d || d.id !== v.id) return; const dx = e.clientX - d.x; if (Math.abs(dx) > 4) d.moved = true; if (d.moved) patchVoice(v.id, { start: Math.max(0, Math.min(Math.max(0, total - 0.2), Math.round((d.start + dx / pps) * 10) / 10)) }); }}
+        onPointerUp={() => { const d = voiceDrag.current; voiceDrag.current = null; if (d && !d.moved) { setSel(isSel ? null : { kind: 'voice', id: v.id }); setSelVoice(v.id); } }}
+        onPointerCancel={() => { voiceDrag.current = null; }}
+        className={`absolute inset-y-0.5 touch-none overflow-hidden rounded-md border-2 ${v.bg ? 'z-[5] bg-teal-50' : 'bg-rose-50'} ${isSel ? 'z-10 border-amber-400' : v.bg ? 'border-teal-300' : 'border-rose-200'}`}
+        style={{ left: at(v.start + dl), width: Math.max(10, vdur * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
+        <span className={`absolute top-0 max-w-full truncate text-[9px] font-semibold ${v.bg ? 'text-teal-900' : 'text-rose-900'} ${isSel ? 'left-4' : 'left-1'}`}>{td ? `${vdur.toFixed(1)}s` : `${v.bg ? '🎵 ' : ''}${v.label}`}</span>
+        {isSel && trimHandle('voice', v.id, 'l', 0, Math.max(0, v.buf.duration - 0.2))}
+        {isSel && trimHandle('voice', v.id, 'r', Math.min(0, 0.2 - v.buf.duration), 0)}
+      </div>
+    );
+  };
   const timelineEl = (
     <div className="flex border-t border-slate-200 bg-white">
       <div className="flex w-10 shrink-0 flex-col border-r border-slate-100 pt-4">
@@ -1947,11 +1981,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             {ticks.map((t) => (
               <div key={t} className="pointer-events-none absolute top-0 h-4 border-l border-slate-300 pl-0.5 text-[9px] leading-3 text-slate-400" style={{ left: at(t) }}>{t % (step * 2) === 0 ? fmtTime(t) : ''}</div>
             ))}
-            {/* music */}
+            {/* music (library track, plus sounds moved here - drag to move) */}
             <div className="absolute inset-x-0" style={{ top: 16, height: 28 }}>
               {musicId !== 'none'
                 ? <button type="button" onClick={() => openTool('music')} className="absolute inset-y-0.5 truncate rounded-md bg-teal-100 px-2 text-left text-[11px] font-semibold text-teal-900" style={{ left: half, width: total * pps }}>🎵 {AD_TRACKS.find((t) => t.id === musicId)?.title || uploaded.find((t) => `up:${t.id}` === musicId)?.title || 'Music'}</button>
-                : empty(`${tap} to add music`, () => openTool('music'))}
+                : !voices.some((v) => v.bg) && empty(`${tap} to add music`, () => openTool('music'))}
+              {voices.filter((v) => v.bg).map((v) => pieceEl(v))}
             </div>
             {/* text & offers */}
             <div className="absolute inset-x-0" style={{ top: 44, height: 28 }}>
@@ -1986,25 +2021,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
             </div>
             {/* voice-overs (drag to move) */}
             <div className="absolute inset-x-0" style={{ top: 148, height: 36 }}>
-              {voices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
-              {voices.map((v) => {
-                const isSel = sel?.kind === 'voice' && sel.id === v.id;
-                const td = trimDrag?.kind === 'voice' && trimDrag.id === v.id ? trimDrag : null;
-                const dl = td?.side === 'l' ? td.d : 0, vdur = v.buf.duration + (td ? (td.side === 'r' ? td.d : -td.d) : 0);
-                return (
-                  <div key={v.id} role="button" tabIndex={0} aria-label={`Voice-over: ${v.label}`}
-                    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceDrag.current = { id: v.id, x: e.clientX, start: v.start, moved: false }; }}
-                    onPointerMove={(e) => { const d = voiceDrag.current; if (!d || d.id !== v.id) return; const dx = e.clientX - d.x; if (Math.abs(dx) > 4) d.moved = true; if (d.moved) patchVoice(v.id, { start: Math.max(0, Math.min(Math.max(0, total - 0.2), Math.round((d.start + dx / pps) * 10) / 10)) }); }}
-                    onPointerUp={() => { const d = voiceDrag.current; voiceDrag.current = null; if (d && !d.moved) { setSel(isSel ? null : { kind: 'voice', id: v.id }); setSelVoice(v.id); } }}
-                    onPointerCancel={() => { voiceDrag.current = null; }}
-                    className={`absolute inset-y-0.5 touch-none overflow-hidden rounded-md border-2 bg-rose-50 ${isSel ? 'z-10 border-amber-400' : 'border-rose-200'}`}
-                    style={{ left: at(v.start + dl), width: Math.max(10, vdur * pps), backgroundImage: `url(${v.wave})`, backgroundSize: '100% 70%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}>
-                    <span className={`absolute top-0 max-w-full truncate text-[9px] font-semibold text-rose-900 ${isSel ? 'left-4' : 'left-1'}`}>{td ? `${vdur.toFixed(1)}s` : v.label}</span>
-                    {isSel && trimHandle('voice', v.id, 'l', 0, Math.max(0, v.buf.duration - 0.2))}
-                    {isSel && trimHandle('voice', v.id, 'r', Math.min(0, 0.2 - v.buf.duration), 0)}
-                  </div>
-                );
-              })}
+              {speechVoices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
+              {speechVoices.map((v) => pieceEl(v))}
             </div>
             {/* playhead (desktop: moves along the timeline) */}
             {!isMobile && <div ref={headLineRef} className="pointer-events-none absolute inset-y-0 z-20 w-0.5 -translate-x-1/2 bg-slate-900" style={{ left: at(head) }}><span className="absolute -left-[5px] top-0 h-3 w-3 rounded-full bg-slate-900" /></div>}
@@ -2043,6 +2061,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
           {tool('vcutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutVoice(selVoiceClip, 'before'))}
           {tool('vcuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutVoice(selVoiceClip, 'after'))}
           {tool('vcopy', <Copy className="h-5 w-5" />, 'Copy here', () => copyVoiceHere(selVoiceClip))}
+          {tool('vmove', selVoiceClip.bg ? <Mic className="h-5 w-5" /> : <Music className="h-5 w-5" />, selVoiceClip.bg ? 'Move to voice' : 'Move to music', () => {
+            snap(); patchVoice(selVoiceClip.id, { bg: !selVoiceClip.bg });
+            setMsg(selVoiceClip.bg ? 'Moved back to the voice-over row.' : 'Moved to background music: it plays at the music volume and gets quieter while a voice speaks. Drag it on the music row to move it.');
+          })}
           {tool('here', <SkipForward className="h-5 w-5" />, 'Start here', () => patchVoice(selVoiceClip.id, { start: Math.min(Math.round(head * 10) / 10, Math.max(0, total - 0.2)) }))}
           {tool('edit', <Mic className="h-5 w-5" />, 'Edit', () => { setSelVoice(selVoiceClip.id); openTool('voice'); })}
           {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => delVoice(selVoiceClip.id), { danger: true })}
