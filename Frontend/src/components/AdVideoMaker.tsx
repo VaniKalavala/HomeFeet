@@ -38,6 +38,8 @@ const frameOf = (el: HTMLImageElement | HTMLVideoElement, max: number) => {
   try { x.drawImage(el, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); } catch { return ''; }
 };
 const DIRECTOR_TAG = 'AI Director';
+// One scene of the AI Director's script: a line spoken while its clip (or the end card) is on screen.
+type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
 type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
 // where a saved project file can be shown (uploads live on the API server)
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
@@ -789,6 +791,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [projId, setProjId] = useState('');
   const [projPick, setProjPick] = useState<string[]>([]);
   const [useBrochure, setUseBrochure] = useState(true);
+  const [scenes, setScenes] = useState<Scene[]>([]);
   const [dirStep, setDirStep] = useState(0); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
@@ -1370,6 +1373,57 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     if (bad) setMsg(`${bad} of the project's files could not be opened and were left out.`);
     return next;
   };
+  // Scene-by-scene voice-over: one AI voice clip per line, each starting when its
+  // clip (or the contact card) comes on screen; a clip is made longer when its line needs it.
+  const voiceScenes = async (list: Clip[], sc: Scene[], voice: string, lang: string) => {
+    const use = sc.filter((x) => x.line.trim() && (x.clipId === 'end' || list.some((c) => c.id === x.clipId)));
+    if (!use.length) throw new Error('Type a line for at least one scene.');
+    const r = await fetch(`${API_BASE}/ads/voiceover-scenes`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: use.map((x) => x.line), language: lang, voice, pace: aiPace, pitch: voice === 'mine' ? 0 : aiPitch }) });
+    if (!r.ok) throw new Error((await readError(r)) || 'Could not make the voice-over. Please try again.');
+    const { audios } = await r.json() as { audios: Array<string | null> };
+    const parts = await Promise.all(use.map(async (x, k) => {
+      const b64 = audios?.[k]; if (!b64) return null;
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const blob = new Blob([bytes], { type: 'audio/mpeg' });
+      return { x, blob, buf: await ac().decodeAudioData(bytes.buffer.slice(0)) };
+    }));
+    // each clip long enough for its line (photos up to 15 s; a video keeps its own length)
+    const fitted = list.map((c) => {
+      const pt = parts.find((q) => q && q.x.clipId === c.id); if (!pt) return c;
+      const need = Math.round((pt.buf.duration + XFADE + 0.15) * 10) / 10;
+      if (c.kind !== 'image' || c.duration >= need) return c;
+      const d = Math.min(15, need);
+      return { ...c, duration: d, maxDuration: Math.max(c.maxDuration, d) };
+    });
+    const endPart = parts.find((q) => q && q.x.clipId === 'end');
+    const endOn = endCard || Boolean(endPart);
+    const endD = endPart ? Math.min(10, Math.max(endDur, Math.ceil(endPart.buf.duration + 0.8))) : endDur;
+    const segs = buildTimeline(fitted, endOn, endD).segs;
+    const name = (AI_VOICES.ads.concat(AI_VOICES.female, AI_VOICES.male).find(([k]) => k === voice) || ['', voice === 'mine' ? 'My voice' : 'AI'])[1];
+    const pieces: VoiceClip[] = [];
+    for (const pt of parts) {
+      if (!pt) continue;
+      const sg = pt.x.clipId === 'end' ? segs.find((g) => g.kind === 'end') : segs.find((g) => g.clip?.id === pt.x.clipId);
+      if (!sg) continue;
+      pieces.push({ id: uid(), buf: pt.buf, url: URL.createObjectURL(pt.blob), start: Math.round((sg.start + 0.25) * 10) / 10, vol: 1, label: `${DIRECTOR_TAG} · ${pt.x.scene} · ${name}`, wave: waveOf(pt.buf) });
+    }
+    setClips(fitted);
+    if (endOn !== endCard) setEndCard(endOn);
+    if (endD !== endDur) setEndDur(endD);
+    setVoices((l) => [...l.filter((v) => !v.label.startsWith(DIRECTOR_TAG)), ...pieces]);
+    setSelVoice('new');
+  };
+  const remakeScenes = async () => {
+    setMsg(''); setAiBusy('scenes');
+    try { snap(); await voiceScenes(clips, scenes, mine ? 'mine' : aiVoice, aiLang); setMsg('Made the scene voice-over again: each line plays with its picture.'); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); }
+    setAiBusy('');
+  };
+  const setSceneLine = (key: string, line: string) => setScenes((l) => {
+    const n = l.map((x) => (x.key === key ? { ...x, line } : x));
+    setScript(n.map((x) => x.line.trim()).filter(Boolean).join(' ').slice(0, SCRIPT_MAX)); setScriptBefore('');
+    return n;
+  });
   // AI Director: send small pictures of the clips + the details; Claude sends back the plan
   // (order, time and camera move per clip, text, colours, music, script, voice), applied here.
   const runDirector = async () => {
@@ -1386,12 +1440,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       const tracks = [...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))];
       const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, projectId: projId || undefined, useBrochure, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
       if (!r.ok) throw new Error((await readError(r)) || 'The AI Director could not plan the video. Please try again.');
-      const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string }>; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
+      const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string; scene?: string; line?: string }>; endLine?: string; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
       const next = (p.clips || []).map((x) => {
         const c = list[x.clip]; if (!c) return null;
         return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)) };
       }).filter((c): c is Clip => !!c);
       if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
+      // the scene script: each clip's line, then the closing line on the contact card
+      const sc: Scene[] = (p.clips || []).filter((x) => list[x.clip]).map((x, k) => ({ key: uid(), clipId: next[k].id, scene: x.scene || `Clip ${k + 1}`, line: x.line || '' }));
+      if (p.endLine) sc.push({ key: uid(), clipId: 'end', scene: 'End card', line: p.endLine });
       snap();
       const left = list.length - next.length;
       // 1. the video: clip order, time and camera move, text on the video, colours
@@ -1403,7 +1460,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       if (OFFER_STYLES.some(([k]) => k === p.offerStyle)) setOfferStyle(p.offerStyle);
       setDirStep(2); await pause();
       // 2. the script, written from the photos in the chosen language
-      if (p.script) { setScript(p.script.slice(0, SCRIPT_MAX)); setScriptBefore(''); }
+      const fromScenes = sc.map((x) => x.line.trim()).filter(Boolean).join(' ');
+      if (fromScenes || p.script) { setScript((fromScenes || p.script).slice(0, SCRIPT_MAX)); setScriptBefore(''); }
+      setScenes(sc.some((x) => x.line) ? sc : []);
       if (p.language) setAiLang(p.language);
       setDirStep(3); await pause();
       // 3. background music
@@ -1411,8 +1470,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       setDirStep(4); await pause();
       setAiGender(p.voiceGender); setAiVoice(p.voice);
       const done = `AI Director: ${p.note || 'your ad is ready.'}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
+      const sceneMode = sc.some((x) => x.line);
       if (others.length || !p.script) {
         setMsg(`${done}${others.length ? ' Your video already has a voice-over, so the new script is in Voice-over - press "Make AI voice" to use it.' : ''}`);
+      } else if (sceneMode) {
+        setAiBusy('director-voice');
+        try { await voiceScenes(next, sc, p.voice, p.language || aiLang); setMsg(`${done} The scene script is in Voice-over - change any line and press "Make the scene voice-over again".`); }
+        catch (e) { setMsg(`${done} The voice-over could not be made (${e instanceof Error ? e.message : 'please try again'}) - the scene script is in Voice-over; press "Make the scene voice-over again".`); }
       } else {
         setAiBusy('director-voice');
         const vr = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: p.script, language: p.language || aiLang, voice: p.voice, pace: aiPace, pitch: 0 }) });
@@ -1441,6 +1505,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       }
       setDirStep(5); await pause();
       setDirOpen(false); setSheet(null); setDirStep(0);
+      if (sceneMode) setOpenSec('voice');
     } catch (e) { setMsg(e instanceof Error ? e.message : 'The AI Director could not plan the video.'); setDirStep(0); }
     setAiBusy('');
   };
@@ -1840,6 +1905,20 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </div>
             )}
             {voiceLong && fitPanel}
+            {scenes.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50/40 p-2.5">
+                <div className="flex items-center gap-2"><span className="text-sm font-bold text-slate-800">Scene script (AI Director)</span>
+                  <button type="button" onClick={() => { if (window.confirm('Remove the scene script? (The voice-over pieces stay.)')) setScenes([]); }} className="ml-auto text-xs font-semibold text-slate-500 hover:text-red-600">Remove</button></div>
+                <table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500"><th className="w-1/3 pb-1 pr-2 font-bold">Scene</th><th className="pb-1 font-bold">Voice-over</th></tr></thead>
+                  <tbody>{scenes.map((x) => {
+                    const gone = x.clipId !== 'end' && !clips.some((c) => c.id === x.clipId);
+                    return <tr key={x.key} className="border-t border-fuchsia-100 align-top"><td className={`py-1.5 pr-2 text-xs font-semibold ${gone ? 'text-slate-400 line-through' : 'text-slate-700'}`}>{x.scene}{gone && <span className="block font-normal no-underline">clip removed</span>}</td>
+                      <td className="py-1"><textarea value={x.line} onChange={(e) => setSceneLine(x.key, e.target.value.slice(0, 300))} rows={2} aria-label={`Voice-over for ${x.scene}`} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" /></td></tr>;
+                  })}</tbody></table>
+                <button type="button" onClick={remakeScenes} disabled={aiBusy === 'scenes' || (mine && !myVoice)} className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'scenes' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making…</> : <><Mic className="h-3.5 w-3.5" /> Make the scene voice-over again</>}</button>
+                <p className="text-[11px] text-slate-500">Each line plays when its picture is on screen. Uses the voice and language chosen below.</p>
+              </div>
+            )}
             {/* AI voice from a typed script */}
             <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -2317,7 +2396,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       </div>
       <div><span className={label}>Camera speed</span><div className="grid grid-cols-3 gap-1.5">{CAM_SPEEDS.map(([v, n]) => <button key={v} type="button" onClick={() => setCamSpeed(v)} className={opt(camSpeed === v)}>{n}</button>)}</div></div>
       <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" /> End with a contact card for
-        <select value={endDur} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}s</option>)}</select></label>
+        <select value={endDur} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5, 6, 7, 8, 10].concat([2, 3, 4, 5, 6, 7, 8, 10].includes(endDur) ? [] : [endDur]).map((n) => <option key={n} value={n}>{n}s</option>)}</select></label>
     </div>
   );
   if (isMobile) return (

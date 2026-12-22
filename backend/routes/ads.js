@@ -121,6 +121,13 @@ router.post('/voiceover', requireUser, async (req, res) => {
     res.set('Cache-Control', 'no-store').type('audio/mpeg').send(mp3);
   } catch (e) { send(res, e); }
 });
+// AI Director: one voice clip per scene line (base64 MP3s, null for an empty line).
+router.post('/voiceover-scenes', requireUser, async (req, res) => {
+  try {
+    const list = await require('../lib/adVoice').makeSceneVoices(req.body || {}, { userId: req.user._id, isAdmin: campaignPlans.isAdminUser(req.user), user: req.user });
+    res.set('Cache-Control', 'no-store').json({ audios: list.map((b) => (b ? b.toString('base64') : null)) });
+  } catch (e) { send(res, e); }
+});
 // Rewrite the user's script with AI so it sounds like a spoken ad and fits the video.
 router.post('/voiceover-script', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adScript').rewriteScript(req.body || {}, req.user)); } catch (e) { send(res, e); }

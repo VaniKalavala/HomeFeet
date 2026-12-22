@@ -150,6 +150,31 @@ const makeVoiceover = async (input, { userId, isAdmin, user }) => {
   return args.voice === 'mine' ? callClone(args, user.adVoice.id) : callSarvam(args);
 };
 
+// A scene-by-scene voice-over (AI Director): one short clip per scene line, so
+// each line can play when its picture is on screen. Counts as one voice-over.
+const MAX_SCENES = 14;
+const makeSceneVoices = async (input, { userId, isAdmin, user }) => {
+  const lines = (Array.isArray(input.lines) ? input.lines : []).slice(0, MAX_SCENES + 1).map((t) => String(t || '').replace(/\s+/g, ' ').trim());
+  if (lines.length > MAX_SCENES) throw fail(400, `Up to ${MAX_SCENES} scenes per video.`);
+  const total = lines.join(' ').length;
+  if (!lines.some(Boolean)) throw fail(400, 'Please type the script for the voice-over.');
+  const mine = input.voice === 'mine';
+  if (total > (mine ? CLONE_MAX_CHARS : MAX_CHARS)) throw fail(400, `The script is too long. Please keep it under ${mine ? CLONE_MAX_CHARS : MAX_CHARS} characters in all.`);
+  const args = lines.map((text) => (text ? checkInput({ ...input, text }) : null));
+  if (mine && !user?.adVoice?.id) throw fail(400, 'Please record your voice first (My voice).');
+  countUse(userId, isAdmin);
+  const out = new Array(lines.length).fill(null);
+  let next = 0;
+  const worker = async () => {
+    while (next < args.length) {
+      const k = next++;
+      if (args[k]) out[k] = await (mine ? callClone(args[k], user.adVoice.id) : callSarvam(args[k]));
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]); // three at a time
+  return out;
+};
+
 // A short sample of a voice in a language (cached).
 const voiceSample = async ({ voice, language, pitch }) => {
   // an ad voice is heard in the language it is made for
@@ -203,6 +228,6 @@ const deleteMyVoice = async (User, user) => {
 const myVoiceInfo = (user) => (user.adVoice?.id ? { language: user.adVoice.language, createdAt: user.adVoice.createdAt } : null);
 
 module.exports = {
-  VOICES, LANGUAGES, MAX_CHARS, CLONE_MAX_CHARS, DAILY_LIMIT, makeVoiceover, voiceSample, checkInput, countUse,
+  VOICES, LANGUAGES, MAX_CHARS, CLONE_MAX_CHARS, DAILY_LIMIT, makeVoiceover, makeSceneVoices, voiceSample, checkInput, countUse,
   createMyVoice, deleteMyVoice, myVoiceInfo, _usage: usage
 };

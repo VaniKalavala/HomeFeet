@@ -25,7 +25,7 @@ const LENGTHS = [15, 30, 45, 60];
 const SYSTEM = `You are the director of short real-estate video ads in India (Facebook, Instagram, YouTube, WhatsApp).
 You get the builder's photos and video clips (one picture per clip, numbered) and the project details. Plan the whole ad.
 
-Work in this order: first make the video (clip order, time and camera move for each clip, text on the video, colours), then write the voice-over script for that video - it follows the pictures in the order you chose, so what the voice says matches what is on screen at that moment, and it is written in the requested language - then pick the background music and the voice.
+Work in this order: first make the video (clip order, time and camera move for each clip, text on the video, colours), then write the voice-over scene by scene - one short line for each clip, saying what fits that picture (map: the location; building: the project name and type; views: sizes; aerial: the community; amenities: the amenities; and so on), plus one closing line for the contact card at the end with the offer and the call to action - all in the requested language, then pick the background music and the voice.
 
 How to direct:
 - Order: open with the strongest wide shot (drone / elevation / entrance), then the building and amenities, then interiors, and close on a strong shot. Group similar shots.
@@ -36,7 +36,7 @@ How to direct:
 - Offer: one short line (under 40 characters) and up to three more short lines, only from facts the user gave. Leave them empty if the user gave no offer or key facts.
 - Colours and banner style: pick what suits the photos (premium projects: navy, gold, maroon with card or glass; family homes: teal, green, blue with classic or ribbon; offers and launches: red, orange, magenta with burst or tag).
 - Music: pick one id from the list that suits the mood.
-- Voice-over script, spoken by an AI voice, based on the pictures (describe what the viewer sees: the building, the view, the amenities, the rooms) and the facts given: short hook, what the project is, two or three benefits that you can see in the photos or that the user stated, the offer if any, then a call to action with the phone number (digits separated by spaces, said once at the end). Spoken style, short sentences, no lists, emojis, hashtags or URLs. Write it in the requested language and its own script (English words like BHK or villa may stay). Stay within the character limit.
+- Scene lines, spoken by an AI voice, based on the pictures and the facts given: the first line is a short hook, then what the project is, the sizes, the community, the amenities, the location - each on the clip that shows it - and the closing line (endLine) has the offer if any and a call to action (with the phone number, digits separated by spaces, said once). Each line is one or two short spoken sentences and must fit its clip: about 11 characters per second of the clip, so make the clip longer when its line needs it. Give every clip a short scene name (2 to 4 words, e.g. "Building at dusk"). Spoken style, no lists, emojis, hashtags or URLs. Write the lines in the requested language and its own script (English words like BHK or villa may stay). All lines together stay within the character limit.
 - Voice: female or male, and one voice name from the list.
 - note: one or two plain sentences to the builder about what you did (for example which clips you left out and why).
 
@@ -47,15 +47,15 @@ Rules:
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['clips', 'title', 'offer', 'moreOffers', 'theme', 'offerStyle', 'music', 'script', 'voiceGender', 'voice', 'note'],
+  required: ['clips', 'endLine', 'title', 'offer', 'moreOffers', 'theme', 'offerStyle', 'music', 'voiceGender', 'voice', 'note'],
   properties: {
     clips: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['clip', 'seconds', 'move'],
-        properties: { clip: { type: 'integer' }, seconds: { type: 'number' }, move: { type: 'string', enum: MOVES } }
+        required: ['clip', 'scene', 'line', 'seconds', 'move'],
+        properties: { clip: { type: 'integer' }, scene: { type: 'string' }, line: { type: 'string' }, seconds: { type: 'number' }, move: { type: 'string', enum: MOVES } }
       }
     },
     title: { type: 'string' },
@@ -64,7 +64,7 @@ const SCHEMA = {
     theme: { type: 'string', enum: COLOURS },
     offerStyle: { type: 'string', enum: STYLES },
     music: { type: 'string' },
-    script: { type: 'string' },
+    endLine: { type: 'string' },
     voiceGender: { type: 'string', enum: ['female', 'male'] },
     voice: { type: 'string', enum: [...VOICES.female, ...VOICES.male] },
     note: { type: 'string' }
@@ -207,6 +207,9 @@ ${details.notes || '(none)'}
   return out;
 }
 
+// Shorten text to about n characters at a word boundary.
+const cutWords = (t, n) => (t.length <= n ? t : (t.slice(0, n).replace(/\s+\S*$/, '') || t.slice(0, n)).replace(/[,;:]$/, '') + '.');
+
 // The request without the brochure (its label and the PDF / page picture).
 const dropBrochure = (content) => {
   const out = [];
@@ -230,22 +233,35 @@ function tidy(plan, photos, tracks, chars) {
     const p = photos[i];
     clips.push({
       clip: i,
+      scene: clean(c.scene, 40) || (p.kind === 'video' ? 'Video' : `Photo ${i + 1}`),
+      line: clean(c.line, 300),
       seconds: Math.round(num(c.seconds, 1.5, p.kind === 'video' ? Math.max(1, p.seconds) : 12, p.kind === 'video' ? p.seconds : 3) * 10) / 10,
       move: p.kind === 'video' ? 'still' : MOVES.includes(c.move) ? c.move : 'gentle'
     });
   }
   // never lose a video, and keep at least 3 clips (or all, when fewer)
-  for (const p of photos) if (!seen.has(p.i) && (p.kind === 'video' || clips.length < Math.min(3, photos.length))) { seen.add(p.i); clips.push({ clip: p.i, seconds: p.kind === 'video' ? p.seconds : 3, move: p.kind === 'video' ? 'still' : 'gentle' }); }
+  for (const p of photos) if (!seen.has(p.i) && (p.kind === 'video' || clips.length < Math.min(3, photos.length))) { seen.add(p.i); clips.push({ clip: p.i, scene: p.kind === 'video' ? 'Video' : `Photo ${p.i + 1}`, line: '', seconds: p.kind === 'video' ? p.seconds : 3, move: p.kind === 'video' ? 'still' : 'gentle' }); }
   const gender = plan.voiceGender === 'male' ? 'male' : 'female';
+  // keep the lines within the character limit: shorten the longest ones first
+  let endLine = clean(plan.endLine, 300);
+  const limit = Math.min(1500, Math.ceil(chars * 1.15));
+  const all = () => clips.reduce((a, c) => a + (c.line ? c.line.length + 1 : 0), 0) + endLine.length;
+  for (let guard = 0; all() > limit && guard < 50; guard++) {
+    const longest = clips.reduce((m, c) => (c.line.length > (m?.line.length || 0) ? c : m), null);
+    if (!longest || longest.line.length < endLine.length) endLine = cutWords(endLine, Math.floor(endLine.length * 0.8));
+    else longest.line = cutWords(longest.line, Math.floor(longest.line.length * 0.8));
+  }
+  const fromLines = [...clips.map((c) => c.line), endLine].filter(Boolean).join(' ');
   return {
     clips,
+    endLine,
     title: clean(plan.title, 80),
     offer: clean(plan.offer, 60),
     moreOffers: (Array.isArray(plan.moreOffers) ? plan.moreOffers : []).map((x) => clean(x, 60)).filter(Boolean).slice(0, 3),
     theme: COLOURS.includes(plan.theme) ? plan.theme : 'teal',
     offerStyle: STYLES.includes(plan.offerStyle) ? plan.offerStyle : 'classic',
     music: tracks.some((t) => t.id === plan.music) ? plan.music : (tracks[0]?.id || 'none'),
-    script: clean(plan.script, Math.min(1500, Math.ceil(chars * 1.15))),
+    script: fromLines || clean(plan.script, limit),
     voiceGender: gender,
     voice: VOICES[gender].includes(plan.voice) ? plan.voice : VOICES[gender][0],
     note: clean(plan.note, 300)
