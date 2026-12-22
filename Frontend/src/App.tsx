@@ -1534,10 +1534,10 @@ function HomePage() {
                 </div>
 
                 <div className="relative overflow-hidden rounded-xl bg-slate-200">
-                  <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-amber-400 bg-slate-950/80 px-3 py-1.5 text-xs font-bold text-amber-300">
+                  <span className="absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-amber-400 bg-slate-950/80 px-3 py-1.5 text-xs font-bold text-amber-300">
                     <Crown className="h-3.5 w-3.5" /> Premium Project
                   </span>
-                  <div className="absolute right-3 top-3 flex items-center gap-2">
+                  <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
                     <button type="button" aria-label="Share project" className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600 text-white hover:bg-red-700">
                       <Share2 className="h-4 w-4" />
                     </button>
@@ -1545,10 +1545,18 @@ function HomePage() {
                       <Heart className="h-4 w-4" />
                     </button>
                   </div>
+                  {/* Whole photo shown (never cropped); a blurred copy fills the sides. */}
+                  <img
+                    src={exclusiveGalleryImages[exclusiveImageIndex] ? `${API_ORIGIN}${exclusiveGalleryImages[exclusiveImageIndex]}` : fallbackExclusiveProjectImage}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl"
+                    onError={(e) => { e.currentTarget.src = fallbackExclusiveProjectImage; }}
+                  />
                   <img
                     src={exclusiveGalleryImages[exclusiveImageIndex] ? `${API_ORIGIN}${exclusiveGalleryImages[exclusiveImageIndex]}` : fallbackExclusiveProjectImage}
                     alt={activeExclusiveProject.projectName || 'Premium project'}
-                    className="h-72 w-full object-cover md:h-96"
+                    className="relative h-72 w-full object-contain md:h-96"
                     onError={(e) => { e.currentTarget.src = fallbackExclusiveProjectImage; }}
                   />
                   {exclusiveGalleryImages.length > 1 && (
@@ -1557,7 +1565,7 @@ function HomePage() {
                         type="button"
                         onClick={() => panExclusiveImage(-1)}
                         aria-label="Previous photo"
-                        className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-lg hover:bg-white"
+                        className="absolute left-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-lg hover:bg-white"
                       >
                         <ChevronLeft className="h-5 w-5" />
                       </button>
@@ -1565,11 +1573,11 @@ function HomePage() {
                         type="button"
                         onClick={() => panExclusiveImage(1)}
                         aria-label="Next photo"
-                        className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-lg hover:bg-white"
+                        className="absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-lg hover:bg-white"
                       >
                         <ChevronRight className="h-5 w-5" />
                       </button>
-                      <span className="absolute bottom-3 right-3 rounded-full bg-slate-950/70 px-2.5 py-1 text-xs font-semibold text-white">
+                      <span className="absolute bottom-3 right-3 z-10 rounded-full bg-slate-950/70 px-2.5 py-1 text-xs font-semibold text-white">
                         {exclusiveImageIndex + 1} / {exclusiveGalleryImages.length}
                       </span>
                     </>
