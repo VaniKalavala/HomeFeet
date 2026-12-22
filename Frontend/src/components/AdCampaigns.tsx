@@ -373,8 +373,8 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
   const [form, setForm] = useState({
     platforms: ['meta'] as ('meta' | 'google')[],
     mode: 'managed' as 'managed' | 'own_account',
-    dailyBudget: 1000,
-    days: 2, // default; the builder can choose 1-60 days
+    dailyBudget: 400, // default Rs 400/day for 30 days; the builder can change both
+    days: 30,
     startDate: new Date().toISOString().slice(0, 10),
     radiusKm: 15,
     headline: '',
@@ -414,7 +414,8 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
         setProjectName(d.projectName);
         set({
           headline: d.draft.headline, primaryText: d.draft.primaryText, description: d.draft.description, imageUrl: d.draft.imageUrl,
-          dailyBudget: Math.max(c.pricing.minDailyBudget, 1000)
+          dailyBudget: Math.max(c.pricing.minDailyBudget, 400),
+          days: Math.min(Math.max(c.pricing.minDays, 30), c.pricing.maxDays)
         });
       })
       .catch((err) => setError(err.message));
