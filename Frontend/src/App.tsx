@@ -1545,18 +1545,11 @@ function HomePage() {
                       <Heart className="h-4 w-4" />
                     </button>
                   </div>
-                  {/* Whole photo shown (never cropped); a blurred copy fills the sides. */}
-                  <img
-                    src={exclusiveGalleryImages[exclusiveImageIndex] ? `${API_ORIGIN}${exclusiveGalleryImages[exclusiveImageIndex]}` : fallbackExclusiveProjectImage}
-                    alt=""
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl"
-                    onError={(e) => { e.currentTarget.src = fallbackExclusiveProjectImage; }}
-                  />
+                  {/* The frame takes the photo's own shape: the whole photo fits, nothing cropped. */}
                   <img
                     src={exclusiveGalleryImages[exclusiveImageIndex] ? `${API_ORIGIN}${exclusiveGalleryImages[exclusiveImageIndex]}` : fallbackExclusiveProjectImage}
                     alt={activeExclusiveProject.projectName || 'Premium project'}
-                    className="relative h-72 w-full object-contain md:h-96"
+                    className="block h-auto max-h-[32rem] w-full object-contain"
                     onError={(e) => { e.currentTarget.src = fallbackExclusiveProjectImage; }}
                   />
                   {exclusiveGalleryImages.length > 1 && (
