@@ -140,6 +140,10 @@ router.post('/video-director', requireUser, async (req, res) => {
 router.get('/my-project-media', requireUser, async (req, res) => {
   try { res.json({ projects: await require('../lib/adProjectMedia').listProjects(req.user) }); } catch (e) { send(res, e); }
 });
+// Where the project logo and the company logo are on brochure pages (the browser cuts them out).
+router.post('/find-logos', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adLogos').findLogos(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
 router.get('/project-file', requireUser, async (req, res) => {
   try {
     const f = await require('../lib/adProjectMedia').projectFile(req.user, String(req.query.project || ''), String(req.query.url || ''));

@@ -39,8 +39,45 @@ const frameOf = (el: HTMLImageElement | HTMLVideoElement, max: number) => {
 };
 const DIRECTOR_TAG = 'AI Director';
 // One scene of the AI Director's script: a line spoken while its clip (or the end card) is on screen.
+// A logo found on the brochure (cut out of the page picture), waiting for the builder to use it.
+type LogoFind = { key: string; kind: LogoKind; label: string; url: string; blob: Blob };
+// Turn the brochure into page pictures: a PDF with pdf.js (loaded only when needed), or a picture as it is.
+const brochurePages = async (blob: Blob): Promise<HTMLCanvasElement[]> => {
+  const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+  const isPdf = blob.type === 'application/pdf' || String.fromCharCode(...head) === '%PDF-';
+  if (!isPdf) {
+    const url = URL.createObjectURL(blob); const img = new Image(); img.src = url;
+    try { await img.decode(); } finally { URL.revokeObjectURL(url); }
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d')?.drawImage(img, 0, 0);
+    return [c];
+  }
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) });
+  const doc = await task.promise;
+  const nums = [...new Set([1, 2, doc.numPages])].filter((n) => n >= 1 && n <= doc.numPages); // cover, next page, back page
+  const out: HTMLCanvasElement[] = [];
+  for (const n of nums) {
+    const page = await doc.getPage(n);
+    const v1 = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.min(4, 2000 / Math.max(v1.width, v1.height)) });
+    const c = document.createElement('canvas'); c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+    const ctx = c.getContext('2d'); if (!ctx) continue;
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, canvas: c, viewport }).promise;
+    out.push(c);
+  }
+  task.destroy().catch(() => {}); // frees the worker
+  return out;
+};
+const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
+  const k = Math.min(1, max / Math.max(c.width, c.height));
+  const d = document.createElement('canvas'); d.width = Math.round(c.width * k); d.height = Math.round(c.height * k);
+  d.getContext('2d')?.drawImage(c, 0, 0, d.width, d.height);
+  return d.toDataURL('image/jpeg', 0.8);
+};
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
-type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
+type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; companyLogo?: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
 // where a saved project file can be shown (uploads live on the API server)
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
 const mediaSrc = (u: string) => (/^https?:\/\//i.test(u) ? u : `${API_ORIGIN}${u}`);
@@ -791,6 +828,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [projId, setProjId] = useState('');
   const [projPick, setProjPick] = useState<string[]>([]);
   const [useBrochure, setUseBrochure] = useState(true);
+  const [logoFinds, setLogoFinds] = useState<LogoFind[] | null>(null); // null = not searched yet
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [dirStep, setDirStep] = useState(0); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
@@ -1352,7 +1390,74 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     const p = projects?.find((x) => x.id === id);
     setProjPick(p ? p.media.filter((m) => m.kind !== 'plan').slice(0, MAX_CLIPS).map((m) => m.url) : []);
     if (p) { if (!title.trim()) setTitle(p.name); if (!company.trim() && p.company) setCompany(p.company); if (!phone.trim() && p.phone) setPhone(p.phone); }
+    if (p?.companyLogo && !logoOf('company')) useSavedCompanyLogo(p);
+    setLogoFinds(null);
   };
+  const projectBlob = async (id: string, url: string) => {
+    const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(id)}&url=${encodeURIComponent(url)}`, { headers: authHeader() });
+    if (!r.ok) throw new Error((await readError(r)) || 'Could not open the file.');
+    return r.blob();
+  };
+  // the company logo saved with the project
+  const useSavedCompanyLogo = async (p: ProjectMedia) => {
+    if (!p.companyLogo) return;
+    try { const b = await projectBlob(p.id, p.companyLogo); await setLogoFile('company', new File([b], 'company-logo', { type: b.type })); } catch { /* the builder can still add it */ }
+  };
+  // find the project and company logos on the brochure (or, without one, on the project photos)
+  const findLogos = async () => {
+    if (!proj) return;
+    setMsg(''); setAiBusy('logos');
+    try {
+      let canvases: HTMLCanvasElement[] = [];
+      if (proj.brochure) canvases = await brochurePages(await projectBlob(proj.id, proj.brochure));
+      else for (const m of proj.media.filter((x) => x.kind === 'photo').slice(0, 3)) canvases.push(...await brochurePages(await projectBlob(proj.id, m.url)));
+      if (!canvases.length) throw new Error('No brochure pages or photos to look in.');
+      const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c)), projectName: proj.name, company: company || proj.company }) });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not look for logos. Please try again.');
+      const { logos: found } = await r.json() as { logos: Array<{ page: number; kind: LogoKind; label: string; x: number; y: number; w: number; h: number }> };
+      const finds: LogoFind[] = [];
+      for (const l of found || []) {
+        const c = canvases[l.page]; if (!c) continue;
+        // a little room around the box, so a slightly-off box still holds the whole logo
+        const pad = 0.15;
+        const x0 = Math.max(0, (l.x - l.w * pad) * c.width), y0 = Math.max(0, (l.y - l.h * pad) * c.height);
+        const x1 = Math.min(c.width, (l.x + l.w * (1 + pad)) * c.width), y1 = Math.min(c.height, (l.y + l.h * (1 + pad)) * c.height);
+        const w = Math.round(x1 - x0), h = Math.round(y1 - y0); if (w < 8 || h < 8) continue;
+        const k = Math.min(1, 800 / Math.max(w, h));
+        const d = document.createElement('canvas'); d.width = Math.round(w * k); d.height = Math.round(h * k);
+        d.getContext('2d')?.drawImage(c, x0, y0, w, h, 0, 0, d.width, d.height);
+        const blob = await new Promise<Blob | null>((res) => d.toBlob(res, 'image/png'));
+        if (blob) finds.push({ key: uid(), kind: l.kind, label: l.label, url: URL.createObjectURL(blob), blob });
+      }
+      setLogoFinds((old) => { old?.forEach((f) => URL.revokeObjectURL(f.url)); return finds; });
+      if (!finds.length) setMsg(`No logo was found in the ${proj.brochure ? 'brochure' : 'project photos'}. You can add the logos yourself in Logos.`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look for logos.'); }
+    setAiBusy('');
+  };
+  const useFoundLogo = async (f: LogoFind, kind: LogoKind) => { await setLogoFile(kind, new File([f.blob], `${kind}-logo.png`, { type: 'image/png' })); setMsg(`${kind === 'project' ? 'Project' : 'Company'} logo added - drag it on the picture to move it.`); };
+  const logoFinder = !proj ? null : (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold text-slate-700">Logos from {proj.brochure ? 'the brochure' : 'the project photos'}</span>
+        <button type="button" onClick={() => { findLogos(); }} disabled={aiBusy === 'logos' || (!proj.brochure && !proj.media.some((m) => m.kind === 'photo'))} className="ml-auto inline-flex items-center gap-1 rounded-full bg-fuchsia-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'logos' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Looking…</> : <><Sparkles className="h-3.5 w-3.5" /> {logoFinds ? 'Look again' : 'Find logos with AI'}</>}</button>
+      </div>
+      {proj.companyLogo && !logoOf('company') && <button type="button" onClick={() => { useSavedCompanyLogo(proj); }} className="text-xs font-semibold text-teal-700 underline">Use the company logo saved with this project</button>}
+      {logoFinds && logoFinds.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {logoFinds.map((f) => (
+            <div key={f.key} className="rounded-md border border-slate-200 p-1.5">
+              <div className="flex h-20 items-center justify-center rounded bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:12px_12px]"><img src={f.url} alt={f.label || 'Logo found'} className="max-h-full max-w-full object-contain" /></div>
+              <p className="mt-1 truncate text-[11px] text-slate-600">{f.kind === 'project' ? 'Project logo' : 'Company logo'}{f.label ? ` · ${f.label}` : ''}</p>
+              <div className="mt-1 flex gap-1">
+                <button type="button" onClick={() => { useFoundLogo(f, f.kind); }} className="flex-1 rounded bg-teal-600 px-1.5 py-1 text-[11px] font-bold text-white">Use as {f.kind === 'project' ? 'project' : 'company'} logo</button>
+                <button type="button" title={`Use as ${f.kind === 'project' ? 'company' : 'project'} logo`} onClick={() => { useFoundLogo(f, f.kind === 'project' ? 'company' : 'project'); }} className="rounded border border-slate-300 px-1.5 py-1 text-[11px] font-semibold text-slate-600">{f.kind === 'project' ? 'Company' : 'Project'}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   // download the ticked project photos / plans / video and add them as clips
   const addProjectMedia = async (): Promise<Clip[]> => {
     if (!proj || !projPick.length) return clips;
@@ -1742,6 +1847,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const settingsPanel = (
         <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
           <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
+            {projects && projects.length > 0 && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs text-slate-600"><span className="shrink-0 font-semibold">Your project</span>
+                  <select value={projId} onChange={(e) => { if (clips.length) { setProjId(e.target.value); setLogoFinds(null); const p = projects.find((x) => x.id === e.target.value); if (p?.companyLogo && !logoOf('company')) useSavedCompanyLogo(p); } else chooseProject(e.target.value); }} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs">
+                    <option value="">- choose -</option>
+                    {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.brochure ? ' (with brochure)' : ''}</option>)}
+                  </select>
+                </label>
+                {logoFinder}
+              </div>
+            )}
             <p className="text-xs text-slate-500">Add your company logo and your project logo. Drag them on the picture to place them anywhere, or use a corner button.</p>
             {([['company', 'Company logo'], ['project', 'Project logo']] as const).map(([kind, name]) => {
               const l = logoOf(kind);
@@ -2358,6 +2474,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               </div>
               <button type="button" onClick={() => { addProjectMedia(); }} disabled={!projPick.length || aiBusy === 'project'} className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 text-xs font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> Adding…</> : <><ImagePlus className="h-3.5 w-3.5" /> Add {projPick.length} to the video</>}</button>
             </>}
+            {logoFinder}
             {proj.brochure && <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={useBrochure} onChange={(e) => setUseBrochure(e.target.checked)} className="mt-0.5" /> <span>Read the project brochure for details (sizes, amenities, location). <a href={mediaSrc(proj.brochure)} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 underline">Open brochure</a></span></label>}
           </>)}
         </div>
