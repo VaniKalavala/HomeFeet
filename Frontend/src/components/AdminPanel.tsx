@@ -393,13 +393,19 @@ const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
 
 // Per project: follow-up reminders to customers, and the builder/owner's
 // WhatsApp number that is alerted when a customer replies.
+// HomeFeet's own numbers: builder alerts never fall back to these.
+const HOMEFEET_ALERT_NUMBERS = ['9014011885', '7416995503'];
+
 // "New lead & reply alerts to": the WhatsApp number the builder/owner gets
 // customer replies on. Shown for every project (ad leads need no sheet), with
 // the number alerts go to right now.
 const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: AdminCall }> = ({ property, busy, call }) => {
   const [number, setNumber] = useState(property.marketingWhatsAppNumber || '');
   useEffect(() => { setNumber(property.marketingWhatsAppNumber || ''); }, [property.marketingWhatsAppNumber]);
-  const fallbackNumber = property.contactPhone || property.phone || '';
+  // Without a number here, alerts go to the project contact - never to a
+  // HomeFeet admin number (the server skips those).
+  const isHomeFeetNumber = (v?: string) => HOMEFEET_ALERT_NUMBERS.includes(String(v || '').replace(/\D/g, '').slice(-10));
+  const fallbackNumber = [property.contactPhone, property.phone].find((v) => v && !isHomeFeetNumber(v)) || '';
   const changed = number.trim() !== (property.marketingWhatsAppNumber || '');
   const goesTo = property.marketingWhatsAppNumber || fallbackNumber;
   return (
@@ -421,9 +427,13 @@ const ReplyAlertNumber: React.FC<{ property: Property; busy: string; call: Admin
           {busy === 'waNumber' ? 'Saving...' : 'Save'}
         </button>
       )}
-      {goesTo && (
+      {goesTo ? (
         <span className="rounded-full bg-green-50 px-2 py-0.5 font-semibold text-green-800">
           Now going to {goesTo}{property.marketingWhatsAppNumber ? '' : ' (project contact)'}
+        </span>
+      ) : (
+        <span className="rounded-full bg-red-50 px-2 py-0.5 font-semibold text-red-700">
+          No builder number - alerts are not sent. Enter the builder&apos;s mobile.
         </span>
       )}
       <span>The builder/owner gets a WhatsApp alert on this number for every new lead (name, number, source) and when a customer replies. Leave empty to use the project contact number.</span>

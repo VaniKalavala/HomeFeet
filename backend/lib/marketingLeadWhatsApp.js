@@ -448,8 +448,23 @@ const sendRemindersForProperty = async (property, now = new Date()) => {
 
 // ---------- Customer replies (alert the builder/owner on WhatsApp) ----------
 
-const replyAlertNumber = (property, owner) =>
-  toWhatsAppNumber(property.marketingWhatsAppNumber || property.contactPhone || property.phone || owner?.phone || '');
+// Builder/owner alerts (new lead, customer reply) go to the project's alert
+// number set in the Admin Panel; without one, to the project contact or the
+// owner's mobile - but never to a HomeFeet admin number (projects HomeFeet
+// posts for builders carry the admin's phone), so those alerts are skipped
+// until the builder's number is entered.
+const adminNumbers = () => String(process.env.ADMIN_PHONES || '9014011885,7416995503')
+  .split(',').map((x) => x.replace(/\D/g, '').slice(-10)).filter(Boolean);
+const replyAlertNumber = (property, owner) => {
+  if (property.marketingWhatsAppNumber) return toWhatsAppNumber(property.marketingWhatsAppNumber);
+  const admins = adminNumbers();
+  const pick = [property.contactPhone, property.phone, owner?.phone].find((v) => {
+    const d = String(v || '').replace(/\D/g, '').slice(-10);
+    return d.length === 10 && !admins.includes(d);
+  });
+  return toWhatsAppNumber(pick || '');
+};
+const NO_BUILDER_NUMBER = 'No builder number for this project (only the HomeFeet number) - enter it in Admin Panel > New lead & reply alerts to';
 
 // Called by the WhatsApp webhook for every incoming message. If it comes
 // from a marketing lead's number, the reply is saved on that lead and the
@@ -477,7 +492,7 @@ const handleLeadReply = async ({ from, name, text, messageId, kind = 'reply', co
   const missing = getMissingConfig();
   if (!to) {
     lead.replyAlertStatus = 'skipped';
-    lead.replyAlertError = 'No WhatsApp marketing number for this project';
+    lead.replyAlertError = NO_BUILDER_NUMBER;
   } else if (missing.length) {
     lead.replyAlertStatus = 'skipped';
     lead.replyAlertError = `Not set on the server: ${missing.join(', ')}`;
@@ -544,7 +559,7 @@ const alertBuilderNewLead = async (leadId) => {
   let messageId = '';
   if (!to) {
     lead.newLeadAlertStatus = 'skipped';
-    lead.newLeadAlertError = 'No WhatsApp number for this project';
+    lead.newLeadAlertError = NO_BUILDER_NUMBER;
   } else {
     const site = (process.env.PUBLIC_SITE_URL || 'https://www.homefeet.in').replace(/\/$/, '');
     const from = [SOURCE_LABEL[lead.source] || 'Marketing lead', lead.isRepeated ? `enquired ${lead.repeatCount || 2} times` : ''].filter(Boolean).join(' · ');
