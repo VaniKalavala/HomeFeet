@@ -185,11 +185,12 @@ ${details.notes || '(none)'}
     } catch (e) {
       lastErr = e;
       console.error('[adDirector]', e?.status || '', reasonOf(e));
-      if (e?.status !== 400) break; // only a turned-down request is worth trying another way
+      if (e?.status !== 400 || /credit balance/i.test(reasonOf(e))) break; // only a turned-down request is worth trying another way
     }
   }
   if (lastErr) {
     const s = lastErr?.status;
+    if (/credit balance/i.test(reasonOf(lastErr))) throw fail(503, 'The AI is paused right now: the HomeFeet AI account needs to be topped up. Please tell the HomeFeet team, or try again later.');
     if (s === 401 || s === 403) throw fail(503, 'The AI Director is not set up correctly on the server (the Claude key was not accepted).');
     if (s === 429 || s === 529) throw fail(503, 'The AI is very busy right now. Please try again in a minute.');
     throw fail(502, `The AI Director could not plan the video right now. Please try again in a minute. (AI said: ${s || ''} ${reasonOf(lastErr)})`.replace(/\s+\)/, ')'));

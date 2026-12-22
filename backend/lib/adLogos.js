@@ -83,6 +83,7 @@ async function findLogos(body = {}, userId = '') {
     }, { timeout: 60000 });
   } catch (e) {
     console.error('[adLogos]', e?.status || '', e?.error?.error?.message || e?.message || e);
+    if (/credit balance/i.test(String(e?.error?.error?.message || e?.message || ''))) throw fail(503, 'The AI is paused right now: the HomeFeet AI account needs to be topped up. Please tell the HomeFeet team, or try again later.');
     throw fail(502, `Could not look for logos right now. Please try again in a minute.${e?.status ? ` (AI said: ${e.status} ${clean(e?.error?.error?.message || e.message, 120)})` : ''}`);
   }
   if (response.stop_reason === 'refusal') throw fail(422, 'Could not look for logos in this brochure.');
