@@ -2717,7 +2717,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     finally { setRefBusy(''); }
   };
   const refLibrary = (isAdmin || (refs && refs.length > 0)) && (
-    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
+    <div id="ad-ref-library" className="scroll-mt-20 space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
       <div className="flex items-center gap-2"><span className={label}>Reference video (style to copy)</span>
         {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
       <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, camera moves, text, colours, music mood) with your own photos and details.</p>
@@ -2755,6 +2755,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   );
   const directorPanel = (
     <div className="space-y-3">
+      {refLibrary}
       {projects === null ? <p className="text-xs text-slate-500">Looking for your projects…</p> : projects.length > 0 && (
         <div className="space-y-2 rounded-lg border border-fuchsia-100 bg-fuchsia-50/40 p-3">
           <label className="block"><span className={label}>Use photos from your project</span>
@@ -2800,7 +2801,6 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         </div>
         <p className="mt-1 text-[11px] text-slate-500">{dirReview ? 'The AI stops after writing the script, so you can read and change it before the voice-over is made.' : 'The AI makes the voice-over straight away. You can still change the script later in Voice-over.'}</p>
       </div>
-      {refLibrary}
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
       <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
@@ -2891,6 +2891,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <h1 className="flex shrink-0 items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
         <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Kept on your device, even if you leave this page, until you press New video.</p>
         <button type="button" onClick={() => setDirOpen((o) => !o)} className="mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white shadow hover:from-fuchsia-700 hover:to-indigo-700 lg:ml-auto lg:mt-0"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
+        {(isAdmin || (refs && refs.length > 0)) && <button type="button" onClick={() => { setDirOpen(true); setTimeout(() => document.getElementById('ad-ref-library')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} className="ml-2 mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50 lg:mt-0"><Film className="h-4 w-4" /> Reference library{refs?.length ? ` (${refs.length})` : ''}</button>}
         {newBtn('ml-2 mt-2 px-3 py-2 text-sm lg:mt-0')}
       </div>
       {dirOpen && (
