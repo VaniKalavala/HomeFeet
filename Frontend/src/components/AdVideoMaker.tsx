@@ -9,7 +9,11 @@ import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
 import { compressAdVideo } from '../lib/compressVideo';
 
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string;
-  trimStart?: number; srcDur?: number; thumb?: string }; // video: skip the first trimStart seconds of a srcDur-long file
+  trimStart?: number; srcDur?: number; thumb?: string; // video: skip the first trimStart seconds of a srcDur-long file
+  // photo: fit 'whole' shows all of it (size = share of the frame) on a blurred / white / colour background
+  fit?: 'fill' | 'whole'; size?: number; fitBg?: 'blur' | 'white' | 'theme';
+  // more photos in the same frame (up to 2 more), their layout and how they come in
+  parts?: Array<{ url: string; el: HTMLImageElement; name: string }>; layout?: 'auto' | 'row' | 'col' | 'big'; partAnim?: 'one' | 'all' };
 // One voice-over piece on the timeline (several allowed, each at its own time).
 // bg: moved to the music row - plays as background music (music volume,
 // quieter while a voice speaks) instead of as a voice-over.
@@ -104,7 +108,8 @@ const grabFrames = async (f: File) => {
 // What is kept on the device (lib/adDraft): file = id of a saved Blob; s = the settings and texts
 type DraftMeta = {
   v: 1;
-  clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number }>;
+  clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number;
+    fit?: Clip['fit']; size?: number; fitBg?: Clip['fitBg']; layout?: Clip['layout']; partAnim?: Clip['partAnim']; parts?: Array<{ file: string; name: string }> }>;
   logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }>;
   voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
   finds: Array<{ key: string; kind: LogoKind; label: string; file: string }> | null;
@@ -273,6 +278,67 @@ const drawCover = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVid
   const x = (W - dw) / 2 + panX * (dw - W) / 2;
   const y = (H - dh) / 2 + panY * (dh - H) / 2;
   ctx.drawImage(el, x, y, dw, dh);
+};
+
+// The whole picture inside the box (x, y, w, h), on a blurred copy of itself,
+// white or a colour. size = how much of the box it fills; zoom/pan from the camera.
+const drawWhole = (ctx: CanvasRenderingContext2D, el: HTMLImageElement, x: number, y: number, w: number, h: number, size: number, bg: string, colour: string, zoom = 1, panX = 0) => {
+  const iw = el.naturalWidth, ih = el.naturalHeight; if (!iw || !ih) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  if (bg === 'white') { ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, w, h); }
+  else if (bg === 'theme') { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); }
+  else {
+    ctx.filter = 'blur(24px) brightness(0.65)';
+    const sc = Math.max(w / iw, h / ih) * 1.1, dw = iw * sc, dh = ih * sc;
+    ctx.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    ctx.filter = 'none';
+    ctx.fillStyle = 'rgba(0,0,0,.15)'; ctx.fillRect(x, y, w, h);
+  }
+  const sc = Math.min(w / iw, h / ih) * size * Math.min(1.12, zoom), dw = iw * sc, dh = ih * sc;
+  ctx.drawImage(el, x + (w - dw) / 2 + panX * w * 0.03, y + (h - dh) / 2, dw, dh);
+  ctx.restore();
+};
+// Boxes for 2 or 3 photos in one frame.
+const collageBoxes = (n: number, layout: string, W: number, H: number) => {
+  const g = Math.min(W, H) * 0.012;
+  const lay = layout === 'auto' || !layout ? (n === 3 ? 'big' : W >= H ? 'row' : 'col') : layout;
+  const box = (x: number, y: number, w: number, h: number) => ({ x: x + g / 2, y: y + g / 2, w: w - g, h: h - g });
+  if (lay === 'row') return Array.from({ length: n }, (_, k) => box((W / n) * k, 0, W / n, H));
+  if (lay === 'col') return Array.from({ length: n }, (_, k) => box(0, (H / n) * k, W, H / n));
+  // one big + the rest small (big on the left for wide frames, on top for tall ones)
+  const wide = W >= H, rest = n - 1;
+  if (wide) return [box(0, 0, W * 0.6, H), ...Array.from({ length: rest }, (_, k) => box(W * 0.6, (H / rest) * k, W * 0.4, H / rest))];
+  return [box(0, 0, W, H * 0.6), ...Array.from({ length: rest }, (_, k) => box((W / rest) * k, H * 0.6, W / rest, H * 0.4))];
+};
+// One photo clip at progress p: filled (camera move), whole, or 2-3 photos in one frame.
+const drawPhoto = (ctx: CanvasRenderingContext2D, c: Clip, W: number, H: number, cam: Cam, p: number, colour: string) => {
+  const el = c.el as HTMLImageElement;
+  const parts = c.parts || [];
+  if (!parts.length) {
+    if (c.fit === 'whole') drawWhole(ctx, el, 0, 0, W, H, c.size ?? 0.92, c.fitBg || 'blur', colour, cam.zoom, cam.panX);
+    else drawCam(ctx, el, W, H, cam);
+    return;
+  }
+  const imgs = [el, ...parts.map((x) => x.el)];
+  const boxes = collageBoxes(imgs.length, c.layout || 'auto', W, H);
+  ctx.fillStyle = c.fitBg === 'theme' ? colour : c.fitBg === 'white' || !c.fitBg ? '#ffffff' : '#0f172a';
+  ctx.fillRect(0, 0, W, H);
+  const lay = c.layout === 'auto' || !c.layout ? (imgs.length === 3 ? 'big' : W >= H ? 'row' : 'col') : c.layout;
+  imgs.forEach((im, k) => {
+    const b = boxes[k]; if (!b) return;
+    const start = c.partAnim === 'all' ? 0 : k * 0.16;
+    const q = ease(Math.min(1, Math.max(0, (p - start) / 0.14)));
+    if (q <= 0) return;
+    // slide in from the side the box sits on
+    const dx = lay === 'col' ? 0 : (1 - q) * (k === 0 ? -b.w * 0.35 : b.w * 0.35);
+    const dy = lay === 'col' ? (1 - q) * (k === 0 ? -b.h * 0.35 : b.h * 0.35) : 0;
+    ctx.save(); ctx.globalAlpha *= q;
+    ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip();
+    ctx.translate(dx, dy);
+    if (c.fit === 'whole') drawWhole(ctx, im, b.x, b.y, b.w, b.h, c.size ?? 0.94, c.fitBg === 'theme' ? 'theme' : 'white', colour);
+    else { ctx.translate(b.x, b.y); drawCover(ctx, im, b.w, b.h, 1.02 + 0.06 * p, (k % 2 ? 0.4 : -0.4) * (p - 0.5), 0); }
+    ctx.restore();
+  });
 };
 
 // ---- camera moves on photos (drone / walkthrough feel) ----
@@ -1189,6 +1255,21 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   );
   const delVoice = (id: string) => { snap(); setVoices((l) => l.filter((x) => x.id !== id)); setSel(null); setSelVoice('new'); };
   const setMove = (i: number, mv: string) => setClips((c) => c.map((x, k) => (k === i ? { ...x, move: mv } : x)));
+  const patchClip = (id: string, patch: Partial<Clip>) => setClips((c) => c.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  // put the next photo into this photo's frame (2-3 photos in one frame)
+  const joinNext = (id: string) => setClips((c) => {
+    const i = c.findIndex((x) => x.id === id), next = c[i + 1];
+    if (i < 0 || !next || next.kind !== 'image' || c[i].kind !== 'image' || (c[i].parts?.length || 0) >= 2) return c;
+    const extra = [{ url: next.url, el: next.el as HTMLImageElement, name: next.name }, ...(next.parts || [])].slice(0, 2 - (c[i].parts?.length || 0));
+    const joined = { ...c[i], parts: [...(c[i].parts || []), ...extra], duration: Math.max(c[i].duration, 4), maxDuration: Math.max(c[i].maxDuration, 10) };
+    return [...c.slice(0, i), joined, ...c.slice(i + 2)];
+  });
+  // split them back into separate photos, right after this one
+  const splitParts = (id: string) => setClips((c) => {
+    const i = c.findIndex((x) => x.id === id); if (i < 0 || !c[i].parts?.length) return c;
+    const back: Clip[] = c[i].parts!.map((x) => ({ id: uid(), kind: 'image', name: x.name, url: x.url, el: x.el, duration: 3, maxDuration: 10, move: c[i].move }));
+    return [...c.slice(0, i), { ...c[i], parts: undefined }, ...back, ...c.slice(i + 1)];
+  });
   const setAllMoves = (mv: string) => { setAllMove(mv); setClips((c) => c.map((x) => (x.kind === 'image' ? { ...x, move: mv } : x))); };
   const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d } : x)));
 
@@ -1773,7 +1854,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (s.kind === 'end') { drawEndCard(ctx, cv.width, cv.height, o); endShown = true; }
       else if (s.clip) {
         const p = local / s.duration;
-        if (s.kind === 'image') drawCam(ctx, s.clip.el, cv.width, cv.height, camAt(s.clip.move || 'auto', p, s.index, camSpeed));
+        if (s.kind === 'image') drawPhoto(ctx, s.clip, cv.width, cv.height, camAt(s.clip.move || 'auto', p, s.index, camSpeed), p, o.pal.c1);
         else drawCover(ctx, s.clip.el, cv.width, cv.height, 1, 0, 0);
       }
       ctx.restore();
@@ -2443,7 +2524,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     };
     const meta: DraftMeta = {
       v: 1,
-      clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur })))).filter((c) => c.file),
+      clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur,
+        fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: c.parts ? (await Promise.all(c.parts.map(async (x) => ({ file: await fid(x.url), name: x.name })))).filter((x) => x.file) : undefined })))).filter((c) => c.file),
       logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard, cardX: l.cardX, cardY: l.cardY })))).filter((l) => l.file),
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
@@ -2452,7 +2534,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
-    const used = [...new Set([...meta.clips, ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
+    const used = [...new Set([...meta.clips, ...meta.clips.flatMap((c) => c.parts || []), ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
     if (cleared.current) return;
     await saveDraft(draftUser, meta, used, fresh, startedGen);
     Object.keys(fresh).forEach((id) => written.current.add(id));
@@ -2488,7 +2570,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const cl: Clip[] = [];
       for (const c of m.clips || []) {
         const url = urlOf(c.file); if (!url) continue;
-        const base = { id: c.id, kind: c.kind, name: c.name, url, duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur };
+        const parts: NonNullable<Clip['parts']> = [];
+        for (const x of c.parts || []) { const pu = urlOf(x.file); if (!pu) continue; const im = new Image(); im.src = pu; try { await im.decode(); parts.push({ url: pu, el: im, name: x.name }); } catch { /* skip */ } }
+        const base = { id: c.id, kind: c.kind, name: c.name, url, duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur, fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: parts.length ? parts : undefined };
         try {
           if (c.kind === 'image') { const img = new Image(); img.src = url; await img.decode(); cl.push({ ...base, el: img }); }
           else {
@@ -2738,6 +2822,28 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       )}
       <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
       {selClip.kind === 'image' && (
+        <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
+          {(selClip.parts?.length || 0) > 0 && (<>
+            <span className={label}>{1 + selClip.parts!.length} photos in this frame</span>
+            <div className="flex gap-1.5">{[selClip.url, ...selClip.parts!.map((x) => x.url)].map((u, k) => <img key={k} src={u} alt="" className="h-10 w-14 rounded object-cover" />)}</div>
+            <div className="grid grid-cols-4 gap-1.5">{([['auto', 'Auto'], ['row', 'Side by side'], ['col', 'Top & bottom'], ['big', 'One big']] as const).map(([k, n]) => <button key={k} type="button" onClick={() => patchClip(selClip.id, { layout: k })} className={opt((selClip.layout || 'auto') === k)}>{n}</button>)}</div>
+            <div className="grid grid-cols-2 gap-1.5">{([['one', 'Slide in one by one'], ['all', 'All together']] as const).map(([k, n]) => <button key={k} type="button" onClick={() => patchClip(selClip.id, { partAnim: k })} className={opt((selClip.partAnim || 'one') === k)}>{n}</button>)}</div>
+          </>)}
+          <span className={label}>Picture size</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" onClick={() => patchClip(selClip.id, { fit: 'fill' })} className={opt((selClip.fit || 'fill') === 'fill')}>Fill the frame</button>
+            <button type="button" onClick={() => patchClip(selClip.id, { fit: 'whole' })} className={opt(selClip.fit === 'whole')}>Show the whole picture</button>
+          </div>
+          <p className="text-[11px] text-slate-500">{selClip.fit === 'whole' ? 'Nothing is cut off - good for floor plans and brochures.' : 'Fills the frame; the edges may be cut off. Use "Show the whole picture" for plans.'}</p>
+          {selClip.fit === 'whole' && <label className="block"><span className={label}>Size</span><span className="flex items-center gap-2"><input type="range" min={0.5} max={1} step={0.02} value={selClip.size ?? 0.92} onChange={(e) => patchClip(selClip.id, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" aria-label="Picture size" /><span className="w-10 text-right text-xs text-slate-600">{Math.round((selClip.size ?? 0.92) * 100)}%</span></span></label>}
+          {(selClip.fit === 'whole' || (selClip.parts?.length || 0) > 0) && <div><span className={label}>Background</span><div className="grid grid-cols-3 gap-1.5">{(((selClip.parts?.length || 0) > 0 ? [['white', 'White'], ['theme', 'Your colour'], ['blur', 'Dark']] : [['blur', 'Blurred photo'], ['white', 'White'], ['theme', 'Your colour']]) as Array<[NonNullable<Clip['fitBg']>, string]>).map(([k, n]) => <button key={k} type="button" onClick={() => patchClip(selClip.id, { fitBg: k })} className={opt((selClip.fitBg || ((selClip.parts?.length || 0) > 0 ? 'white' : 'blur')) === k)}>{n}</button>)}</div></div>}
+          <div className="flex flex-wrap gap-2 pt-1">
+            {(selClip.parts?.length || 0) < 2 && clips[selClipIdx + 1]?.kind === 'image' && <button type="button" onClick={() => { snap(); joinNext(selClip.id); }} className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100"><Plus className="h-3.5 w-3.5" /> Put the next photo in this frame</button>}
+            {(selClip.parts?.length || 0) > 0 && <button type="button" onClick={() => { snap(); splitParts(selClip.id); }} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Split them apart</button>}
+          </div>
+        </div>
+      )}
+      {selClip.kind === 'image' && !(selClip.parts?.length) && (
         <div><span className={label}>Camera move</span>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => { setMove(selClipIdx, k); setAllMove('mixed'); }} className={opt((selClip.move || 'auto') === k)}>{n}</button>)}</div>
         </div>
