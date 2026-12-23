@@ -178,7 +178,7 @@ const inkOn = (...hex: string[]) => (hex.reduce((s, h) => s + lum(h), 0) / hex.l
 const adFont = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
 
 const OFFER_STYLES: Array<[string, string]> = [
-  ['classic', 'Classic box'], ['strip', 'Full-width strip'], ['ribbon', 'Ribbon'], ['tag', 'Price tag'],
+  ['plain', 'Plain text'], ['classic', 'Classic box'], ['strip', 'Full-width strip'], ['ribbon', 'Ribbon'], ['tag', 'Price tag'],
   ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow']
 ];
 // short names for the size buttons (name, where to use it)
@@ -377,11 +377,12 @@ const layoutOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     const d = Math.min(m * 0.52, Math.max(m * 0.28, Math.hypot(widest(lines), lines.length * lh) * 1.12));
     return { lines, w: d, h: d, fs, lh };
   }
-  const fs = m * 0.05, lh = m * 0.062;
-  ctx.font = adFont(fs);
+  const plain = o.offerStyle === 'plain'; // no box: slightly bigger letters
+  const fs = m * (plain ? 0.06 : 0.05), lh = m * (plain ? 0.072 : 0.062);
+  ctx.font = adFont(fs, plain ? 900 : 800);
   const lines = wrap(ctx, text, o.offerStyle === 'strip' ? W - pad * 4 : W * 0.8, 2);
   const tw = widest(lines);
-  const extra: Record<string, number> = { ribbon: m * 0.12, tag: m * 0.15, glass: m * 0.11 };
+  const extra: Record<string, number> = { ribbon: m * 0.12, tag: m * 0.15, glass: m * 0.11, plain: m * 0.03 };
   const w = o.offerStyle === 'strip' ? W : Math.min(W - pad * 2 - (o.offerStyle === 'ribbon' ? m * 0.08 : 0), tw + (extra[o.offerStyle] ?? m * 0.08));
   const h = lines.length * lh + m * 0.04 + (o.offerStyle === 'card' ? m * 0.03 : 0) + (o.offerStyle === 'strip' ? m * 0.02 : 0);
   return { lines, w, h, fs, lh };
@@ -395,13 +396,15 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
   const { w, h, lines, fs, lh } = L;
   const ink = inkOn(c1, c2), accInk = inkOn(accent);
   const grad = () => { const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, c1); g.addColorStop(1, c2); return g; };
-  const text = (cx: number, cy: number, color: string, weight = 800) => {
+  const text = (cx: number, cy: number, color: string, weight = 800, outline = '') => {
     ctx.font = adFont(fs, weight); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+    if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = fs * 0.14; ctx.lineJoin = 'round'; }
+    const put = (t: string, px: number, py: number) => { if (outline) ctx.strokeText(t, px, py); ctx.fillText(t, px, py); };
     let left = chars < 0 ? Infinity : chars;
     lines.forEach((l, k) => {
       const ly = cy + (k - (lines.length - 1) / 2) * lh;
-      if (left >= l.length) { ctx.fillText(l, cx, ly); left -= l.length + 1; return; }
-      if (left > 0) { ctx.textAlign = 'left'; ctx.fillText(l.slice(0, left), cx - ctx.measureText(l).width / 2, ly); ctx.textAlign = 'center'; }
+      if (left >= l.length) { put(l, cx, ly); left -= l.length + 1; return; }
+      if (left > 0) { ctx.textAlign = 'left'; put(l.slice(0, left), cx - ctx.measureText(l).width / 2, ly); ctx.textAlign = 'center'; }
       left = 0;
     });
   };
@@ -411,7 +414,12 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
   ctx.save();
   if (st === 'burst') { const cx = x + w / 2, cy = y + h / 2; ctx.translate(cx, cy); ctx.rotate(-0.12); ctx.translate(-cx, -cy); }
 
-  if (st === 'strip') {
+  if (st === 'plain') {
+    // just the words: white with a soft dark edge so they read on any photo
+    ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = m * 0.02; ctx.shadowOffsetY = m * 0.004;
+    text(x + w / 2, y + h / 2, '#ffffff', 900, 'rgba(0,0,0,.55)');
+    shadow(false);
+  } else if (st === 'strip') {
     ctx.globalAlpha = 0.94; ctx.fillStyle = grad(); ctx.fillRect(x, y, w, h);
     ctx.globalAlpha = 1; ctx.fillStyle = accent;
     ctx.fillRect(x, y, w, m * 0.008); ctx.fillRect(x, y + h - m * 0.008, w, m * 0.008);
@@ -2002,26 +2010,35 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               </label>
               {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
             </div>
-            <label className="block"><span className={label}>Offer text</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
+            <label className="block"><span className={label}>Main text (an offer, price or any message)</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
             {moreOffers.map((v, i) => (
               <div key={i} className="flex items-center gap-2">
-                <input value={v} onChange={(e) => setMoreOffers((l) => l.map((x, k) => (k === i ? e.target.value : x)))} maxLength={80} className={input} placeholder={['2 BHK from ₹65 Lakh', '3 BHK from ₹95 Lakh', 'Zero stamp duty this month', 'Easy EMI from ₹35,000'][i] || 'Another offer'} aria-label={`Offer ${i + 2}`} />
-                <button type="button" onClick={() => setMoreOffers((l) => l.filter((_, k) => k !== i))} title="Remove this offer" aria-label={`Remove offer ${i + 2}`} className="shrink-0 rounded p-1.5 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+                <input value={v} onChange={(e) => setMoreOffers((l) => l.map((x, k) => (k === i ? e.target.value : x)))} maxLength={80} className={input} placeholder={['2 BHK from ₹65 Lakh', '3 BHK from ₹95 Lakh', 'Zero stamp duty this month', 'Easy EMI from ₹35,000'][i] || 'Another line'} aria-label={`Text line ${i + 2}`} />
+                <button type="button" onClick={() => setMoreOffers((l) => l.filter((_, k) => k !== i))} title="Remove this line" aria-label={`Remove line ${i + 2}`} className="shrink-0 rounded p-1.5 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
               </div>
             ))}
-            {moreOffers.length < 4 && <button type="button" onClick={() => setMoreOffers((l) => [...l, ''])} className="text-xs font-bold text-teal-700 hover:underline">+ Add another offer {moreOffers.length === 0 ? '(e.g. different prices)' : ''}</button>}
+            {moreOffers.length < 4 && <button type="button" onClick={() => setMoreOffers((l) => [...l, ''])} className="text-xs font-bold text-teal-700 hover:underline">+ Add another line {moreOffers.length === 0 ? '(e.g. different prices)' : ''}</button>}
+            {offer.trim() && (
+              <div><span className={label}>Background</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button type="button" onClick={() => setOfferStyle('plain')} className={opt(offerStyle === 'plain')}>Plain text</button>
+                  <button type="button" onClick={() => { if (offerStyle === 'plain') setOfferStyle('classic'); setOpenSec('design'); }} className={opt(offerStyle !== 'plain')}>With a design{offerStyle !== 'plain' ? ` · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[1])[1]}` : ''}</button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">{offerStyle === 'plain' ? 'Only the words, no box behind them. Animations in "Text animation & effects" still work.' : 'Pick the design and colours in "Colours & design".'}</p>
+              </div>
+            )}
             {moreOffers.some((x) => x.trim()) && (
               <div className="grid grid-cols-2 gap-1.5">
-                {([['turns', 'One after another'], ['together', 'All together']] as const).map(([k, n]) => <button key={k} type="button" onClick={() => setOfferShow(k)} title={k === 'turns' ? 'Each offer takes its turn in the same place' : 'All offers on screen, stacked'} className={opt(offerShow === k)}>{n}</button>)}
+                {([['turns', 'One after another'], ['together', 'All together']] as const).map(([k, n]) => <button key={k} type="button" onClick={() => setOfferShow(k)} title={k === 'turns' ? 'Each line takes its turn in the same place' : 'All lines on screen, stacked'} className={opt(offerShow === k)}>{n}</button>)}
               </div>
             )}
             <div className="grid grid-cols-3 gap-2">
-              {([['top', 'Offer at top'], ['bottom', 'Offer at bottom'], ['free', 'Free – drag it']] as const).map(([p, n]) => <button key={p} type="button" onClick={() => setOfferPos(p)} title={p === 'free' ? 'Drag the offer anywhere on the picture' : undefined} className={opt(offerPos === p)}>{n}</button>)}
+              {([['top', 'Text at top'], ['bottom', 'Text at bottom'], ['free', 'Free – drag it']] as const).map(([p, n]) => <button key={p} type="button" onClick={() => setOfferPos(p)} title={p === 'free' ? 'Drag the text anywhere on the picture' : undefined} className={opt(offerPos === p)}>{n}</button>)}
             </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
           </Section>
 
-          <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]} banner`} {...sec('design')}>
+          <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]}${offerStyle === 'plain' ? '' : ' banner'}`} {...sec('design')}>
             <p className="text-xs text-slate-500">Pick a colour or a designer palette. It colours the offer banner, phone bar and end card.</p>
             <div>
               <span className={label}>Colours</span>
@@ -2074,7 +2091,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             </div>
           </Section>
 
-          <Section title="Offer animation &amp; effects" summary={[FX_IN, FX_LOOP, FX_OUT].map((list, i) => (list.find(([k]) => k === [offerIn, offerLoop, offerOut][i]) || list[0])[1]).join(' · ')} {...sec('fx')}>
+          <Section title="Text animation &amp; effects" summary={[FX_IN, FX_LOOP, FX_OUT].map((list, i) => (list.find(([k]) => k === [offerIn, offerLoop, offerOut][i]) || list[0])[1]).join(' · ')} {...sec('fx')}>
             <p className="text-xs text-slate-500">How the offer comes in, moves while on screen and goes out. Press Preview to watch it.</p>
             {([['Comes in with', FX_IN, offerIn, setOfferIn], ['While on screen', FX_LOOP, offerLoop, setOfferLoop], ['Goes out with', FX_OUT, offerOut, setOfferOut]] as const).map(([name, list, value, set]) => (
               <div key={name}>
@@ -2479,7 +2496,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     onNew?.();
   };
   const newBtn = (cls: string) => <button type="button" onClick={newVideo} disabled={exporting || recording} title="Start a new video (clears this one)" aria-label="New video" className={`inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 ${cls}`}><FilePlus2 className="h-4 w-4" /><span className={cls.includes('icon') ? 'sr-only' : ''}>New video</span></button>;
-  const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video', director: 'Create With AI Director' };
+  const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Text animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video', director: 'Create With AI Director' };
   const goTo = (t: number) => setHead(Math.max(0, Math.min(total, t)));
   onPlayTick.current = (t) => {
     const el = tlRef.current;
