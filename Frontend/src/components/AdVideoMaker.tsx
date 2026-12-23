@@ -966,7 +966,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [refs, setRefs] = useState<RefVideo[] | null>(null); // reference library (null = loading)
   const [refId, setRefId] = useState(''); // the reference the AI Director copies ('' = none)
   const [refWatch, setRefWatch] = useState(''); // the reference playing in its card
-  const [refForm, setRefForm] = useState<{ title: string; notes: string; file: File | null }>({ title: '', notes: '', file: null });
+  const [refForm, setRefForm] = useState<{ title: string; notes: string; file: File | null; music: boolean }>({ title: '', notes: '', file: null, music: false });
   const [refBusy, setRefBusy] = useState('');
   const [refPct, setRefPct] = useState(0); // making a big reference video smaller (%)
   const [logoFinds, setLogoFinds] = useState<LogoFind[] | null>(null); // null = not searched yet
@@ -2872,7 +2872,27 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const r = await fetch(`${API_BASE}/admin/ad-references`, { method: 'POST', headers: authHeader(), body: fd });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.reference) throw new Error(d.error || 'Could not upload the video. Please try again.');
-      setRefs((l) => [d.reference, ...(l || [])]); setRefForm({ title: '', notes: '', file: null });
+      setRefs((l) => [d.reference, ...(l || [])]);
+      // also put its sound in the music library (when asked)
+      if (refForm.music) {
+        setRefBusy('music');
+        const name = (refForm.title.trim() || picked.name.replace(/\.[^.]+$/, '')).slice(0, 70);
+        try {
+          const buf = await ac().decodeAudioData(await f.arrayBuffer());
+          const ch = buf.getChannelData(0); let peak = 0; for (let i = 0; i < ch.length; i += 50) peak = Math.max(peak, Math.abs(ch[i]));
+          if (peak < 0.01) throw new Error('silent');
+          const wav = toWav(buf, Math.min(buf.duration, 150));
+          const md = new FormData(); md.append('file', new File([wav], `${name}.wav`, { type: 'audio/wav' })); md.append('title', `${name} (music)`); md.append('mood', 'From reference');
+          const mr = await fetch(`${API_BASE}/admin/ad-music`, { method: 'POST', headers: authHeader(), body: md });
+          const mdj = await mr.json().catch(() => ({}));
+          if (!mr.ok || !mdj.track) throw new Error(mdj.error || 'upload');
+          setUploaded((u) => [mdj.track, ...u]);
+          setMsg(`Added "${name}" to the reference library, and its sound to the Music library as "${name} (music)".`);
+        } catch (e) {
+          setMsg(`Added "${name}" to the reference library. ${e instanceof Error && e.message === 'silent' ? 'This video has no sound, so nothing was added to the Music library.' : e instanceof Error && /MB|Use an/.test(e.message) ? e.message : 'Could not take the sound out of this video for the Music library.'}`);
+        }
+      }
+      setRefForm({ title: '', notes: '', file: null, music: false });
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not upload the video.'); }
     finally { setRefBusy(''); }
   };
@@ -2888,7 +2908,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   };
   const refLibrary = (isAdmin || (refs && refs.length > 0)) && (
     <div id="ad-ref-library" className="scroll-mt-20 space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
-      <div className="flex items-center gap-2"><span className={label}>Reference video (style to copy)</span>
+      <div className="flex items-center gap-2"><span className={label}>AD Reference Library</span>
         {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
       <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, camera moves, text, colours, music mood) with your own photos and details.</p>
       {refs === null ? <p className="text-xs text-slate-500">Loading reference videos…</p> : refs.length === 0 ? <p className="text-xs text-slate-500">No reference videos yet. Add one below; builders will see it here.</p> : (
@@ -2916,9 +2936,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           <input value={refForm.notes} onChange={(e) => setRefForm((f) => ({ ...f, notes: e.target.value.slice(0, 400) }))} placeholder="Style notes for the AI (optional), e.g. quick cuts, gold text, calm music" aria-label="Reference style notes" className="w-full rounded border border-slate-300 px-2 py-1 text-sm" />
           <div className="flex flex-wrap items-center gap-2">
             <input type="file" accept="video/mp4,video/webm,video/quicktime" aria-label="Reference video file" onChange={(e) => setRefForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} className="min-w-0 flex-1 text-xs" />
-            <button type="button" onClick={uploadRef} disabled={!refForm.file || refBusy === 'upload' || refBusy === 'compress'} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Upload className="h-3.5 w-3.5" /> {refBusy === 'compress' ? `Making it smaller… ${refPct}%` : refBusy === 'upload' ? 'Uploading…' : 'Add to library'}</button>
+            <button type="button" onClick={uploadRef} disabled={!refForm.file || refBusy === 'upload' || refBusy === 'compress' || refBusy === 'music'} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Upload className="h-3.5 w-3.5" /> {refBusy === 'compress' ? `Making it smaller… ${refPct}%` : refBusy === 'upload' ? 'Uploading…' : refBusy === 'music' ? 'Adding the music…' : 'Add to library'}</button>
           </div>
           <p className="text-[11px] text-slate-500">MP4, WebM or MOV, up to 500 MB. Videos over 20 MB are made smaller on this computer before uploading (keep this tab open; it takes about as long as the video).</p>
+          <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={refForm.music} onChange={(e) => setRefForm((f) => ({ ...f, music: e.target.checked }))} className="mt-0.5 accent-indigo-600" aria-label="Also add its sound to the Music library" /> <span>Also add its sound to the Music library (up to 2.5 min). Use this only when the sound is music without talking, and you may use that music.</span></label>
           {refForm.file && <p className="text-[11px] text-slate-600">Chosen: {(refForm.file.size / 1024 / 1024).toFixed(1)} MB{refForm.file.size > 20 * 1024 * 1024 ? ' - will be made smaller first' : ''}</p>}
         </div>
       )}
@@ -3062,7 +3083,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <h1 className="flex shrink-0 items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
         <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Kept on your device, even if you leave this page, until you press New video.</p>
         <button type="button" onClick={() => setDirOpen((o) => !o)} className="mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white shadow hover:from-fuchsia-700 hover:to-indigo-700 lg:ml-auto lg:mt-0"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
-        {(isAdmin || (refs && refs.length > 0)) && <button type="button" onClick={() => { setDirOpen(true); setTimeout(() => document.getElementById('ad-ref-library')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} className="ml-2 mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50 lg:mt-0"><Film className="h-4 w-4" /> Reference library{refs?.length ? ` (${refs.length})` : ''}</button>}
+        {(isAdmin || (refs && refs.length > 0)) && <button type="button" onClick={() => { setDirOpen(true); setTimeout(() => document.getElementById('ad-ref-library')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} className="ml-2 mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50 lg:mt-0"><Film className="h-4 w-4" /> AD Reference Library{refs?.length ? ` (${refs.length})` : ''}</button>}
         {newBtn('ml-2 mt-2 px-3 py-2 text-sm lg:mt-0')}
       </div>
       {dirOpen && (
