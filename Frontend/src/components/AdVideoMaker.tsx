@@ -105,7 +105,7 @@ const grabFrames = async (f: File) => {
 type DraftMeta = {
   v: 1;
   clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number }>;
-  logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean }>;
+  logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }>;
   voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
   finds: Array<{ key: string; kind: LogoKind; label: string; file: string }> | null;
   result: { file: string; ext: string; size: number } | null;
@@ -323,9 +323,9 @@ const drawCam = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVideo
 // it can sit anywhere (drag it on the preview) and keeps its place in any size.
 type LogoKind = 'company' | 'project';
 // from / till: when the logo shows (seconds; till 0 or unset = till the end)
-type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean }; // onCard false = not on the contact card
+type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }; // onCard false = not on the contact card; cardX/Y: moved there (centre, 0-1)
 const logoShownAt = (l: LogoItem, t: number) => t >= (l.from || 0) && (!l.till || t < (l.from || 0) + l.till);
-type Overlay = { title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
+type Overlay = { cardText?: string; title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
   offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number; offerOnCard?: boolean;
   // more offers (e.g. different prices): shown one after another in the same place, or all together stacked
@@ -660,24 +660,27 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
   }
   const L = layoutOffer(ctx, W, H, o);
   const burst = L && o.offerStyle === 'burst';
-  // project name (large) and "by company" (small) above the phone bar
-  if (o.title.trim() || o.company.trim()) {
+  // project name (large) and "by company" (small) above the phone bar - each only
+  // when there is no logo for it (the logo shows the name instead)
+  const nameT = o.logos.some((l) => l.kind === 'project') ? '' : o.title.trim();
+  const nameC = o.logos.some((l) => l.kind === 'company') ? '' : o.company.trim();
+  if (nameT || nameC) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.font = font(m * 0.06);
     // a star burst at the bottom sits to the right of the name
     const maxW = W - pad * 2 - (burst && o.offerPos === 'bottom' ? L.w + pad : 0);
-    const lines = o.title.trim() ? wrap(ctx, o.title.trim(), maxW, 2) : [];
+    const lines = nameT ? wrap(ctx, nameT, maxW, 2) : [];
     const lh = m * 0.07;
-    const companyH = o.company.trim() ? m * 0.05 : 0;
+    const companyH = nameC ? m * 0.05 : 0;
     let y = bottom - pad - companyH - Math.max(0, lines.length - 1) * lh;
     if (o.offerPos === 'bottom' && L && !burst) y -= L.h + pad * 0.9;
     ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = m * 0.02;
     ctx.fillStyle = '#fff';
     lines.forEach((l, k) => ctx.fillText(l, pad, y + k * lh));
-    if (o.company.trim()) {
+    if (nameC) {
       ctx.font = font(m * 0.036, 700);
       const cy = lines.length ? y + (lines.length - 1) * lh + companyH : y;
-      ctx.fillText(`by ${o.company.trim()}`.slice(0, 70), pad, cy);
+      ctx.fillText(`by ${nameC}`.slice(0, 70), pad, cy);
     }
     ctx.shadowBlur = 0;
   }
@@ -687,6 +690,23 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
   o.logos.filter((l) => still || logoShownAt(l, t)).forEach((l) => drawLogo(ctx, l, W, H));
 };
 
+// Where the logos sit on the contact card (centre, in pixels): stacked at the
+// top unless the builder dragged them somewhere else. y = where the text starts.
+const endCardPlan = (W: number, H: number, o: Overlay) => {
+  const m = Math.min(W, H);
+  const company = o.logos.find((l) => l.kind === 'company' && l.onCard !== false);
+  const project = o.logos.find((l) => l.kind === 'project' && l.onCard !== false);
+  const sC = project ? 0.16 : 0.24, sP = 0.22;
+  const hOf = (img: HTMLImageElement, size: number) => logoBox({ img, size, x: 0, y: 0 }, W, H).h;
+  const freeC = !!company && company.cardX !== undefined, freeP = !!project && project.cardX !== undefined;
+  const spots: Array<{ kind: LogoKind; img: HTMLImageElement; size: number; x: number; y: number }> = [];
+  let y = H * (project && company && !freeC && !freeP ? 0.2 : 0.28);
+  if (company && !freeC) { spots.push({ kind: 'company', img: company.img, size: sC, x: W / 2, y }); y += hOf(company.img, sC) / 2 + m * 0.08; }
+  if (project && !freeP) { y += hOf(project.img, sP) / 2; spots.push({ kind: 'project', img: project.img, size: sP, x: W / 2, y }); y += hOf(project.img, sP) / 2 + m * 0.08; }
+  if (company && freeC) spots.push({ kind: 'company', img: company.img, size: sC, x: (company.cardX ?? 0.5) * W, y: (company.cardY ?? 0.2) * H });
+  if (project && freeP) spots.push({ kind: 'project', img: project.img, size: sP, x: (project.cardX ?? 0.5) * W, y: (project.cardY ?? 0.3) * H });
+  return { spots, y, hasCompany: !!company, hasProject: !!project };
+};
 const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay) => {
   const { c1, c2, accent } = o.pal;
   const m = Math.min(W, H);
@@ -695,20 +715,19 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const font = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = ink;
-  const company = o.logos.find((l) => l.kind === 'company' && l.onCard !== false);
-  const project = o.logos.find((l) => l.kind === 'project' && l.onCard !== false);
-  const boxed = (img: HTMLImageElement, size: number, cy: number) => {
-    const b = logoBox({ img, size, x: 0.5, y: cy / H }, W, H);
+  const plan = endCardPlan(W, H, o);
+  const company = plan.hasCompany, project = plan.hasProject;
+  const boxed = (img: HTMLImageElement, size: number, cy: number, cx = W / 2) => {
+    const b = logoBox({ img, size, x: cx / W, y: cy / H }, W, H);
     roundRect(ctx, b.x - m * 0.02, b.y - m * 0.02, b.w + m * 0.04, b.h + m * 0.04, m * 0.03);
     ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
     ctx.drawImage(img, b.x, b.y, b.w, b.h);
     ctx.fillStyle = ink;
     return b.h;
   };
-  let y = H * (project && company ? 0.2 : 0.28);
-  if (company) y += boxed(company.img, project ? 0.16 : 0.24, y) / 2 + m * 0.08;
-  if (project) { y += logoBox({ img: project.img, size: 0.22, x: 0, y: 0 }, W, H).h / 2; y += boxed(project.img, 0.22, y) / 2 + m * 0.08; }
-  else if (o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
+  plan.spots.forEach((sp) => boxed(sp.img, sp.size, sp.y, sp.x));
+  let y = plan.y;
+  if (!project && o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
   if (!company && o.company.trim()) { ctx.font = font(m * 0.042, 600); ctx.fillText(`by ${o.company.trim()}`.slice(0, 60), W / 2, y); y += m * 0.08; }
   if (o.offerOnCard !== false && o.offer.trim()) { ctx.font = font(m * 0.05, 700); wrap(ctx, o.offer.trim(), W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.065; }); }
   if (o.phone.trim()) {
@@ -718,7 +737,11 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     const bw = ctx.measureText(text).width + m * 0.1, bh = m * 0.12;
     roundRect(ctx, (W - bw) / 2, y - bh / 2, bw, bh, bh / 2); ctx.fillStyle = accent; ctx.fill();
     ctx.fillStyle = inkOn(accent); ctx.fillText(text, W / 2, y);
+    y += bh / 2 + m * 0.07;
   }
+  // the builder's own words on the card (e.g. site visit timings)
+  const extra = (o.cardText || '').trim();
+  if (extra) { ctx.fillStyle = ink; ctx.font = font(m * 0.044, 700); wrap(ctx, extra, W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.058; }); }
 };
 
 // Small picture of one offer-banner design, drawn with the real drawing code
@@ -814,7 +837,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const deskPanelRef = useRef<HTMLDivElement>(null);
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
-  const dragRef = useRef<{ kind: LogoKind | 'offer'; dx: number; dy: number } | null>(null);
+  const dragRef = useRef<{ kind: LogoKind | 'offer'; dx: number; dy: number; card?: boolean } | null>(null);
   const [hoverLogo, setHoverLogo] = useState(false);
   const [offerPos, setOfferPos] = useState<OfferPos>('top');
   const [offerXY, setOfferXY] = useState({ x: 0.5, y: 0.5 });
@@ -823,7 +846,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [offerOut, setOfferOut] = useState('none');
   const [offerFrom, setOfferFrom] = useState(0);
   const [offerTill, setOfferTill] = useState(0);
-  const [offerOnCard, setOfferOnCard] = useState(true); // the offer is also on the contact card at the end
+  const [offerOnCard, setOfferOnCard] = useState(true);
+  const [cardText, setCardText] = useState(''); // builder's own words on the contact card // the offer is also on the contact card at the end
   const [endCard, setEndCard] = useState(true);
   const [endDur, setEndDur] = useState(3);
 
@@ -925,7 +949,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
+  const overlay: Overlay = { cardText, title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -1199,9 +1223,18 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const grow = Math.min(W, H) * 0.02;
     return x >= r.x - grow && x <= r.x + r.L.w + grow && y >= r.y - grow && y <= r.y + r.L.h + grow ? r : null;
   };
+  // on the contact card (playhead there): its logos are dragged instead
+  const onCardNow = () => { const sg = segsRef.current.find((g) => g.kind === 'end'); return !!sg && headRef.current >= sg.start + XFADE * 0.5; };
+  const cardLogoAt = (x: number, y: number) => [...endCardPlan(W, H, overlay).spots].reverse().find((sp) => { const b = logoBox({ img: sp.img, size: sp.size, x: sp.x / W, y: sp.y / H }, W, H); const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g; });
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (playing || exporting) return;
-    const p = canvasPoint(e); const l = logoAt(p.x, p.y);
+    const p = canvasPoint(e);
+    if (onCardNow()) {
+      const sp = cardLogoAt(p.x, p.y); if (!sp) return;
+      dragRef.current = { kind: sp.kind, dx: p.x - sp.x, dy: p.y - sp.y, card: true };
+      e.currentTarget.setPointerCapture(e.pointerId); return;
+    }
+    const l = logoAt(p.x, p.y);
     if (l) dragRef.current = { kind: l.kind, dx: p.x - l.x * W, dy: p.y - l.y * H };
     else {
       const r = offerBoxAt(p.x, p.y);
@@ -1215,9 +1248,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = canvasPoint(e);
     const d = dragRef.current;
-    if (d && d.kind === 'offer') setOfferXY({ x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
+    if (d?.card && d.kind !== 'offer') { const k = d.kind; setLogos((list) => list.map((l) => (l.kind === k ? { ...l, cardX: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), cardY: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) } : l))); }
+    else if (d && d.kind === 'offer') setOfferXY({ x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
     else if (d) updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H });
-    else setHoverLogo(!playing && !exporting && Boolean(logoAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
+    else setHoverLogo(!playing && !exporting && Boolean(onCardNow() ? cardLogoAt(p.x, p.y) : logoAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
   };
   const onPointerUp = () => { dragRef.current = null; };
 
@@ -2000,7 +2034,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <ImagePlus className="h-3.5 w-3.5" /> {logoOf('project') ? 'Change project logo' : 'Have a project logo? Add it'}
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile('project', e.target.files?.[0]); e.target.value = ''; }} />
               </label>
-              {logoOf('project') && title.trim() && <button type="button" onClick={() => setTitle('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
+              <span className="text-[11px] text-slate-500">{logoOf('project') ? 'The logo is shown, so the name is not written on the video.' : title.trim() ? 'No project logo, so the name is written on the video.' : ''}</span>
             </div>
             <label className="block"><span className={label}>Company name</span><input value={company} onChange={(e) => setCompany(e.target.value)} maxLength={60} className={input} placeholder="APR Praveen's Group" /></label>
             <div className="-mt-1 flex flex-wrap items-center gap-2 text-xs">
@@ -2008,7 +2042,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <ImagePlus className="h-3.5 w-3.5" /> {logoOf('company') ? 'Change company logo' : 'Have a company logo? Add it'}
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile('company', e.target.files?.[0]); e.target.value = ''; }} />
               </label>
-              {logoOf('company') && company.trim() && <button type="button" onClick={() => setCompany('')} className="font-semibold text-slate-600 underline">Show only the logo (clear the name)</button>}
+              <span className="text-[11px] text-slate-500">{logoOf('company') ? 'The logo is shown, so the name is not written on the video.' : company.trim() ? 'No company logo, so "by ' + company.trim().slice(0, 30) + '" is written on the video.' : ''}</span>
             </div>
             <label className="block"><span className={label}>Main text (an offer, price or any message)</span><input value={offer} onChange={(e) => setOffer(e.target.value)} maxLength={80} className={input} placeholder="New Year Offer: Free car parking + ₹2 lakh off" /></label>
             {moreOffers.map((v, i) => (
@@ -2036,6 +2070,14 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               {([['top', 'Text at top'], ['bottom', 'Text at bottom'], ['free', 'Free – drag it']] as const).map(([p, n]) => <button key={p} type="button" onClick={() => setOfferPos(p)} title={p === 'free' ? 'Drag the text anywhere on the picture' : undefined} className={opt(offerPos === p)}>{n}</button>)}
             </div>
             <label className="block"><span className={label}>Phone number</span><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={20} className={input} placeholder="98765 43210" /></label>
+            {endCard && (
+              <div className="space-y-1.5 rounded-lg border border-teal-100 bg-teal-50/40 p-2.5">
+                <label className="block"><span className={label}>Extra text on the contact card (optional)</span><textarea value={cardText} onChange={(e) => setCardText(e.target.value.slice(0, 120))} rows={2} className={input} placeholder="Site visit open daily, 10 AM - 6 PM" aria-label="Extra text on the contact card" /></label>
+                <p className="text-[11px] text-slate-500">{logos.some((l) => l.onCard !== false) ? 'To move the logos on the contact card: put the playhead on the contact card, then drag them on the picture.' : 'Shown under the phone number on the contact card at the end.'}</p>
+                {logos.some((l) => l.cardX !== undefined) && <button type="button" onClick={() => setLogos((list) => list.map((l) => ({ ...l, cardX: undefined, cardY: undefined })))} className="text-xs font-semibold text-teal-700 underline">Put the logos back in their places on the contact card</button>}
+                {segs.some((g) => g.kind === 'end') && <button type="button" onClick={() => { const sg = segs.find((g) => g.kind === 'end'); if (sg) goTo(Math.min(total, sg.start + Math.min(1, sg.duration / 2))); }} className="ml-3 text-xs font-semibold text-teal-700 underline">Show the contact card</button>}
+              </div>
+            )}
           </Section>
 
           <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]}${offerStyle === 'plain' ? '' : ' banner'}`} {...sec('design')}>
@@ -2402,11 +2444,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const meta: DraftMeta = {
       v: 1,
       clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur })))).filter((c) => c.file),
-      logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard })))).filter((l) => l.file),
+      logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard, cardX: l.cardX, cardY: l.cardY })))).filter((l) => l.file),
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -2426,7 +2468,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
     duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -2460,7 +2502,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       for (const l of m.logos || []) {
         const url = urlOf(l.file); if (!url) continue;
         const img = new Image(); img.src = url;
-        try { await img.decode(); lg.push({ kind: l.kind, url, img, x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard }); } catch { /* skip */ }
+        try { await img.decode(); lg.push({ kind: l.kind, url, img, x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard, cardX: l.cardX, cardY: l.cardY }); } catch { /* skip */ }
       }
       const vs: VoiceClip[] = [];
       for (const v of m.voices || []) {
@@ -2476,7 +2518,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed);
       put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
-      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
+      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
       put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol); put(setRefId, st.refId);
