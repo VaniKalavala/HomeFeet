@@ -2,9 +2,10 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
+import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
 
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string;
   trimStart?: number; srcDur?: number; thumb?: string }; // video: skip the first trimStart seconds of a srcDur-long file
@@ -77,6 +78,16 @@ const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
   return d.toDataURL('image/jpeg', 0.8);
 };
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
+// What is kept on the device (lib/adDraft): file = id of a saved Blob; s = the settings and texts
+type DraftMeta = {
+  v: 1;
+  clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number }>;
+  logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number }>;
+  voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
+  finds: Array<{ key: string; kind: LogoKind; label: string; file: string }> | null;
+  result: { file: string; ext: string; size: number } | null;
+  s: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+};
 type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; companyLogo?: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
 // where a saved project file can be shown (uploads live on the API server)
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
@@ -746,7 +757,7 @@ const Section: React.FC<{ id?: string; title: React.ReactNode; summary?: string;
   );
 };
 
-const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
+const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isAdmin = false, onNew }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // opening the tab scrolls the tool up to just under the site header
   const rootRef = useRef<HTMLDivElement>(null);
@@ -834,6 +845,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [dirStep, setDirStep] = useState(0);
   const [dirReview, setDirReview] = useState(true); // true: stop before the voice-over so the builder can check the script
+  const [restored, setRestored] = useState(false); // the saved video (if any) has been put back
   const [dirPending, setDirPending] = useState<{ sceneMode: boolean; done: string } | null>(null); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
@@ -1381,14 +1393,14 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   // the project this video is for: the one named like the project name on the video, or the only one
   const projAuto = useRef(false);
   useEffect(() => {
-    if (!projects?.length || projId || projAuto.current) return;
+    if (!restored || !projects?.length || projId || projAuto.current) return;
     const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
     const t = norm(title);
     const hit = (t && projects.find((p) => norm(p.name) === t)) || (projects.length === 1 ? projects[0] : null);
     if (!hit) return;
     projAuto.current = true;
     if (clips.length) setProjId(hit.id); else chooseProject(hit.id);
-  }, [projects, title]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projects, title, restored]); // eslint-disable-line react-hooks/exhaustive-deps
   const chooseProject = (id: string) => {
     setProjId(id);
     const p = projects?.find((x) => x.id === id);
@@ -2291,6 +2303,123 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, after); e.target.value = ''; }} />
     </label>
   );
+  // ---- keep this video on the device until the builder presses "New video" ----
+  const draftUser = localStorage.getItem('userId') || localStorage.getItem('phone') || 'me';
+  const fileIds = useRef(new Map<string, string>()); // object URL -> saved file id
+  const written = useRef(new Set<string>()); // file ids already in IndexedDB
+  const saveTimer = useRef(0);
+  const saving = useRef<Promise<void> | null>(null);
+  const saveAgain = useRef(false);
+  const cleared = useRef(false);
+  const draftNow = useRef<() => Promise<void>>(async () => {});
+  draftNow.current = async () => {
+    const startedGen = draftGen();
+    const fresh: Record<string, Blob> = {};
+    const fid = async (url: string) => {
+      const known = fileIds.current.get(url);
+      if (known && written.current.has(known)) return known;
+      try {
+        const b = await (await fetch(url)).blob();
+        const id = known || uid(); fileIds.current.set(url, id); fresh[id] = b; return id;
+      } catch { return ''; }
+    };
+    const meta: DraftMeta = {
+      v: 1,
+      clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur })))).filter((c) => c.file),
+      logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till })))).filter((l) => l.file),
+      voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
+      finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
+      result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, endCard, endDur,
+        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol },
+    };
+    if (meta.result && !meta.result.file) meta.result = null;
+    const used = [...new Set([...meta.clips, ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
+    if (cleared.current) return;
+    await saveDraft(draftUser, meta, used, fresh, startedGen);
+    Object.keys(fresh).forEach((id) => written.current.add(id));
+  };
+  const flushDraft = () => {
+    if (cleared.current) return;
+    if (saving.current) { saveAgain.current = true; return; }
+    saving.current = draftNow.current()
+      .catch((e) => { if (/quota/i.test(String(e))) setMsg('Not enough space on this device to keep this video. Download it before you leave this page.'); })
+      .finally(() => { saving.current = null; if (saveAgain.current) { saveAgain.current = false; flushDraft(); } });
+  };
+  useEffect(() => {
+    if (!restored || recording || exporting || cleared.current) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, endCard, endDur,
+    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // put the saved video back when the editor opens
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      let d: { meta: DraftMeta; files: Record<string, Blob> } | null = null;
+      try { d = await loadDraft<DraftMeta>(draftUser); } catch { /* no IndexedDB (private window): start empty */ }
+      if (!live) return;
+      if (!d || d.meta?.v !== 1) { setRestored(true); return; }
+      const files = d.files, m = d.meta, urls: Record<string, string> = {};
+      const urlOf = (f: string) => {
+        if (!files[f]) return '';
+        if (!urls[f]) { urls[f] = URL.createObjectURL(files[f]); fileIds.current.set(urls[f], f); written.current.add(f); }
+        return urls[f];
+      };
+      const cl: Clip[] = [];
+      for (const c of m.clips || []) {
+        const url = urlOf(c.file); if (!url) continue;
+        const base = { id: c.id, kind: c.kind, name: c.name, url, duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur };
+        try {
+          if (c.kind === 'image') { const img = new Image(); img.src = url; await img.decode(); cl.push({ ...base, el: img }); }
+          else {
+            const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+            await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('bad video')); });
+            cl.push({ ...base, el: v, thumb: thumbOf(v) });
+          }
+        } catch { /* skip a file the browser can no longer open */ }
+      }
+      const lg: LogoItem[] = [];
+      for (const l of m.logos || []) {
+        const url = urlOf(l.file); if (!url) continue;
+        const img = new Image(); img.src = url;
+        try { await img.decode(); lg.push({ kind: l.kind, url, img, x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till }); } catch { /* skip */ }
+      }
+      const vs: VoiceClip[] = [];
+      for (const v of m.voices || []) {
+        const url = urlOf(v.file); if (!url) continue;
+        try { const buf = await ac().decodeAudioData(await files[v.file].arrayBuffer()); vs.push({ id: v.id, buf, url, start: v.start, vol: v.vol, label: v.label, wave: waveOf(buf), bg: v.bg }); } catch { /* skip */ }
+      }
+      const finds = m.finds ? m.finds.filter((f) => files[f.file]).map((f) => ({ key: f.key, kind: f.kind, label: f.label, url: urlOf(f.file), blob: files[f.file] })) : null;
+      const res = m.result && files[m.result.file] ? { url: urlOf(m.result.file), ext: m.result.ext, size: m.result.size } : null;
+      if (!live) return;
+      const st = m.s || {};
+      const put = <T,>(set: (v: T) => void, v: T | undefined) => { if (v !== undefined) set(v); };
+      setClips(cl); setLogos(lg); setVoices(vs); setLogoFinds(finds); setResult(res);
+      put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
+      put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed);
+      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
+      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
+      put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
+      put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
+      put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol);
+      setRestored(true);
+      if (cl.length || lg.length || vs.length || res) setMsg('Your last video is back as you left it. Press "New video" to start a new one.');
+    })();
+    return () => { live = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasWork = !!(clips.length || logos.length || voices.length || result || script.trim() || logoFinds?.length);
+  const newVideo = async () => {
+    if (hasWork && !window.confirm('Start a new video? This video, its logos, script and voice-over will be removed from this device. Download the video first if you need it.')) return;
+    cleared.current = true;
+    clearTimeout(saveTimer.current); saveTimer.current = 0;
+    try { await saving.current; } catch { /* ignore */ }
+    await clearDraft(draftUser).catch(() => {});
+    stopRef.current?.();
+    onNew?.();
+  };
+  const newBtn = (cls: string) => <button type="button" onClick={newVideo} disabled={exporting || recording} title="Start a new video (clears this one)" aria-label="New video" className={`inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 ${cls}`}><FilePlus2 className="h-4 w-4" /><span className={cls.includes('icon') ? 'sr-only' : ''}>New video</span></button>;
   const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Offer animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video', director: 'Create With AI Director' };
   const goTo = (t: number) => setHead(Math.max(0, Math.min(total, t)));
   onPlayTick.current = (t) => {
@@ -2586,7 +2715,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       {/* top bar */}
       <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
         <Film className="h-5 w-5 shrink-0 text-teal-600" /><span className="hidden font-black text-slate-900 min-[440px]:inline">AD Video Maker</span>
-        <button type="button" onClick={() => setSheet('director')} disabled={busy} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
+        <button type="button" onClick={() => setSheet('director')} disabled={busy} aria-label="Create With AI Director" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Wand2 className="h-4 w-4" /> <span className="hidden min-[440px]:inline">Create With </span>AI Director</button>
+        {newBtn('icon px-2 py-1.5 text-xs')}
         <button type="button" onClick={() => { run(true); setSheet('export'); }} disabled={busy || !segs.length} className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-lg bg-gradient-to-br from-teal-600 to-cyan-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"><Download className="h-4 w-4" /> Make video</button>
       </div>
       {/* preview */}
@@ -2629,8 +2759,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       {/* title with the intro beside it */}
       <div className="lg:flex lg:items-baseline lg:gap-4">
         <h1 className="flex shrink-0 items-center gap-2 text-2xl font-black text-slate-950"><Film className="h-6 w-6 text-teal-600" /> AD Video Maker</h1>
-        <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Stays on your device until you download it.</p>
+        <p className="text-sm text-slate-500">Ad video from your photos and clips with your logos, offer, phone number, voice-over and music. Kept on your device, even if you leave this page, until you press New video.</p>
         <button type="button" onClick={() => setDirOpen((o) => !o)} className="mt-2 inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white shadow hover:from-fuchsia-700 hover:to-indigo-700 lg:ml-auto lg:mt-0"><Wand2 className="h-4 w-4" /> Create With AI Director</button>
+        {newBtn('ml-2 mt-2 px-3 py-2 text-sm lg:mt-0')}
       </div>
       {dirOpen && (
         <div className={`${box} border-fuchsia-200`}>
@@ -2700,4 +2831,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   );
 };
 
-export default AdVideoMaker;
+// "New video" starts the editor again from empty (a new key remounts it).
+const AdVideoMakerPage: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
+  const [n, setN] = useState(0);
+  return <AdVideoMaker key={n} isAdmin={isAdmin} onNew={() => setN((x) => x + 1)} />;
+};
+export default AdVideoMakerPage;
