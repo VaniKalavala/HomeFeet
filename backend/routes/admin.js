@@ -758,6 +758,56 @@ router.delete('/ad-music/:id', isAdmin, async (req, res) => {
   }
 });
 
+// AD Video Maker reference library: example ad videos builders pick for the AI Director.
+const VIDEO_TYPES = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov' };
+const refUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } }).single('file');
+router.post('/ad-references', isAdmin, (req, res) => {
+  refUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The video is larger than 60 MB.' : err.message });
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: 'Choose a video file.' });
+      const ext = VIDEO_TYPES[String(file.mimetype).toLowerCase()];
+      if (!ext) return res.status(400).json({ error: 'Use an MP4, WebM or MOV video.' });
+      const refs = require('../lib/adReferences');
+      const frames = refs.checkFrames(req.body?.frames);
+      if (!frames) return res.status(400).json({ error: 'Could not read pictures from this video. Please try another video.' });
+      const title = refs.clean(req.body?.title || file.originalname.replace(/\.[^.]+$/, ''), 80);
+      if (!title) return res.status(400).json({ error: 'Give the reference video a name.' });
+      const mongoose = require('mongoose');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      const fileId = await new Promise((resolve, reject) => {
+        const stream = bucket.openUploadStream(`adref_${Date.now()}${ext}`, { contentType: file.mimetype, metadata: { adReference: true, originalName: file.originalname } });
+        stream.on('error', reject);
+        stream.on('finish', () => resolve(stream.id.toString()));
+        stream.end(file.buffer);
+      });
+      const { API_ORIGIN } = require('../lib/adsConfig');
+      const seconds = Math.max(0, Math.min(600, Number(req.body?.seconds) || 0));
+      const doc = await require('../models/AdReferenceVideo').create({ title, notes: refs.clean(req.body?.notes, 400), url: `${API_ORIGIN()}/api/files/${fileId}`, fileId, size: file.size, seconds, frames, uploadedBy: req.user?.phone || req.user?.email || '' });
+      res.json({ reference: refs.view(doc) });
+    } catch (e) {
+      console.error('Ad reference upload error:', e);
+      res.status(500).json({ error: 'Could not upload the video. Please try again.' });
+    }
+  });
+});
+router.delete('/ad-references/:id', isAdmin, async (req, res) => {
+  try {
+    const Ref = require('../models/AdReferenceVideo');
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ error: 'Reference video not found' });
+    const doc = await Ref.findById(req.params.id);
+    if (!doc) return res.status(404).json({ error: 'Reference video not found' });
+    const mongoose = require('mongoose');
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+    await bucket.delete(new mongoose.Types.ObjectId(doc.fileId)).catch(() => {});
+    await doc.deleteOne();
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Could not remove the reference video.' });
+  }
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

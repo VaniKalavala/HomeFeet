@@ -78,6 +78,28 @@ const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
   return d.toDataURL('image/jpeg', 0.8);
 };
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
+// An example ad from the admin's reference library (the AI Director copies its style)
+type RefVideo = { id: string; title: string; notes: string; url: string; seconds: number; thumb: string };
+// Six still pictures (and the length) of a video, for the AI to see its style.
+const grabFrames = async (f: File) => {
+  const url = URL.createObjectURL(f);
+  try {
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('bad video')); });
+    const secs = Number.isFinite(v.duration) ? v.duration : 0;
+    const sc = Math.min(1, 512 / Math.max(1, v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.videoWidth * sc)); c.height = Math.max(1, Math.round(v.videoHeight * sc));
+    const x = c.getContext('2d'); if (!x) throw new Error('no canvas');
+    const frames: string[] = [];
+    for (let k = 0; k < 6; k++) {
+      const t = secs ? (secs * (k + 0.5)) / 6 : 0;
+      await new Promise<void>((res) => { const done = () => { v.onseeked = null; res(); }; v.onseeked = done; v.currentTime = t; setTimeout(done, 3000); });
+      x.drawImage(v, 0, 0, c.width, c.height); frames.push(c.toDataURL('image/jpeg', 0.7));
+      if (!secs) break;
+    }
+    return { frames, secs };
+  } finally { URL.revokeObjectURL(url); }
+};
 // What is kept on the device (lib/adDraft): file = id of a saved Blob; s = the settings and texts
 type DraftMeta = {
   v: 1;
@@ -842,6 +864,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [projId, setProjId] = useState('');
   const [projPick, setProjPick] = useState<string[]>([]);
   const [useBrochure, setUseBrochure] = useState(true);
+  const [refs, setRefs] = useState<RefVideo[] | null>(null); // reference library (null = loading)
+  const [refId, setRefId] = useState(''); // the reference the AI Director copies ('' = none)
+  const [refWatch, setRefWatch] = useState(''); // the reference playing in its card
+  const [refForm, setRefForm] = useState<{ title: string; notes: string; file: File | null }>({ title: '', notes: '', file: null });
+  const [refBusy, setRefBusy] = useState('');
   const [logoFinds, setLogoFinds] = useState<LogoFind[] | null>(null); // null = not searched yet
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [dirStep, setDirStep] = useState(0);
@@ -1609,7 +1636,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (shots.some((x) => !x.image)) throw new Error('Could not read one of the clips. Please remove it and try again.');
       const others = voices.filter((v) => !v.bg && !v.label.startsWith(DIRECTOR_TAG));
       const tracks = [...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))];
-      const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, projectId: projId || undefined, useBrochure, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
+      const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, projectId: projId || undefined, useBrochure, referenceId: refId || undefined, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
       if (!r.ok) throw new Error((await readError(r)) || 'The AI Director could not plan the video. Please try again.');
       const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string; scene?: string; line?: string }>; endLine?: string; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
       const next = (p.clips || []).map((x) => {
@@ -2361,7 +2388,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
       s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
-        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol },
+        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
     const used = [...new Set([...meta.clips, ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
@@ -2381,7 +2408,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
   }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
-    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol]); // eslint-disable-line react-hooks/exhaustive-deps
+    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
   useEffect(() => {
@@ -2433,7 +2460,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
-      put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol);
+      put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol); put(setRefId, st.refId);
       setRestored(true);
       if (cl.length || lg.length || vs.length || res) setMsg('Your last video is back as you left it. Press "New video" to start a new one.');
     })();
@@ -2658,6 +2685,74 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     </div>
   );
   const dirBusy = aiBusy === 'director' || (aiBusy === 'director-voice' && !dirPending);
+  // reference library: load it, and (admin) add / remove videos
+  useEffect(() => {
+    fetch(`${API_BASE}/ads/references`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { references: [] })).then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => setRefs([]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (refs && refId && !refs.some((v) => v.id === refId)) setRefId(''); }, [refs, refId]);
+  const uploadRef = async () => {
+    const f = refForm.file; if (!f) return;
+    setRefBusy('upload'); setMsg('');
+    try {
+      if (f.size > 60 * 1024 * 1024) throw new Error('The video is larger than 60 MB.');
+      const { frames, secs } = await grabFrames(f).catch(() => { throw new Error('Could not open this video. Use an MP4, WebM or MOV file.'); });
+      const fd = new FormData();
+      fd.append('file', f); fd.append('title', refForm.title.trim() || f.name.replace(/\.[^.]+$/, '')); fd.append('notes', refForm.notes.trim());
+      fd.append('seconds', String(Math.round(secs * 10) / 10)); fd.append('frames', JSON.stringify(frames));
+      const r = await fetch(`${API_BASE}/admin/ad-references`, { method: 'POST', headers: authHeader(), body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.reference) throw new Error(d.error || 'Could not upload the video. Please try again.');
+      setRefs((l) => [d.reference, ...(l || [])]); setRefForm({ title: '', notes: '', file: null });
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not upload the video.'); }
+    finally { setRefBusy(''); }
+  };
+  const removeRef = async (v: RefVideo) => {
+    if (!window.confirm(`Remove the reference video "${v.title}"?`)) return;
+    setRefBusy(v.id);
+    try {
+      const r = await fetch(`${API_BASE}/admin/ad-references/${v.id}`, { method: 'DELETE', headers: authHeader() });
+      if (!r.ok) throw new Error();
+      setRefs((l) => (l || []).filter((x) => x.id !== v.id)); if (refId === v.id) setRefId('');
+    } catch { setMsg('Could not remove the reference video.'); }
+    finally { setRefBusy(''); }
+  };
+  const refLibrary = (isAdmin || (refs && refs.length > 0)) && (
+    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
+      <div className="flex items-center gap-2"><span className={label}>Reference video (style to copy)</span>
+        {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
+      <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, camera moves, text, colours, music mood) with your own photos and details.</p>
+      {refs === null ? <p className="text-xs text-slate-500">Loading reference videos…</p> : refs.length === 0 ? <p className="text-xs text-slate-500">No reference videos yet. Add one below; builders will see it here.</p> : (
+        <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+          {refs.map((v) => { const on = refId === v.id; return (
+            <div key={v.id} className={`overflow-hidden rounded-lg border-2 bg-white ${on ? 'border-indigo-600' : 'border-slate-200'}`}>
+              {refWatch === v.id
+                ? <video src={v.url} controls autoPlay playsInline className="aspect-video w-full bg-black object-contain" />
+                : <button type="button" aria-pressed={on} aria-label={`Use ${v.title} as the reference`} onClick={() => setRefId(on ? '' : v.id)} className="relative block aspect-video w-full bg-slate-200">
+                    {v.thumb && <img src={v.thumb} alt="" className="h-full w-full object-cover" />}
+                    {on && <span className="absolute right-1 top-1 rounded-full bg-indigo-600 p-0.5 text-white"><Check className="h-3.5 w-3.5" /></span>}
+                  </button>}
+              <div className="flex items-center gap-1.5 px-2 py-1 text-[11px]">
+                <button type="button" onClick={() => setRefId(on ? '' : v.id)} title={v.notes || v.title} className={`min-w-0 flex-1 truncate text-left font-semibold ${on ? 'text-indigo-700' : 'text-slate-700'}`}>{v.title}{v.seconds ? ` · ${Math.round(v.seconds)}s` : ''}</button>
+                <button type="button" onClick={() => setRefWatch(refWatch === v.id ? '' : v.id)} className="shrink-0 font-semibold text-teal-700">{refWatch === v.id ? 'Close' : 'Watch'}</button>
+                {isAdmin && <button type="button" onClick={() => removeRef(v)} disabled={refBusy === v.id} aria-label={`Remove ${v.title}`} className="shrink-0 text-red-600 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button>}
+              </div>
+            </div>); })}
+        </div>
+      )}
+      {isAdmin && (
+        <div className="space-y-1.5 rounded-md border border-dashed border-indigo-200 bg-white p-2">
+          <span className="text-xs font-bold text-indigo-800">Admin: add a reference video</span>
+          <input value={refForm.title} onChange={(e) => setRefForm((f) => ({ ...f, title: e.target.value.slice(0, 80) }))} placeholder="Name, e.g. Luxury launch - fast cuts" aria-label="Reference video name" className="w-full rounded border border-slate-300 px-2 py-1 text-sm" />
+          <input value={refForm.notes} onChange={(e) => setRefForm((f) => ({ ...f, notes: e.target.value.slice(0, 400) }))} placeholder="Style notes for the AI (optional), e.g. quick cuts, gold text, calm music" aria-label="Reference style notes" className="w-full rounded border border-slate-300 px-2 py-1 text-sm" />
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="file" accept="video/mp4,video/webm,video/quicktime" aria-label="Reference video file" onChange={(e) => setRefForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} className="min-w-0 flex-1 text-xs" />
+            <button type="button" onClick={uploadRef} disabled={!refForm.file || refBusy === 'upload'} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Upload className="h-3.5 w-3.5" /> {refBusy === 'upload' ? 'Uploading…' : 'Add to library'}</button>
+          </div>
+          <p className="text-[11px] text-slate-500">MP4, WebM or MOV, up to 60 MB.</p>
+        </div>
+      )}
+    </div>
+  );
   const directorPanel = (
     <div className="space-y-3">
       {projects === null ? <p className="text-xs text-slate-500">Looking for your projects…</p> : projects.length > 0 && (
@@ -2705,6 +2800,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         </div>
         <p className="mt-1 text-[11px] text-slate-500">{dirReview ? 'The AI stops after writing the script, so you can read and change it before the voice-over is made.' : 'The AI makes the voice-over straight away. You can still change the script later in Voice-over.'}</p>
       </div>
+      {refLibrary}
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
       <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}

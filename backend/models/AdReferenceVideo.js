@@ -1,0 +1,18 @@
+const mongoose = require('mongoose');
+
+// Example ad videos the admin adds for the AD Video Maker. Builders pick one in
+// "Create With AI Director" and the AI copies its style (from still frames the
+// admin's browser took from the video when it was uploaded).
+const adReferenceVideoSchema = new mongoose.Schema({
+  title: { type: String, required: true, maxlength: 80 },
+  notes: { type: String, default: '', maxlength: 400 },
+  url: { type: String, required: true },
+  fileId: { type: String, required: true },
+  size: { type: Number, default: 0 },
+  seconds: { type: Number, default: 0 },
+  frames: { type: [String], default: [] }, // JPEG data URLs, in order (first one is the cover)
+  uploadedBy: { type: String, default: '' },
+  createdAt: { type: Date, default: Date.now }
+});
+
+module.exports = mongoose.model('AdReferenceVideo', adReferenceVideoSchema);

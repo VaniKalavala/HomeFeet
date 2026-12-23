@@ -105,6 +105,12 @@ router.post('/upload', requireUser, (req, res) => {
   });
 });
 
+// AD Video Maker: reference ad videos (added by the admin) for the AI Director.
+router.get('/references', requireUser, async (_req, res) => {
+  try { res.json({ references: await require('../lib/adReferences').listReferences() }); }
+  catch (e) { res.status(500).json({ error: 'Could not load the reference videos.' }); }
+});
+
 // AD Video Maker: background music uploaded by the admin.
 router.get('/music', requireUser, async (_req, res) => {
   try {
