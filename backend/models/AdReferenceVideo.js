@@ -11,6 +11,10 @@ const adReferenceVideoSchema = new mongoose.Schema({
   size: { type: Number, default: 0 },
   seconds: { type: Number, default: 0 },
   frames: { type: [String], default: [] }, // JPEG data URLs, in order (first one is the cover)
+  // the style recipe Gemini wrote after watching the video (lib/adRefStyle.js)
+  style: { type: mongoose.Schema.Types.Mixed, default: null },
+  styleStatus: { type: String, default: '' }, // '', pending, ready, failed, none (no Gemini key)
+  styleError: { type: String, default: '' },
   uploadedBy: { type: String, default: '' },
   createdAt: { type: Date, default: Date.now }
 });

@@ -785,12 +785,38 @@ router.post('/ad-references', isAdmin, (req, res) => {
       const { API_ORIGIN } = require('../lib/adsConfig');
       const seconds = Math.max(0, Math.min(600, Number(req.body?.seconds) || 0));
       const doc = await require('../models/AdReferenceVideo').create({ title, notes: refs.clean(req.body?.notes, 400), url: `${API_ORIGIN()}/api/files/${fileId}`, fileId, size: file.size, seconds, frames, uploadedBy: req.user?.phone || req.user?.email || '' });
-      res.json({ reference: refs.view(doc) });
+      // Gemini watches the video in the background and saves its style recipe
+      const style = require('../lib/adRefStyle');
+      let status = '';
+      if (process.env.GEMINI_API_KEY) { status = 'pending'; setImmediate(() => style.analyseReference(doc._id, file.buffer, file.mimetype)); }
+      res.json({ reference: { ...refs.view(doc), styleStatus: status } });
     } catch (e) {
       console.error('Ad reference upload error:', e);
       res.status(500).json({ error: 'Could not upload the video. Please try again.' });
     }
   });
+});
+// Watch a reference video again and rewrite its style recipe (waits for Gemini).
+router.post('/ad-references/:id/analyse', isAdmin, async (req, res) => {
+  try {
+    const Ref = require('../models/AdReferenceVideo');
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ error: 'Reference video not found' });
+    const doc = await Ref.findById(req.params.id);
+    if (!doc) return res.status(404).json({ error: 'Reference video not found' });
+    if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'Gemini is not set up on the server (GEMINI_API_KEY).' });
+    const mongoose = require('mongoose');
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+    const fileDoc = await bucket.find({ _id: new mongoose.Types.ObjectId(doc.fileId) }).next();
+    const chunks = [];
+    await new Promise((resolve, reject) => bucket.openDownloadStream(new mongoose.Types.ObjectId(doc.fileId)).on('data', (c) => chunks.push(c)).on('error', reject).on('end', resolve));
+    const style = await require('../lib/adRefStyle').analyseReference(doc._id, Buffer.concat(chunks), fileDoc?.contentType || 'video/mp4');
+    const fresh = await Ref.findById(doc._id).lean();
+    if (!style) return res.status(502).json({ error: 'Gemini could not read the style of this video. Please try again later.', reference: require('../lib/adReferences').view(fresh) });
+    res.json({ reference: require('../lib/adReferences').view(fresh) });
+  } catch (e) {
+    console.error('Ad reference analyse error:', e);
+    res.status(500).json({ error: 'Could not read the style of this video. Please try again.' });
+  }
 });
 router.delete('/ad-references/:id', isAdmin, async (req, res) => {
   try {

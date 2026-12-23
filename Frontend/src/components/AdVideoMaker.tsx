@@ -8,7 +8,7 @@ import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
 import { compressAdVideo } from '../lib/compressVideo';
 
-type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string;
+type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string; trans?: string; // trans: how the video changes into this clip
   trimStart?: number; srcDur?: number; thumb?: string; // video: skip the first trimStart seconds of a srcDur-long file
   // photo: fit 'whole' shows all of it (size = share of the frame) on a blurred / white / colour background
   fit?: 'fill' | 'whole'; size?: number; fitBg?: 'blur' | 'white' | 'theme';
@@ -84,7 +84,7 @@ const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
 };
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
 // An example ad from the admin's reference library (the AI Director copies its style)
-type RefVideo = { id: string; title: string; notes: string; url: string; seconds: number; thumb: string };
+type RefVideo = { id: string; title: string; notes: string; url: string; seconds: number; thumb: string; styleStatus?: string; styleSummary?: string };
 // Six still pictures (and the length) of a video, for the AI to see its style.
 const grabFrames = async (f: File) => {
   const url = URL.createObjectURL(f);
@@ -108,7 +108,7 @@ const grabFrames = async (f: File) => {
 // What is kept on the device (lib/adDraft): file = id of a saved Blob; s = the settings and texts
 type DraftMeta = {
   v: 1;
-  clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number;
+  clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trans?: string; trimStart?: number; srcDur?: number;
     fit?: Clip['fit']; size?: number; fitBg?: Clip['fitBg']; layout?: Clip['layout']; partAnim?: Clip['partAnim']; parts?: Array<{ file: string; name: string }> }>;
   logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }>;
   voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
@@ -354,6 +354,9 @@ const CAM_MOVES: Array<[string, string, string]> = [
 ];
 const AUTO_ORDER = ['flyin', 'flyover', 'walk', 'reveal', 'look'];
 const CAM_SPEEDS: Array<[number, string]> = [[0.6, 'Slow'], [1, 'Normal'], [1.5, 'Fast']];
+// how one clip changes into the next (during the XFADE overlap)
+const TRANSITIONS: Array<[string, string, string]> = [['fade', 'Dissolve', 'The next clip slowly appears'], ['cut', 'Cut', 'Changes instantly'], ['slide', 'Slide', 'The next clip pushes in from the side'],
+  ['zoom', 'Zoom', 'Zooms into the next clip'], ['whip', 'Whip', 'A very fast blurred swipe'], ['flash', 'Flash', 'A white flash']];
 const ease = (p: number) => p * p * (3 - 2 * p);
 type Cam = { zoom: number; panX: number; panY: number; rot: number; dy: number };
 // Where the camera is at progress p (0..1) through a photo. speed scales how far it travels.
@@ -895,6 +898,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [offerStyle, setOfferStyle] = useState('classic');
   // which settings box is open (one at a time, so the panel stays short)
   const [openSec, setOpenSec] = useState('text');
+  const [allTrans, setAllTrans] = useState('fade'); // change between clips (a clip's own trans wins)
   const [allMove, setAllMove] = useState('auto'); // camera move for all photos ('mixed' = set per photo)
   const [camSpeed, setCamSpeed] = useState(1);
   const [palOpen, setPalOpen] = useState(false);
@@ -1763,10 +1767,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const tracks = [...AD_TRACKS.map((t) => ({ id: t.id, title: t.title, mood: t.mood })), ...uploaded.map((t) => ({ id: `up:${t.id}`, title: t.title, mood: t.mood || 'Uploaded' }))];
       const r = await fetch(`${API_BASE}/ads/video-director`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ clips: shots, projectId: projId || undefined, useBrochure, referenceId: refId || undefined, title, company, offer, moreOffers, phone, notes: dirNotes, language: aiLang, pace: aiPace, seconds: dirLen, format, endCard, endDur, hasVoice: others.length > 0, tracks }) });
       if (!r.ok) throw new Error((await readError(r)) || 'The AI Director could not plan the video. Please try again.');
-      const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string; scene?: string; line?: string }>; endLine?: string; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
-      const next = (p.clips || []).map((x) => {
+      const p = await r.json() as { clips: Array<{ clip: number; seconds: number; move: string; transition?: string; scene?: string; line?: string }>; textIn?: string; textLoop?: string; textOut?: string; textPosition?: string; cameraSpeed?: string; usedReference?: string; usedStyle?: boolean; endLine?: string; title: string; offer: string; moreOffers: string[]; theme: string; offerStyle: string; music: string; script: string; voiceGender: 'female' | 'male'; voice: string; note: string; language: string };
+      const next = (p.clips || []).map((x): Clip | null => {
         const c = list[x.clip]; if (!c) return null;
-        return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)) };
+        const trans = TRANSITIONS.some(([k]) => k === x.transition) ? x.transition : undefined;
+        return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move, trans } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)), trans };
       }).filter((c): c is Clip => !!c);
       if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
       // the scene script: each clip's line, then the closing line on the contact card
@@ -1781,6 +1786,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (p.moreOffers?.length) setMoreOffers(p.moreOffers);
       if (COLOURS[p.theme]) setTheme(p.theme);
       if (OFFER_STYLES.some(([k]) => k === p.offerStyle)) setOfferStyle(p.offerStyle);
+      // effects: text animation and place, camera speed, changes between clips (the contact card uses the most common one)
+      if (p.textIn && FX_IN.some(([k]) => k === p.textIn)) setOfferIn(p.textIn);
+      if (p.textLoop && FX_LOOP.some(([k]) => k === p.textLoop)) setOfferLoop(p.textLoop);
+      if (p.textOut && FX_OUT.some(([k]) => k === p.textOut)) setOfferOut(p.textOut);
+      if (p.textPosition === 'top' || p.textPosition === 'bottom') setOfferPos(p.textPosition);
+      if (p.cameraSpeed) setCamSpeed(p.cameraSpeed === 'slow' ? 0.6 : p.cameraSpeed === 'fast' ? 1.5 : 1);
+      { const n: Record<string, number> = {}; next.slice(1).forEach((c) => { if (c.trans) n[c.trans] = (n[c.trans] || 0) + 1; }); const top = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; setAllTrans(top || 'fade'); }
       setDirStep(2); await pause();
       // 2. the script, written from the photos in the chosen language
       const fromScenes = sc.map((x) => x.line.trim()).filter(Boolean).join(' ');
@@ -1792,7 +1804,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (p.music) setMusicId(p.music);
       setDirStep(4); await pause();
       setAiGender(p.voiceGender); setAiVoice(p.voice);
-      const done = `AI Director: ${p.note || 'your ad is ready.'}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
+      const done = `AI Director: ${p.note || 'your ad is ready.'}${p.usedReference ? ` Style copied from "${p.usedReference}"${p.usedStyle ? ' (its cuts, text animation and camera speed)' : ''}.` : ''}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
       const sceneMode = sc.some((x) => x.line);
       if (others.length || !p.script) {
         setMsg(`${done}${others.length ? ' Your video already has a voice-over, so the new script is in Voice-over - press "Make AI voice" to use it.' : ''}`);
@@ -1850,13 +1862,26 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       }
       if (!active) continue;
       ctx.save();
-      ctx.globalAlpha = s.index > 0 && local < XFADE ? local / XFADE : 1;
-      if (s.kind === 'end') { drawEndCard(ctx, cv.width, cv.height, o); endShown = true; }
+      const cw = cv.width, ch = cv.height;
+      const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
+      // the clip after this one is coming in with a slide / whip: push this one out to the left
+      const nx = list[s.index + 1], nl = nx ? t - nx.start : -1;
+      if (nx && nl >= 0 && nl < XFADE) { const nt = nx.clip?.trans || allTrans; if (nt === 'slide' || nt === 'whip') ctx.translate(-easeOut(nl / XFADE) * cw, 0); }
+      // this clip coming in
+      const trQ = s.index > 0 && local < XFADE ? local / XFADE : 1;
+      const tr = trQ < 1 ? (s.clip?.trans || allTrans) : '';
+      if (tr === 'cut' || tr === 'flash') ctx.globalAlpha = trQ >= 0.5 ? 1 : 0;
+      else if (tr === 'slide') ctx.translate((1 - easeOut(trQ)) * cw, 0);
+      else if (tr === 'whip') { ctx.translate((1 - easeOut(trQ)) * cw, 0); ctx.filter = `blur(${Math.round((1 - trQ) * cw * 0.025)}px)`; }
+      else if (tr === 'zoom') { const z = 1.4 - 0.4 * easeOut(trQ); ctx.globalAlpha = Math.min(1, trQ * 1.7); ctx.translate(cw / 2, ch / 2); ctx.scale(z, z); ctx.translate(-cw / 2, -ch / 2); }
+      else if (tr) ctx.globalAlpha = trQ;
+      if (s.kind === 'end') { drawEndCard(ctx, cw, ch, o); endShown = true; }
       else if (s.clip) {
         const p = local / s.duration;
-        if (s.kind === 'image') drawPhoto(ctx, s.clip, cv.width, cv.height, camAt(s.clip.move || 'auto', p, s.index, camSpeed), p, o.pal.c1);
-        else drawCover(ctx, s.clip.el, cv.width, cv.height, 1, 0, 0);
+        if (s.kind === 'image') drawPhoto(ctx, s.clip, cw, ch, camAt(s.clip.move || 'auto', p, s.index, camSpeed), p, o.pal.c1);
+        else drawCover(ctx, s.clip.el, cw, ch, 1, 0, 0);
       }
+      if (tr === 'flash') { ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1 - Math.abs(2 * trQ - 1); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch); }
       ctx.restore();
     }
     const endSeg = list.find((s) => s.kind === 'end');
@@ -2525,12 +2550,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const meta: DraftMeta = {
       v: 1,
       clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur,
-        fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: c.parts ? (await Promise.all(c.parts.map(async (x) => ({ file: await fid(x.url), name: x.name })))).filter((x) => x.file) : undefined })))).filter((c) => c.file),
+        trans: c.trans, fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: c.parts ? (await Promise.all(c.parts.map(async (x) => ({ file: await fid(x.url), name: x.name })))).filter((x) => x.file) : undefined })))).filter((c) => c.file),
       logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard, cardX: l.cardX, cardY: l.cardY })))).filter((l) => l.file),
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -2550,7 +2575,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, cardText, endCard, endDur,
     duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -2572,7 +2597,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         const url = urlOf(c.file); if (!url) continue;
         const parts: NonNullable<Clip['parts']> = [];
         for (const x of c.parts || []) { const pu = urlOf(x.file); if (!pu) continue; const im = new Image(); im.src = pu; try { await im.decode(); parts.push({ url: pu, el: im, name: x.name }); } catch { /* skip */ } }
-        const base = { id: c.id, kind: c.kind, name: c.name, url, duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur, fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: parts.length ? parts : undefined };
+        const base = { id: c.id, kind: c.kind, name: c.name, url, duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur, trans: c.trans, fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: parts.length ? parts : undefined };
         try {
           if (c.kind === 'image') { const img = new Image(); img.src = url; await img.decode(); cl.push({ ...base, el: img }); }
           else {
@@ -2600,7 +2625,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const put = <T,>(set: (v: T) => void, v: T | undefined) => { if (v !== undefined) set(v); };
       setClips(cl); setLogos(lg); setVoices(vs); setLogoFinds(finds); setResult(res);
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
-      put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed);
+      put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
       put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
@@ -2848,14 +2873,37 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => { setMove(selClipIdx, k); setAllMove('mixed'); }} className={opt((selClip.move || 'auto') === k)}>{n}</button>)}</div>
         </div>
       )}
+      {selClipIdx > 0 && (
+        <div><span className={label}>Change into this clip</span>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">{([['', 'Same as all', 'Use the change chosen for all clips (Camera & ending)']] as Array<[string, string, string]>).concat(TRANSITIONS).map(([k, n, d]) => <button key={k || 'all'} type="button" title={d} aria-label={`Change into this clip: ${n}`} onClick={() => { snap(); patchClip(selClip.id, { trans: k || undefined }); }} className={opt((selClip.trans || '') === k)}>{n}</button>)}</div>
+        </div>
+      )}
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Drag the yellow handles at the ends of a selected clip or voice-over to make it shorter. Cut before / Cut after removes the part of the clip before or after the playhead. To cut out a part in the middle: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
     </div>
   );
   const dirBusy = aiBusy === 'director' || (aiBusy === 'director-voice' && !dirPending);
   // reference library: load it, and (admin) add / remove videos
+  const loadRefs = () => fetch(`${API_BASE}/ads/references`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { references: [] })).then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => setRefs((l) => l || []));
+  useEffect(() => { loadRefs(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Gemini is watching a new reference video: check again every few seconds until its style is read
+  const refPolls = useRef(0);
   useEffect(() => {
-    fetch(`${API_BASE}/ads/references`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { references: [] })).then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => setRefs([]));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!refs?.some((v) => v.styleStatus === 'pending') || refBusy.startsWith('style-') || refPolls.current >= 40) return;
+    const id = window.setTimeout(() => { refPolls.current += 1; loadRefs(); }, 8000);
+    return () => window.clearTimeout(id);
+  }, [refs, refBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const analyseRef = async (v: RefVideo) => {
+    setRefBusy(`style-${v.id}`);
+    setRefs((l) => (l || []).map((x) => (x.id === v.id ? { ...x, styleStatus: 'pending' } : x)));
+    try {
+      const r = await fetch(`${API_BASE}/admin/ad-references/${v.id}/analyse`, { method: 'POST', headers: authHeader() });
+      const d = await r.json().catch(() => ({}));
+      setRefs((l) => (l || []).map((x) => (x.id === v.id ? (d.reference || { ...x, styleStatus: 'failed' }) : x)));
+      if (!r.ok) throw new Error(d.error || 'Could not read the style of this video.');
+      setMsg(`Read the style of "${v.title}". The AI Director will follow it.`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not read the style of this video.'); }
+    finally { setRefBusy(''); }
+  };
   useEffect(() => { if (refs && refId && !refs.some((v) => v.id === refId)) setRefId(''); }, [refs, refId]);
   const uploadRef = async () => {
     const picked = refForm.file; if (!picked) return;
@@ -2910,7 +2958,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     <div id="ad-ref-library" className="scroll-mt-20 space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
       <div className="flex items-center gap-2"><span className={label}>AD Reference Library</span>
         {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
-      <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, camera moves, text, colours, music mood) with your own photos and details.</p>
+      <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, changes between shots, camera moves, text animation, colours, music mood) with your own photos and details.</p>
       {refs === null ? <p className="text-xs text-slate-500">Loading reference videos…</p> : refs.length === 0 ? <p className="text-xs text-slate-500">No reference videos yet. Add one below; builders will see it here.</p> : (
         <div className="flex max-h-[22rem] flex-wrap gap-2 overflow-y-auto">
           {refs.map((v) => { const on = refId === v.id; return (
@@ -2926,6 +2974,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <button type="button" onClick={() => setRefWatch(refWatch === v.id ? '' : v.id)} className="shrink-0 font-semibold text-teal-700">{refWatch === v.id ? 'Close' : 'Watch'}</button>
                 {isAdmin && <button type="button" onClick={() => removeRef(v)} disabled={refBusy === v.id} aria-label={`Remove ${v.title}`} className="shrink-0 text-red-600 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button>}
               </div>
+              {(isAdmin || v.styleStatus === 'ready') && (
+                <div className="flex w-0 min-w-full items-start gap-1 px-2 pb-1.5 text-[10px] leading-snug text-slate-500">
+                  <span className="line-clamp-3 min-w-0 flex-1" title={v.styleSummary || ''}>{v.styleStatus === 'ready' ? <><b className="text-emerald-700">✓ Style read:</b> {v.styleSummary || 'cuts, text animation and camera speed'}</> : v.styleStatus === 'pending' ? 'Watching the video to learn its style…' : v.styleStatus === 'failed' ? 'Could not read its style.' : 'Style not read yet.'}</span>
+                  {isAdmin && v.styleStatus !== 'pending' && <button type="button" onClick={() => analyseRef(v)} disabled={!!refBusy} aria-label={`Read the style of ${v.title}`} className="shrink-0 font-semibold text-indigo-700 disabled:opacity-40">{v.styleStatus === 'ready' ? 'Read again' : 'Read style'}</button>}
+                </div>
+              )}
             </div>); })}
         </div>
       )}
@@ -3028,6 +3082,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">{CAM_MOVES.map(([k, n, d]) => <button key={k} type="button" title={d} onClick={() => setAllMoves(k)} className={opt(allMove === k)}>{n}</button>)}</div>
       </div>
       <div><span className={label}>Camera speed</span><div className="grid grid-cols-3 gap-1.5">{CAM_SPEEDS.map(([v, n]) => <button key={v} type="button" onClick={() => setCamSpeed(v)} className={opt(camSpeed === v)}>{n}</button>)}</div></div>
+      <div><span className={label}>Change between clips</span><div className="grid grid-cols-3 gap-1.5">{TRANSITIONS.map(([k, n, d]) => <button key={k} type="button" title={d} aria-label={`Change between all clips: ${n}`} onClick={() => { snap(); setAllTrans(k); setClips((cs) => cs.map((c) => (c.trans ? { ...c, trans: undefined } : c))); }} className={opt(allTrans === k && !clips.some((c, i) => i > 0 && c.trans && c.trans !== k))}>{n}</button>)}</div>
+        {clips.some((c, i) => i > 0 && c.trans && c.trans !== allTrans) && <p className="mt-1 text-[11px] text-slate-500">Some clips have their own change (set in each clip). Pick one here to use it for all.</p>}</div>
       <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} className="accent-teal-600" /> End with a contact card for
         <select value={endDur} onChange={(e) => setEndDur(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[2, 3, 4, 5, 6, 7, 8, 10].concat([2, 3, 4, 5, 6, 7, 8, 10].includes(endDur) ? [] : [endDur]).map((n) => <option key={n} value={n}>{n}s</option>)}</select></label>
     </div>

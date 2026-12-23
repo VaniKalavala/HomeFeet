@@ -14,7 +14,7 @@ function checkFrames(raw) {
   return out.length ? out : null;
 }
 
-const view = (d) => ({ id: String(d._id), title: d.title, notes: d.notes || '', url: d.url, seconds: d.seconds || 0, thumb: d.frames?.[0] || '' });
+const view = (d) => ({ id: String(d._id), title: d.title, notes: d.notes || '', url: d.url, seconds: d.seconds || 0, thumb: d.frames?.[0] || '', styleStatus: d.styleStatus || '', styleSummary: d.style?.summary || '' });
 
 async function listReferences() {
   const docs = await Model().find().sort({ createdAt: -1 }).limit(60).lean();
@@ -28,7 +28,7 @@ async function forDirector(id) {
   if (!d) return null;
   const frames = (d.frames || []).map((f) => /^data:(image\/jpeg);base64,(.+)$/.exec(f)).filter(Boolean).map((m) => ({ media_type: m[1], data: m[2] }));
   if (!frames.length) return null;
-  return { title: d.title, notes: d.notes || '', seconds: d.seconds || 0, frames };
+  return { title: d.title, notes: d.notes || '', seconds: d.seconds || 0, frames, style: d.styleStatus === 'ready' && d.style ? require('./adRefStyle').tidyStyle(d.style) : null };
 }
 
 module.exports = { checkFrames, listReferences, forDirector, clean, view, MAX_FRAMES };
