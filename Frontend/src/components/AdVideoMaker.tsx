@@ -288,7 +288,9 @@ const drawCam = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVideo
 // A logo on the video. x, y = its centre as a share of the width / height, so
 // it can sit anywhere (drag it on the preview) and keeps its place in any size.
 type LogoKind = 'company' | 'project';
-type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean };
+// from / till: when the logo shows (seconds; till 0 or unset = till the end)
+type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number };
+const logoShownAt = (l: LogoItem, t: number) => t >= (l.from || 0) && (!l.till || t < (l.from || 0) + l.till);
 type Overlay = { title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
   offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number;
@@ -640,7 +642,7 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
   // offer banner(s), with their effects
   drawOffers(ctx, W, H, o, t, tEnd, still);
   // logos, wherever they were placed
-  o.logos.forEach((l) => drawLogo(ctx, l, W, H));
+  o.logos.filter((l) => still || logoShownAt(l, t)).forEach((l) => drawLogo(ctx, l, W, H));
 };
 
 const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overlay) => {
@@ -1904,7 +1906,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                     {l ? <img src={l.url} alt={name} className="h-12 w-12 rounded border border-slate-200 object-contain" /> : <div className="flex h-12 w-12 items-center justify-center rounded border border-dashed border-slate-300 text-[10px] text-slate-400">{kind === 'company' ? 'Company' : 'Project'}</div>}
                     <span className="text-sm font-semibold text-slate-800">{name}</span>
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> {l ? 'Change' : 'Upload'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { setLogoFile(kind, e.target.files?.[0]); e.target.value = ''; }} /></label>
-                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove this voice-over</button>}
+                    {l && <button type="button" onClick={() => removeLogo(kind)} className="text-sm font-semibold text-red-600">Remove this logo</button>}
                   </div>
                   {l && (
                     <>
@@ -1914,6 +1916,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                       </div>
                       <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
                       <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm text-slate-600">Show from
+                        <select value={l.from || 0} onChange={(e) => updateLogo(kind, { from: Number(e.target.value) })} aria-label={`${name} starts at`} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30].concat([0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30].includes(l.from || 0) ? [] : [l.from || 0]).map((n) => <option key={n} value={n}>{n === 0 ? 'the start' : `${n}s`}</option>)}</select>
+                        for
+                        <select value={l.till || 0} onChange={(e) => updateLogo(kind, { till: Number(e.target.value) })} aria-label={`${name} shows for`} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30].concat([0, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30].includes(l.till || 0) ? [] : [l.till || 0]).map((n) => <option key={n} value={n}>{n === 0 ? 'till the end' : `${n}s`}</option>)}</select>
+                      </div>
                     </>
                   )}
                 </div>
@@ -2345,13 +2352,14 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <div className="flex w-10 shrink-0 flex-col border-r border-slate-100 pt-4">
         <div className="h-7"><button type="button" aria-label="Music" onClick={() => openTool('music')} className={rowBtn}><Music className="h-4 w-4" /></button></div>
         <div className="h-7"><button type="button" aria-label="Text and offers" onClick={() => openTool('text')} className={rowBtn}><Type className="h-4 w-4" /></button></div>
-        <div className="h-7"><button type="button" aria-label="Logos" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4" /></button></div>
+        <div className="h-7"><button type="button" aria-label="Project logo" title="Project logo" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4" /></button></div>
+        <div className="h-7"><button type="button" aria-label="Company logo" title="Company logo" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4 text-indigo-600" /></button></div>
         <div className="h-12"><label aria-label="Add photos or videos" className={`${rowBtn} cursor-pointer`}><Film className="h-4 w-4" /><input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, selClipIdx); e.target.value = ''; }} /></label></div>
         <div className="h-9"><button type="button" aria-label="Voice-over" onClick={() => { setSelVoice('new'); openTool('voice'); }} className={rowBtn}><Mic className="h-4 w-4" /></button></div>
       </div>
       <div className="relative min-w-0 flex-1">
         <div ref={tlRef} onScroll={onTlScroll} className={`overflow-x-auto overflow-y-hidden pb-1 ${isMobile ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}>
-          <div className="relative" style={{ width: isMobile ? total * pps + tlW : Math.max(tlW, total * pps + half + 40), height: 16 + 28 * 3 + 48 + 36 }}>
+          <div className="relative" style={{ width: isMobile ? total * pps + tlW : Math.max(tlW, total * pps + half + 40), height: 16 + 28 * 4 + 48 + 36 }}>
             {/* ruler (click to jump there) */}
             <div className="absolute inset-x-0 top-0 z-30 h-4 cursor-pointer touch-none" title="Click or drag to move the playhead"
               onPointerDown={(e) => { if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); goTo(Math.round(((e.clientX - r.left - half) / pps) * 10) / 10); }}
@@ -2372,14 +2380,20 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
                 ? <button type="button" onClick={() => openTool('text')} className="absolute inset-y-0.5 truncate rounded-md bg-amber-100 px-2 text-left text-[11px] font-semibold text-amber-900" style={{ left: at(offers.length ? offerFrom : 0), width: Math.max(40, ((offers.length ? offerEnd - offerFrom : total)) * pps) }}>T {offers.length ? offers.join(' · ') : title}</button>
                 : empty(`${tap} to add project name, offer, phone`, () => openTool('text'))}
             </div>
-            {/* logos */}
-            <div className="absolute inset-x-0" style={{ top: 72, height: 28 }}>
-              {logos.length
-                ? <button type="button" onClick={() => openTool('logos')} className="absolute inset-y-0.5 truncate rounded-md bg-sky-100 px-2 text-left text-[11px] font-semibold text-sky-900" style={{ left: half, width: total * pps }}>🖼 {logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ')}</button>
-                : empty(`${tap} to add logo`, () => openTool('logos'))}
-            </div>
+            {/* logos: project logo row, then company logo row */}
+            {(['project', 'company'] as const).map((kind, k) => {
+              const l = logoOf(kind), name = kind === 'project' ? 'Project logo' : 'Company logo';
+              const from = Math.min(total, l?.from || 0), end = l?.till ? Math.min(total, from + l.till) : total;
+              return (
+                <div key={kind} className="absolute inset-x-0" style={{ top: 72 + k * 28, height: 28 }}>
+                  {l
+                    ? <button type="button" onClick={() => openTool('logos')} title={`${name}: ${fmtTime(from)} - ${fmtTime(end)}`} className={`absolute inset-y-0.5 flex items-center gap-1 truncate rounded-md px-1.5 text-left text-[11px] font-semibold ${kind === 'project' ? 'bg-sky-100 text-sky-900' : 'bg-indigo-100 text-indigo-900'}`} style={{ left: at(from), width: Math.max(40, (end - from) * pps) }}><img src={l.url} alt="" className="h-5 w-5 shrink-0 rounded bg-white object-contain" />{name}</button>
+                    : empty(`${tap} to add ${name.toLowerCase()}`, () => openTool('logos'))}
+                </div>
+              );
+            })}
             {/* clips */}
-            <div className="absolute inset-x-0" style={{ top: 100, height: 48 }}>
+            <div className="absolute inset-x-0" style={{ top: 128, height: 48 }}>
               {segs.length === 0 && empty(`${tap} + Add clips below to add photos and videos`, () => {})}
               {segs.map((sg) => {
                 const isSel = sg.clip && sel?.kind === 'clip' && sel.id === sg.clip.id;
@@ -2398,7 +2412,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               })}
             </div>
             {/* voice-overs (drag to move) */}
-            <div className="absolute inset-x-0" style={{ top: 148, height: 36 }}>
+            <div className="absolute inset-x-0" style={{ top: 176, height: 36 }}>
               {speechVoices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
               {speechVoices.map((v) => pieceEl(v))}
             </div>
