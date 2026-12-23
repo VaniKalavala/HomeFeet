@@ -830,7 +830,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
   const [useBrochure, setUseBrochure] = useState(true);
   const [logoFinds, setLogoFinds] = useState<LogoFind[] | null>(null); // null = not searched yet
   const [scenes, setScenes] = useState<Scene[]>([]);
-  const [dirStep, setDirStep] = useState(0); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
+  const [dirStep, setDirStep] = useState(0);
+  const [dirReview, setDirReview] = useState(true); // true: stop before the voice-over so the builder can check the script
+  const [dirPending, setDirPending] = useState<{ sceneMode: boolean; done: string } | null>(null); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
 
   const [musicId, setMusicId] = useState('corporate-uplift');
@@ -1529,13 +1531,62 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
     setScript(n.map((x) => x.line.trim()).filter(Boolean).join(' ').slice(0, SCRIPT_MAX)); setScriptBefore('');
     return n;
   });
+  // AI Director, last step: the voice-over - scene by scene, or one piece when there are no scene lines.
+  const directorVoice = async (next: Clip[], sc: Scene[], sceneMode: boolean, voice: string, lang: string, text: string, done: string) => {
+    setAiBusy('director-voice');
+    if (sceneMode) {
+      try { await voiceScenes(next, sc, voice, lang); setMsg(`${done} The scene script is in Voice-over - change any line and press "Make the scene voice-over again".`); }
+      catch (e) { setMsg(`${done} The voice-over could not be made (${e instanceof Error ? e.message : 'please try again'}) - the scene script is in Voice-over; press "Make the scene voice-over again".`); }
+      return;
+    }
+      const vr = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text, language: lang, voice, pace: aiPace, pitch: 0 }) });
+      if (!vr.ok) { setMsg(`${done} The voice-over could not be made (${(await readError(vr)) || 'please try again'}) - the script is in Voice-over; press "Make AI voice".`); }
+      else {
+        const blob = await vr.blob();
+        const buf = await ac().decodeAudioData(await blob.arrayBuffer());
+        const name = (AI_VOICES.female.concat(AI_VOICES.male).find(([k]) => k === voice) || ['', 'AI'])[1];
+        const id = uid();
+        setVoices((l) => [...l.filter((v) => !v.label.startsWith(DIRECTOR_TAG)), { id, buf, url: URL.createObjectURL(blob), start: 0.5, vol: 1, label: `${DIRECTOR_TAG} voice · ${name}`, wave: waveOf(buf) }]);
+        setSelVoice('new');
+        // make the photos a little longer if the voice runs past the end
+        let need = 0.5 + buf.duration + 0.4 - buildTimeline(next, endCard, endDur).total;
+        if (need > 0.05) {
+          const durs = next.map((c) => c.duration);
+          for (let round = 0; round < 20 && need > 0.05; round++) {
+            const open = next.map((_, k) => k).filter((k) => next[k].kind === 'image' && durs[k] < 11.95);
+            if (!open.length) break;
+            const per = need / open.length;
+            for (const k of open) { const add = Math.min(per, 12 - durs[k]); durs[k] += add; need -= add; }
+          }
+          setClips(next.map((c, k) => (c.kind === 'image' ? { ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) } : c)));
+        }
+        setMsg(done);
+      }
+  };
+  const finishDirector = async (sceneMode: boolean) => {
+    setDirStep(5); await new Promise((res) => setTimeout(res, 350));
+    setDirOpen(false); setSheet(null); setDirStep(0); setDirPending(null);
+    if (sceneMode) setOpenSec('voice');
+  };
+  // "Make the voice-over" after the builder checked the script (uses the clips, lines, voice and language as they are now)
+  const approveDirectorScript = async () => {
+    if (!dirPending) return;
+    setMsg('');
+    try {
+      const text = dirPending.sceneMode ? scenes.map((x) => x.line.trim()).filter(Boolean).join(' ') : script.trim();
+      if (!text) { setMsg('Type the script first.'); return; }
+      await directorVoice(clips, scenes, dirPending.sceneMode, mine ? 'mine' : aiVoice, aiLang, text, dirPending.done);
+      await finishDirector(dirPending.sceneMode);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); }
+    setAiBusy('');
+  };
   // AI Director: send small pictures of the clips + the details; Claude sends back the plan
   // (order, time and camera move per clip, text, colours, music, script, voice), applied here.
   const runDirector = async () => {
     let list = clips;
     if (!list.length && projId && projPick.length) list = await addProjectMedia();
     if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
-    setMsg(''); setAiBusy('director'); setDirStep(1);
+    setMsg(''); setAiBusy('director'); setDirStep(1); setDirPending(null);
     const pause = () => new Promise((res) => setTimeout(res, 350)); // so each step can be seen
     try {
       let shots = list.map((c) => ({ kind: c.kind, name: c.name, seconds: c.kind === 'video' ? c.maxDuration : c.duration, image: frameOf(c.el, 512) }));
@@ -1578,39 +1629,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       const sceneMode = sc.some((x) => x.line);
       if (others.length || !p.script) {
         setMsg(`${done}${others.length ? ' Your video already has a voice-over, so the new script is in Voice-over - press "Make AI voice" to use it.' : ''}`);
-      } else if (sceneMode) {
-        setAiBusy('director-voice');
-        try { await voiceScenes(next, sc, p.voice, p.language || aiLang); setMsg(`${done} The scene script is in Voice-over - change any line and press "Make the scene voice-over again".`); }
-        catch (e) { setMsg(`${done} The voice-over could not be made (${e instanceof Error ? e.message : 'please try again'}) - the scene script is in Voice-over; press "Make the scene voice-over again".`); }
+      } else if (dirReview) {
+        // wait for the builder to check / change the script, then "Make the voice-over"
+        setDirPending({ sceneMode, done });
+        setMsg('');
+        setAiBusy('');
+        return;
       } else {
-        setAiBusy('director-voice');
-        const vr = await fetch(`${API_BASE}/ads/voiceover`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: p.script, language: p.language || aiLang, voice: p.voice, pace: aiPace, pitch: 0 }) });
-        if (!vr.ok) { setMsg(`${done} The voice-over could not be made (${(await readError(vr)) || 'please try again'}) - the script is in Voice-over; press "Make AI voice".`); }
-        else {
-          const blob = await vr.blob();
-          const buf = await ac().decodeAudioData(await blob.arrayBuffer());
-          const name = (AI_VOICES.female.concat(AI_VOICES.male).find(([k]) => k === p.voice) || ['', 'AI'])[1];
-          const id = uid();
-          setVoices((l) => [...l.filter((v) => !v.label.startsWith(DIRECTOR_TAG)), { id, buf, url: URL.createObjectURL(blob), start: 0.5, vol: 1, label: `${DIRECTOR_TAG} voice · ${name}`, wave: waveOf(buf) }]);
-          setSelVoice('new');
-          // make the photos a little longer if the voice runs past the end
-          let need = 0.5 + buf.duration + 0.4 - buildTimeline(next, endCard, endDur).total;
-          if (need > 0.05) {
-            const durs = next.map((c) => c.duration);
-            for (let round = 0; round < 20 && need > 0.05; round++) {
-              const open = next.map((_, k) => k).filter((k) => next[k].kind === 'image' && durs[k] < 11.95);
-              if (!open.length) break;
-              const per = need / open.length;
-              for (const k of open) { const add = Math.min(per, 12 - durs[k]); durs[k] += add; need -= add; }
-            }
-            setClips(next.map((c, k) => (c.kind === 'image' ? { ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) } : c)));
-          }
-          setMsg(done);
-        }
+        await directorVoice(next, sc, sceneMode, p.voice, p.language || aiLang, p.script, done);
       }
-      setDirStep(5); await pause();
-      setDirOpen(false); setSheet(null); setDirStep(0);
-      if (sceneMode) setOpenSec('voice');
+      await finishDirector(sceneMode);
     } catch (e) { setMsg(e instanceof Error ? e.message : 'The AI Director could not plan the video.'); setDirStep(0); }
     setAiBusy('');
   };
@@ -1844,6 +1872,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       </div>
     </div>
   );
+  // the scene script as a table: scene name and its voice-over line (editable)
+  const sceneRows = (
+      <table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500"><th className="w-1/3 pb-1 pr-2 font-bold">Scene</th><th className="pb-1 font-bold">Voice-over</th></tr></thead>
+        <tbody>{scenes.map((x) => {
+          const gone = x.clipId !== 'end' && !clips.some((c) => c.id === x.clipId);
+          return <tr key={x.key} className="border-t border-fuchsia-100 align-top"><td className={`py-1.5 pr-2 text-xs font-semibold ${gone ? 'text-slate-400 line-through' : 'text-slate-700'}`}>{x.scene}{gone && <span className="block font-normal no-underline">clip removed</span>}</td>
+            <td className="py-1"><textarea value={x.line} onChange={(e) => setSceneLine(x.key, e.target.value.slice(0, 300))} rows={2} aria-label={`Voice-over for ${x.scene}`} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" /></td></tr>;
+        })}</tbody></table>
+  );
   const settingsPanel = (
         <fieldset disabled={playing || exporting} className="space-y-2.5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-1.5">
           <Section title="Logos" summary={logos.length ? logos.map((l) => (l.kind === 'company' ? 'Company logo' : 'Project logo')).join(' · ') : 'No logo added'} {...sec('logos')}>
@@ -2025,12 +2062,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
               <div className="space-y-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50/40 p-2.5">
                 <div className="flex items-center gap-2"><span className="text-sm font-bold text-slate-800">Scene script (AI Director)</span>
                   <button type="button" onClick={() => { if (window.confirm('Remove the scene script? (The voice-over pieces stay.)')) setScenes([]); }} className="ml-auto text-xs font-semibold text-slate-500 hover:text-red-600">Remove</button></div>
-                <table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500"><th className="w-1/3 pb-1 pr-2 font-bold">Scene</th><th className="pb-1 font-bold">Voice-over</th></tr></thead>
-                  <tbody>{scenes.map((x) => {
-                    const gone = x.clipId !== 'end' && !clips.some((c) => c.id === x.clipId);
-                    return <tr key={x.key} className="border-t border-fuchsia-100 align-top"><td className={`py-1.5 pr-2 text-xs font-semibold ${gone ? 'text-slate-400 line-through' : 'text-slate-700'}`}>{x.scene}{gone && <span className="block font-normal no-underline">clip removed</span>}</td>
-                      <td className="py-1"><textarea value={x.line} onChange={(e) => setSceneLine(x.key, e.target.value.slice(0, 300))} rows={2} aria-label={`Voice-over for ${x.scene}`} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" /></td></tr>;
-                  })}</tbody></table>
+                {sceneRows}
                 <button type="button" onClick={remakeScenes} disabled={aiBusy === 'scenes' || (mine && !myVoice)} className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'scenes' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making…</> : <><Mic className="h-3.5 w-3.5" /> Make the scene voice-over again</>}</button>
                 <p className="text-[11px] text-slate-500">Each line plays when its picture is on screen. Uses the voice and language chosen below.</p>
               </div>
@@ -2448,7 +2480,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Drag the yellow handles at the ends of a selected clip or voice-over to make it shorter. Cut before / Cut after removes the part of the clip before or after the playhead. To cut out a part in the middle: put the playhead where it starts and {tap.toLowerCase()} <b>Split</b>, move to where it ends and {tap.toLowerCase()} <b>Split</b> again, then select the middle piece and {tap.toLowerCase()} <b>Delete</b>.</p>
     </div>
   );
-  const dirBusy = aiBusy === 'director' || aiBusy === 'director-voice';
+  const dirBusy = aiBusy === 'director' || (aiBusy === 'director-voice' && !dirPending);
   const directorPanel = (
     <div className="space-y-3">
       {projects === null ? <p className="text-xs text-slate-500">Looking for your projects…</p> : projects.length > 0 && (
@@ -2489,6 +2521,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       <label className="block"><span className={label}>Voice-over language</span>
         <select value={aiLang} onChange={(e) => setAiLang(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{AI_LANGS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
       </label>
+      <div><span className={label}>Voice-over</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" onClick={() => setDirReview(true)} className={opt(dirReview)}>Check the script first</button>
+          <button type="button" onClick={() => setDirReview(false)} className={opt(!dirReview)}>Make everything automatically</button>
+        </div>
+        <p className="mt-1 text-[11px] text-slate-500">{dirReview ? 'The AI stops after writing the script, so you can read and change it before the voice-over is made.' : 'The AI makes the voice-over straight away. You can still change the script later in Voice-over.'}</p>
+      </div>
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
       <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
@@ -2496,12 +2535,24 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean }> = ({ isAdmin = false }) => {
       {dirStep > 0 && (
         <ol className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
           {[`Making the video from your photos (order, timing, camera moves, text)`, `Writing the script from your photos in ${(AI_LANGS.find(([k]) => k === aiLang) || ['', 'English'])[1]}`, 'Adding background music', 'Making the voice-over'].map((t, k) => {
-            const n = k + 1, done = dirStep > n, now = dirStep === n;
-            return <li key={t} className={`flex items-center gap-2 ${done ? 'text-teal-700' : now ? 'font-semibold text-slate-900' : 'text-slate-400'}`}>
-              {done ? <Check className="h-4 w-4 shrink-0" /> : now ? <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> : <span className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-300" />}
-              <span>{n}. {t}</span></li>;
+            const n = k + 1, done = dirStep > n, now = dirStep === n, waiting = now && Boolean(dirPending) && aiBusy !== 'director-voice';
+            return <li key={t} className={`flex items-center gap-2 ${done ? 'text-teal-700' : waiting ? 'font-semibold text-amber-700' : now ? 'font-semibold text-slate-900' : 'text-slate-400'}`}>
+              {done ? <Check className="h-4 w-4 shrink-0" /> : waiting ? <span className="h-4 w-4 shrink-0 rounded-full border-2 border-amber-500 bg-amber-100" /> : now ? <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> : <span className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-300" />}
+              <span>{n}. {t}{waiting ? ' - waiting for you to check the script below' : ''}</span></li>;
           })}
         </ol>
+      )}
+      {dirPending && (
+        <div className="space-y-2 rounded-lg border-2 border-amber-300 bg-amber-50/60 p-3">
+          <p className="text-sm font-bold text-slate-900">Check the script</p>
+          <p className="text-xs text-slate-600">{dirPending.done.replace(/ Play it, then change anything you like\.$/, '')} Read the voice-over below and change any line if needed. The video is already made - you can also play it now.</p>
+          {dirPending.sceneMode ? sceneRows : <textarea value={script} onChange={(e) => { setScript(e.target.value.slice(0, SCRIPT_MAX)); setScriptBefore(''); }} rows={5} aria-label="Voice-over script" className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" />}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { approveDirectorScript(); }} disabled={aiBusy === 'director-voice' || (mine && !myVoice)} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{aiBusy === 'director-voice' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making the voice-over…</> : <><Mic className="h-4 w-4" /> Make the voice-over</>}</button>
+            <button type="button" onClick={() => { const sm = dirPending.sceneMode; setMsg(`${dirPending.done} No voice-over yet - the script is in Voice-over when you want it.`); finishDirector(sm); }} disabled={aiBusy === 'director-voice'} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-60">Skip voice-over</button>
+          </div>
+          <p className="text-[11px] text-slate-500">Voice: {(AI_VOICES.ads.concat(AI_VOICES.female, AI_VOICES.male).find(([k]) => k === aiVoice) || ['', mine ? 'My voice' : aiVoice])[1]} · {(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} - change them in Voice-over.</p>
+        </div>
       )}
       {!clips.length && !projPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}
     </div>
