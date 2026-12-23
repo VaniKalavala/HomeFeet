@@ -6,6 +6,7 @@ import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, Ch
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
+import { compressAdVideo } from '../lib/compressVideo';
 
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string;
   trimStart?: number; srcDur?: number; thumb?: string }; // video: skip the first trimStart seconds of a srcDur-long file
@@ -869,6 +870,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [refWatch, setRefWatch] = useState(''); // the reference playing in its card
   const [refForm, setRefForm] = useState<{ title: string; notes: string; file: File | null }>({ title: '', notes: '', file: null });
   const [refBusy, setRefBusy] = useState('');
+  const [refPct, setRefPct] = useState(0); // making a big reference video smaller (%)
   const [logoFinds, setLogoFinds] = useState<LogoFind[] | null>(null); // null = not searched yet
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [dirStep, setDirStep] = useState(0);
@@ -2691,13 +2693,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (refs && refId && !refs.some((v) => v.id === refId)) setRefId(''); }, [refs, refId]);
   const uploadRef = async () => {
-    const f = refForm.file; if (!f) return;
+    const picked = refForm.file; if (!picked) return;
     setRefBusy('upload'); setMsg('');
     try {
-      if (f.size > 60 * 1024 * 1024) throw new Error('The video is larger than 60 MB.');
+      // videos over 20 MB are made smaller on this computer first (up to 500 MB)
+      setRefPct(0);
+      const f = picked.size > 20 * 1024 * 1024 ? (setRefBusy('compress'), await compressAdVideo(picked, setRefPct)) : picked;
+      setRefBusy('upload');
       const { frames, secs } = await grabFrames(f).catch(() => { throw new Error('Could not open this video. Use an MP4, WebM or MOV file.'); });
       const fd = new FormData();
-      fd.append('file', f); fd.append('title', refForm.title.trim() || f.name.replace(/\.[^.]+$/, '')); fd.append('notes', refForm.notes.trim());
+      fd.append('file', f); fd.append('title', refForm.title.trim() || picked.name.replace(/\.[^.]+$/, '')); fd.append('notes', refForm.notes.trim());
       fd.append('seconds', String(Math.round(secs * 10) / 10)); fd.append('frames', JSON.stringify(frames));
       const r = await fetch(`${API_BASE}/admin/ad-references`, { method: 'POST', headers: authHeader(), body: fd });
       const d = await r.json().catch(() => ({}));
@@ -2746,9 +2751,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           <input value={refForm.notes} onChange={(e) => setRefForm((f) => ({ ...f, notes: e.target.value.slice(0, 400) }))} placeholder="Style notes for the AI (optional), e.g. quick cuts, gold text, calm music" aria-label="Reference style notes" className="w-full rounded border border-slate-300 px-2 py-1 text-sm" />
           <div className="flex flex-wrap items-center gap-2">
             <input type="file" accept="video/mp4,video/webm,video/quicktime" aria-label="Reference video file" onChange={(e) => setRefForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} className="min-w-0 flex-1 text-xs" />
-            <button type="button" onClick={uploadRef} disabled={!refForm.file || refBusy === 'upload'} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Upload className="h-3.5 w-3.5" /> {refBusy === 'upload' ? 'Uploading…' : 'Add to library'}</button>
+            <button type="button" onClick={uploadRef} disabled={!refForm.file || refBusy === 'upload' || refBusy === 'compress'} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"><Upload className="h-3.5 w-3.5" /> {refBusy === 'compress' ? `Making it smaller… ${refPct}%` : refBusy === 'upload' ? 'Uploading…' : 'Add to library'}</button>
           </div>
-          <p className="text-[11px] text-slate-500">MP4, WebM or MOV, up to 60 MB.</p>
+          <p className="text-[11px] text-slate-500">MP4, WebM or MOV, up to 500 MB. Videos over 20 MB are made smaller on this computer before uploading (keep this tab open; it takes about as long as the video).</p>
+          {refForm.file && <p className="text-[11px] text-slate-600">Chosen: {(refForm.file.size / 1024 / 1024).toFixed(1)} MB{refForm.file.size > 20 * 1024 * 1024 ? ' - will be made smaller first' : ''}</p>}
         </div>
       )}
     </div>
