@@ -82,7 +82,7 @@ type Scene = { key: string; clipId: string; scene: string; line: string }; // cl
 type DraftMeta = {
   v: 1;
   clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trimStart?: number; srcDur?: number }>;
-  logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number }>;
+  logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean }>;
   voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
   finds: Array<{ key: string; kind: LogoKind; label: string; file: string }> | null;
   result: { file: string; ext: string; size: number } | null;
@@ -300,11 +300,11 @@ const drawCam = (ctx: CanvasRenderingContext2D, el: HTMLImageElement | HTMLVideo
 // it can sit anywhere (drag it on the preview) and keeps its place in any size.
 type LogoKind = 'company' | 'project';
 // from / till: when the logo shows (seconds; till 0 or unset = till the end)
-type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number };
+type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean }; // onCard false = not on the contact card
 const logoShownAt = (l: LogoItem, t: number) => t >= (l.from || 0) && (!l.till || t < (l.from || 0) + l.till);
 type Overlay = { title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
-  offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number;
+  offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number; offerOnCard?: boolean;
   // more offers (e.g. different prices): shown one after another in the same place, or all together stacked
   moreOffers?: string[]; offerShow?: 'turns' | 'together' };
 type OfferPos = 'top' | 'bottom' | 'free';
@@ -664,8 +664,8 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const font = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = ink;
-  const company = o.logos.find((l) => l.kind === 'company');
-  const project = o.logos.find((l) => l.kind === 'project');
+  const company = o.logos.find((l) => l.kind === 'company' && l.onCard !== false);
+  const project = o.logos.find((l) => l.kind === 'project' && l.onCard !== false);
   const boxed = (img: HTMLImageElement, size: number, cy: number) => {
     const b = logoBox({ img, size, x: 0.5, y: cy / H }, W, H);
     roundRect(ctx, b.x - m * 0.02, b.y - m * 0.02, b.w + m * 0.04, b.h + m * 0.04, m * 0.03);
@@ -679,7 +679,7 @@ const drawEndCard = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   if (project) { y += logoBox({ img: project.img, size: 0.22, x: 0, y: 0 }, W, H).h / 2; y += boxed(project.img, 0.22, y) / 2 + m * 0.08; }
   else if (o.title.trim()) { ctx.font = font(m * 0.075); wrap(ctx, o.title.trim(), W * 0.86, 2).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.09; }); }
   if (!company && o.company.trim()) { ctx.font = font(m * 0.042, 600); ctx.fillText(`by ${o.company.trim()}`.slice(0, 60), W / 2, y); y += m * 0.08; }
-  if (o.offer.trim()) { ctx.font = font(m * 0.05, 700); wrap(ctx, o.offer.trim(), W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.065; }); }
+  if (o.offerOnCard !== false && o.offer.trim()) { ctx.font = font(m * 0.05, 700); wrap(ctx, o.offer.trim(), W * 0.86, 3).forEach((l) => { ctx.fillText(l, W / 2, y); y += m * 0.065; }); }
   if (o.phone.trim()) {
     y += m * 0.04;
     ctx.font = font(m * 0.065);
@@ -792,6 +792,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [offerOut, setOfferOut] = useState('none');
   const [offerFrom, setOfferFrom] = useState(0);
   const [offerTill, setOfferTill] = useState(0);
+  const [offerOnCard, setOfferOnCard] = useState(true); // the offer is also on the contact card at the end
   const [endCard, setEndCard] = useState(true);
   const [endDur, setEndDur] = useState(3);
 
@@ -887,7 +888,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, moreOffers, offerShow };
+  const overlay: Overlay = { title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -1928,6 +1929,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                       </div>
                       <label className="flex items-center gap-2 text-sm text-slate-600">Size <input type="range" min={0.08} max={0.4} step={0.01} value={l.size} onChange={(e) => updateLogo(kind, { size: Number(e.target.value) })} className="flex-1 accent-teal-600" /></label>
                       <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.bg} onChange={(e) => updateLogo(kind, { bg: e.target.checked })} className="accent-teal-600" /> White box behind the logo</label>
+                      {endCard && <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={l.onCard !== false} onChange={(e) => updateLogo(kind, { onCard: e.target.checked })} className="accent-teal-600" /> Also show on the contact card at the end</label>}
                       <div className="flex flex-wrap items-center gap-1.5 text-sm text-slate-600">Show from
                         <select value={l.from || 0} onChange={(e) => updateLogo(kind, { from: Number(e.target.value) })} aria-label={`${name} starts at`} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30].concat([0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30].includes(l.from || 0) ? [] : [l.from || 0]).map((n) => <option key={n} value={n}>{n === 0 ? 'the start' : `${n}s`}</option>)}</select>
                         for
@@ -2053,12 +2055,14 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             ))}
             <div className="flex flex-wrap gap-4 text-sm text-slate-700">
               <label className="flex items-center gap-2">Show from
-                <select value={offerFrom} onChange={(e) => setOfferFrom(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15].map((n) => <option key={n} value={n}>{n === 0 ? 'the start' : `${n}s`}</option>)}</select>
+                <select value={offerFrom} onChange={(e) => setOfferFrom(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15].concat([0, 1, 2, 3, 4, 5, 6, 8, 10, 15].includes(offerFrom) ? [] : [offerFrom]).sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? 'the start' : `${n}s`}</option>)}</select>
               </label>
               <label className="flex items-center gap-2">Show for
-                <select value={offerTill} onChange={(e) => setOfferTill(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20].map((n) => <option key={n} value={n}>{n === 0 ? 'till the end' : `${n}s`}</option>)}</select>
+                <select value={offerTill} onChange={(e) => setOfferTill(Number(e.target.value))} className="rounded border border-slate-300 px-1 py-0.5 text-sm">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20].concat([0, 2, 3, 4, 5, 6, 8, 10, 15, 20].includes(offerTill) ? [] : [offerTill]).sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? 'till the end' : `${n}s`}</option>)}</select>
               </label>
             </div>
+            {endCard && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={offerOnCard} onChange={(e) => setOfferOnCard(e.target.checked)} className="accent-teal-600" /> Also show the offer on the contact card at the end</label>}
+            <p className="text-xs text-slate-500">Tip: drag the ends of the offer and logo bars on the timeline to make them shorter.</p>
             {!offer.trim() && <p className="text-xs text-amber-700">Type your offer text above first.</p>}
           </Section>
 
@@ -2287,7 +2291,33 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const selClipIdx = selClip ? clips.indexOf(selClip) : -1;
   const selVoiceClip = sel?.kind === 'voice' ? voices.find((v) => v.id === sel.id) || null : null;
   const offers = [offer, ...moreOffers].map((x) => x.trim()).filter(Boolean);
-  const offerEnd = offerTill > 0 ? Math.min(total, offerFrom + offerTill) : total;
+  const cardSeg = segs.find((g) => g.kind === 'end') || null;
+  const vidEnd = cardSeg ? cardSeg.start : total; // text and logos on the photos end where the contact card starts
+  const offerEnd = offerTill > 0 ? Math.min(vidEnd, offerFrom + offerTill) : vidEnd;
+  // drag the ends of a text / logo bar to make it shorter or longer (till = 0: till the contact card)
+  const barDrag = useRef<{ x: number; from: number; end: number } | null>(null);
+  const edges = (from: number, end: number, apply: (from: number, till: number) => void, name: string) => (['l', 'r'] as const).map((edge) => (
+    <div key={edge} role="slider" aria-label={`${name} ${edge === 'l' ? 'start' : 'end'}`} aria-valuenow={edge === 'l' ? from : end} title="Drag to make it shorter or longer"
+      className="absolute inset-y-0.5 z-10 flex w-3 cursor-ew-resize touch-none items-center justify-center" style={{ left: at(edge === 'l' ? from : end) - (edge === 'l' ? 0 : 12) }}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => { if (busy) return; e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); barDrag.current = { x: e.clientX, from, end }; }}
+      onPointerMove={(e) => {
+        const d = barDrag.current; if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const dt = (e.clientX - d.x) / pps, half05 = (v: number) => Math.round(v * 2) / 2;
+        let f = d.from, en = d.end;
+        if (edge === 'l') f = Math.max(0, Math.min(d.end - 0.5, half05(d.from + dt))); else en = Math.max(d.from + 0.5, Math.min(vidEnd, half05(d.end + dt)));
+        apply(f, en >= vidEnd - 0.05 ? 0 : Math.round((en - f) * 10) / 10);
+      }}
+      onPointerUp={() => { barDrag.current = null; }}>
+      <span className="h-3.5 w-1 rounded-full bg-slate-500/60" />
+    </div>
+  ));
+  // on the contact card or not (shown over the contact card part of the row)
+  const cardChip = (on: boolean, toggle: () => void, name: string) => cardSeg && (
+    <button type="button" onClick={toggle} aria-pressed={on} aria-label={`${name} on the contact card`} title={on ? `${name} is on the contact card - click to take it off` : `${name} is not on the contact card - click to add it`}
+      className={`absolute inset-y-0.5 truncate rounded-md border px-1 text-[10px] font-semibold ${on ? 'border-teal-300 bg-teal-50 text-teal-800' : 'border-dashed border-slate-300 bg-white text-slate-400'}`}
+      style={{ left: at(cardSeg.start) + 2, width: Math.max(24, cardSeg.duration * pps - 4) }}>{on ? '✓ Card' : '+ Card'}</button>
+  );
   const step = pps >= 30 ? 1 : pps >= 14 ? 2 : 5;
   const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step);
   const rowBtn = 'flex h-full w-full items-center justify-center text-slate-500 hover:text-teal-700';
@@ -2326,11 +2356,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const meta: DraftMeta = {
       v: 1,
       clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur })))).filter((c) => c.file),
-      logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till })))).filter((l) => l.file),
+      logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard })))).filter((l) => l.file),
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -2350,7 +2380,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, endCard, endDur,
     duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -2384,7 +2414,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       for (const l of m.logos || []) {
         const url = urlOf(l.file); if (!url) continue;
         const img = new Image(); img.src = url;
-        try { await img.decode(); lg.push({ kind: l.kind, url, img, x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till }); } catch { /* skip */ }
+        try { await img.decode(); lg.push({ kind: l.kind, url, img, x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard }); } catch { /* skip */ }
       }
       const vs: VoiceClip[] = [];
       for (const v of m.voices || []) {
@@ -2400,7 +2430,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed);
       put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
-      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
+      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
       put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol);
@@ -2508,16 +2538,20 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               {offers.length || title.trim()
                 ? <button type="button" onClick={() => openTool('text')} className="absolute inset-y-0.5 truncate rounded-md bg-amber-100 px-2 text-left text-[11px] font-semibold text-amber-900" style={{ left: at(offers.length ? offerFrom : 0), width: Math.max(40, ((offers.length ? offerEnd - offerFrom : total)) * pps) }}>T {offers.length ? offers.join(' · ') : title}</button>
                 : empty(`${tap} to add project name, offer, phone`, () => openTool('text'))}
+              {offers.length > 0 && edges(Math.min(offerFrom, vidEnd), offerEnd, (f, t) => { setOfferFrom(f); setOfferTill(t); }, 'Offer')}
+              {offer.trim() && cardChip(offerOnCard, () => setOfferOnCard(!offerOnCard), 'Offer')}
             </div>
             {/* logos: project logo row, then company logo row */}
             {(['project', 'company'] as const).map((kind, k) => {
               const l = logoOf(kind), name = kind === 'project' ? 'Project logo' : 'Company logo';
-              const from = Math.min(total, l?.from || 0), end = l?.till ? Math.min(total, from + l.till) : total;
+              const from = Math.min(vidEnd, l?.from || 0), end = l?.till ? Math.min(vidEnd, from + l.till) : vidEnd;
               return (
                 <div key={kind} className="absolute inset-x-0" style={{ top: 72 + k * 28, height: 28 }}>
                   {l
                     ? <button type="button" onClick={() => openTool('logos')} title={`${name}: ${fmtTime(from)} - ${fmtTime(end)}`} className={`absolute inset-y-0.5 flex items-center gap-1 truncate rounded-md px-1.5 text-left text-[11px] font-semibold ${kind === 'project' ? 'bg-sky-100 text-sky-900' : 'bg-indigo-100 text-indigo-900'}`} style={{ left: at(from), width: Math.max(40, (end - from) * pps) }}><img src={l.url} alt="" className="h-5 w-5 shrink-0 rounded bg-white object-contain" />{name}</button>
                     : empty(`${tap} to add ${name.toLowerCase()}`, () => openTool('logos'))}
+                  {l && edges(from, end, (f, t) => updateLogo(kind, { from: f, till: t }), name)}
+                  {l && cardChip(l.onCard !== false, () => updateLogo(kind, { onCard: l.onCard === false }), name)}
                 </div>
               );
             })}
