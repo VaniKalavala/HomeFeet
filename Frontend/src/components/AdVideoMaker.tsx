@@ -2722,16 +2722,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
       <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, camera moves, text, colours, music mood) with your own photos and details.</p>
       {refs === null ? <p className="text-xs text-slate-500">Loading reference videos…</p> : refs.length === 0 ? <p className="text-xs text-slate-500">No reference videos yet. Add one below; builders will see it here.</p> : (
-        <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+        <div className="flex max-h-[22rem] flex-wrap gap-2 overflow-y-auto">
           {refs.map((v) => { const on = refId === v.id; return (
-            <div key={v.id} className={`overflow-hidden rounded-lg border-2 bg-white ${on ? 'border-indigo-600' : 'border-slate-200'}`}>
+            <div key={v.id} className={`flex w-min min-w-[8rem] max-w-full flex-col overflow-hidden rounded-lg border-2 bg-white ${on ? 'border-indigo-600' : 'border-slate-200'}`}>
               {refWatch === v.id
-                ? <video src={v.url} controls autoPlay playsInline className="aspect-video w-full bg-black object-contain" />
-                : <button type="button" aria-pressed={on} aria-label={`Use ${v.title} as the reference`} onClick={() => setRefId(on ? '' : v.id)} className="relative block aspect-video w-full bg-slate-200">
-                    {v.thumb && <img src={v.thumb} alt="" className="h-full w-full object-cover" />}
+                ? <video src={v.url} controls autoPlay playsInline className="h-56 w-auto max-w-[calc(100vw-5rem)] bg-black object-contain" />
+                : <button type="button" aria-pressed={on} aria-label={`Use ${v.title} as the reference`} onClick={() => setRefId(on ? '' : v.id)} className="relative flex h-56 justify-center bg-slate-200">
+                    {v.thumb ? <img src={v.thumb} alt="" className="h-56 w-auto max-w-[calc(100vw-5rem)] object-cover" /> : <span className="block h-56 w-32" />}
                     {on && <span className="absolute right-1 top-1 rounded-full bg-indigo-600 p-0.5 text-white"><Check className="h-3.5 w-3.5" /></span>}
                   </button>}
-              <div className="flex items-center gap-1.5 px-2 py-1 text-[11px]">
+              <div className="flex w-0 min-w-full items-center gap-1.5 px-2 py-1 text-[11px]">
                 <button type="button" onClick={() => setRefId(on ? '' : v.id)} title={v.notes || v.title} className={`min-w-0 flex-1 truncate text-left font-semibold ${on ? 'text-indigo-700' : 'text-slate-700'}`}>{v.title}{v.seconds ? ` · ${Math.round(v.seconds)}s` : ''}</button>
                 <button type="button" onClick={() => setRefWatch(refWatch === v.id ? '' : v.id)} className="shrink-0 font-semibold text-teal-700">{refWatch === v.id ? 'Close' : 'Watch'}</button>
                 {isAdmin && <button type="button" onClick={() => removeRef(v)} disabled={refBusy === v.id} aria-label={`Remove ${v.title}`} className="shrink-0 text-red-600 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button>}
