@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowLeftToLine, BookmarkPlus, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
@@ -1453,6 +1453,57 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     setScript(parts.filter(Boolean).join(' ')); setScriptBefore('');
   };
   const authHeader = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
+  // ---- My voice library: voice pieces the builder saved (e.g. the sound of their own video) to use again ----
+  type LibVoice = { id: string; title: string; url: string; seconds: number };
+  const [voiceLib, setVoiceLib] = useState<LibVoice[] | null>(null);
+  const [libBusy, setLibBusy] = useState('');
+  const [libPlay, setLibPlay] = useState('');
+  const libAudio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    fetch(`${API_BASE}/ads/my-voice-clips`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { clips: [] })).then((d) => setVoiceLib(Array.isArray(d.clips) ? d.clips : [])).catch(() => setVoiceLib([]));
+    return () => { libAudio.current?.pause(); };
+  }, []);
+  const saveVoiceToLib = async (v: VoiceClip) => {
+    const def = v.label.replace(/^Video sound · /, '').replace(/ · \d+$/, '').trim().slice(0, 80) || 'My voice';
+    const title = window.prompt('Name for this voice in My voice library:', def);
+    if (title === null) return;
+    setLibBusy(v.id);
+    try {
+      // a small mono WAV (22 kHz) so it uploads quickly
+      const sr = 22050, off = new OfflineAudioContext(1, Math.max(1, Math.ceil(v.buf.duration * sr)), sr);
+      const src = off.createBufferSource(); src.buffer = v.buf; src.connect(off.destination); src.start();
+      const blob = toWav(await off.startRendering(), 600);
+      const fd = new FormData(); fd.append('file', blob, 'voice.wav'); fd.append('title', title.trim() || def); fd.append('seconds', String(Math.round(v.buf.duration * 10) / 10));
+      const r = await fetch(`${API_BASE}/ads/my-voice-clips`, { method: 'POST', headers: authHeader(), body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Could not save the voice.');
+      setVoiceLib((l) => [d.clip, ...(l || [])]);
+      setMsg(`Saved "${d.clip.title}" to My voice library. Use it in any video: Voice-over -> My voice library -> Add to video.`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save the voice.'); } finally { setLibBusy(''); }
+  };
+  const addLibVoice = async (c: LibVoice) => {
+    setLibBusy(c.id);
+    try {
+      const blob = await fetch(c.url).then((r) => { if (!r.ok) throw new Error('fetch'); return r.blob(); });
+      const buf = await ac().decodeAudioData(await blob.arrayBuffer());
+      snap();
+      const id = uid(), at = Math.min(Math.round(headRef.current * 10) / 10, Math.max(0, total - 0.2));
+      setVoices((l) => [...l, { id, buf, url: URL.createObjectURL(blob), start: at, vol: 1, label: c.title, wave: waveOf(buf) }]);
+      setSel({ kind: 'voice', id }); setSelVoice(id);
+      setMsg(`Added "${c.title}" at ${fmtTime(at)} (where the playhead is). Drag it on the voice-over row to move it.`);
+    } catch { setMsg('Could not open that voice. Check your internet connection and try again.'); } finally { setLibBusy(''); }
+  };
+  const playLib = (c: LibVoice) => {
+    libAudio.current?.pause();
+    if (libPlay === c.id) { setLibPlay(''); return; }
+    const a = new Audio(c.url); libAudio.current = a; a.onended = () => setLibPlay('');
+    a.play().catch(() => setLibPlay('')); setLibPlay(c.id);
+  };
+  const removeLib = async (c: LibVoice) => {
+    if (!window.confirm(`Remove "${c.title}" from My voice library? Videos already using it keep it.`)) return;
+    const r = await fetch(`${API_BASE}/ads/my-voice-clips/${c.id}`, { method: 'DELETE', headers: authHeader() }).catch(() => null);
+    if (r?.ok) { if (libPlay === c.id) { libAudio.current?.pause(); setLibPlay(''); } setVoiceLib((l) => (l || []).filter((x) => x.id !== c.id)); } else setMsg('Could not remove it. Please try again.');
+  };
   const readError = async (r: Response) => { try { return (await r.json()).error as string; } catch { return ''; } };
   // text: a line of the builder's own script, heard with the chosen pitch and speed
   const playSample = async (voice: string, text = '') => {
@@ -2553,6 +2604,25 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4" /> Upload voice file<input type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) decodeVoice(f, 'Uploaded voice'); e.target.value = ''; }} /></label>
               {voiceBuf && <button type="button" onClick={() => { setVoiceBuf(null); if (voiceUrl) URL.revokeObjectURL(voiceUrl); setVoiceUrl(''); }} className="text-sm font-semibold text-red-600">Remove</button>}
             </div>
+            <div data-testid="voice-lib" className="rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-violet-900"><BookmarkPlus className="h-4 w-4" /> My voice library</p>
+              {voiceLib === null ? <p className="mt-1 text-xs text-slate-500">Loading…</p> : !voiceLib.length ? (
+                <p className="mt-1 text-xs text-slate-600">Save any voice piece here to use it again in other videos: click the piece on the voice-over row (for example the sound of your own video), then press "Save to my voices".</p>
+              ) : (
+                <div className="mt-1.5 space-y-1">
+                  {voiceLib.map((c) => (
+                    <div key={c.id} className="flex items-center gap-2 rounded-md bg-white px-2 py-1.5 text-sm">
+                      <button type="button" onClick={() => playLib(c)} aria-label={`${libPlay === c.id ? 'Stop' : 'Play'} ${c.title}`} className="rounded-full bg-violet-100 p-1.5 text-violet-700 hover:bg-violet-200">{libPlay === c.id ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}</button>
+                      <span className="min-w-0 flex-1 truncate font-semibold text-slate-800">{c.title}</span>
+                      {c.seconds > 0 && <span className="shrink-0 text-xs text-slate-500">{fmtTime(c.seconds)}</span>}
+                      <button type="button" onClick={() => addLibVoice(c)} disabled={!!libBusy || busy} className="shrink-0 rounded-md bg-violet-600 px-2 py-1 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-50">{libBusy === c.id ? 'Adding…' : 'Add to video'}</button>
+                      <button type="button" onClick={() => removeLib(c)} aria-label={`Remove ${c.title} from My voice library`} className="shrink-0 rounded p-1 text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-slate-500">"Add to video" puts it where the playhead is.</p>
+                </div>
+              )}
+            </div>
             {recording && (
               <div className="flex items-center gap-3 rounded-lg bg-red-50 px-3 py-2">
                 <span className="h-3 w-3 animate-pulse rounded-full bg-red-600" />
@@ -3006,6 +3076,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           {tool('vcutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutVoice(selVoiceClip, 'before'))}
           {tool('vcuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutVoice(selVoiceClip, 'after'))}
           {tool('vcopy', <Copy className="h-5 w-5" />, 'Copy here', () => copyVoiceHere(selVoiceClip))}
+          {tool('vsave', <BookmarkPlus className="h-5 w-5" />, libBusy === selVoiceClip.id ? 'Saving…' : 'Save to my voices', () => saveVoiceToLib(selVoiceClip), { disabled: !!libBusy })}
           {tool('vmove', selVoiceClip.bg ? <Mic className="h-5 w-5" /> : <Music className="h-5 w-5" />, selVoiceClip.bg ? 'Move to voice' : 'Move to music', () => {
             snap(); patchVoice(selVoiceClip.id, { bg: !selVoiceClip.bg });
             setMsg(selVoiceClip.bg ? 'Moved back to the voice-over row.' : 'Moved to background music: it plays at the music volume and gets quieter while a voice speaks. Drag it on the music row to move it.');

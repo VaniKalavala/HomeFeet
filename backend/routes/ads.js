@@ -140,6 +140,49 @@ router.delete('/my-videos/:id', requireUser, async (req, res) => {
   } catch (e) { send(res, e); }
 });
 
+// AD Video Maker: the builder's own voice library ("My voice library") - voice pieces
+// saved to use again in later videos (e.g. the sound of their own video).
+const VOICE_CLIP_TYPES = { 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/wave': '.wav', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/webm': '.webm', 'audio/ogg': '.ogg' };
+const MAX_VOICE_CLIPS = 50;
+const voiceClipUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file');
+const voiceClipView = (d) => ({ id: String(d._id), title: d.title, url: d.url, seconds: d.seconds || 0, size: d.size || 0, createdAt: d.createdAt });
+const voiceBucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+router.get('/my-voice-clips', requireUser, async (req, res) => {
+  try {
+    const list = await require('../models/AdMyVoiceClip').find({ userId: String(req.user._id) }).sort({ createdAt: -1 }).limit(MAX_VOICE_CLIPS).lean();
+    res.json({ clips: list.map(voiceClipView) });
+  } catch (e) { send(res, e); }
+});
+router.post('/my-voice-clips', requireUser, (req, res) => {
+  voiceClipUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The voice is too long to save (over 10 MB). Cut it shorter first.' : 'Could not read the voice.' });
+      const file = req.file;
+      const type = String(file?.mimetype || '').split(';')[0].toLowerCase();
+      if (!file || !file.size) return res.status(400).json({ error: 'Choose a voice to save.' });
+      if (!VOICE_CLIP_TYPES[type]) return res.status(400).json({ error: 'Save a voice recording (WAV, MP3, M4A, WebM or OGG).' });
+      const Model = require('../models/AdMyVoiceClip');
+      if (await Model.countDocuments({ userId: String(req.user._id) }) >= MAX_VOICE_CLIPS) return res.status(400).json({ error: `My voice library is full (${MAX_VOICE_CLIPS} voices). Remove one you no longer need first.` });
+      const title = String(req.body?.title || '').replace(/[<>\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'My voice';
+      const id = await new Promise((resolve, reject) => {
+        const stream = voiceBucket().openUploadStream(`voice_${req.user._id}_${Date.now()}${VOICE_CLIP_TYPES[type]}`, { contentType: type, metadata: { originalName: file.originalname, adVoiceClip: true, userId: String(req.user._id) } });
+        stream.on('error', reject); stream.on('finish', () => resolve(stream.id.toString())); stream.end(file.buffer);
+      });
+      const doc = await Model.create({ userId: String(req.user._id), title, url: `${API_ORIGIN()}/api/files/${id}`, fileId: id, seconds: Math.max(0, Math.min(600, Number(req.body?.seconds) || 0)), size: file.size });
+      res.json({ clip: voiceClipView(doc) });
+    } catch (e) { send(res, e); }
+  });
+});
+router.delete('/my-voice-clips/:id', requireUser, async (req, res) => {
+  try {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ error: 'Voice not found' });
+    const doc = await require('../models/AdMyVoiceClip').findOneAndDelete({ _id: req.params.id, userId: String(req.user._id) });
+    if (!doc) return res.status(404).json({ error: 'Voice not found' });
+    try { await voiceBucket().delete(new mongoose.Types.ObjectId(doc.fileId)); } catch { /* already gone */ }
+    res.json({ ok: true });
+  } catch (e) { send(res, e); }
+});
+
 // AD Video Maker: reference ad videos (added by the admin) for the AI Director.
 router.get('/references', requireUser, async (_req, res) => {
   try { res.json({ references: await require('../lib/adReferences').listReferences() }); }
