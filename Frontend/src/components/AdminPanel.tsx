@@ -1330,7 +1330,12 @@ const AdminPanel: React.FC = () => {
     }
   };
   const [aiAdminView, setAiAdminView] = useState<'leads' | 'intro'>('leads');
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling' | 'siteVisits' | 'adVideo'>('properties');
+  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling' | 'siteVisits' | 'adVideo'>(() => {
+    // Page refreshed: open the section that was open (kept for this browser tab only)
+    try { const p = sessionStorage.getItem('adminPage') || ''; if (['properties', 'builders', 'builderContacts', 'membership', 'inquiries', 'whatsapp', 'testimonials', 'loginHistory', 'ownerContactAccess', 'plans', 'adCampaigns', 'metaFunds', 'balances', 'aiCalling', 'siteVisits', 'adVideo'].includes(p)) return p as 'properties'; } catch { /* ignore */ }
+    return 'properties';
+  });
+  useEffect(() => { try { sessionStorage.setItem('adminPage', activeAdminPage); } catch { /* ignore */ } }, [activeAdminPage]);
   // Ad campaigns waiting for review, for the count on the Ad Campaigns tab.
   const [adReviewCount, setAdReviewCount] = useState(0);
   useEffect(() => {

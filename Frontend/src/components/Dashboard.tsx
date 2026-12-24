@@ -100,6 +100,14 @@ const formatDate = (value?: string | null) => {
   return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
+// The dashboard tab that was open before a page refresh (this browser tab only); plan pages are not kept.
+const savedDashboardTab = () => {
+  try {
+    const t = sessionStorage.getItem(`dashboardTab:${localStorage.getItem('phone') || ''}`) || '';
+    return ['posted', 'shortlisted', 'contacted', 'prospectBuyers', 'myLeads', 'marketingLeads', 'adCampaigns', 'adVideo', 'team', 'aiCalling', 'campaignReport'].includes(t) ? t : '';
+  } catch { return ''; }
+};
+
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const paymentInProgressRef = useRef(false);
@@ -161,6 +169,9 @@ const Dashboard: React.FC = () => {
       // Links from the Billing page: /dashboard?tab=socialMedia etc.
       const askedTab = new URLSearchParams(window.location.search).get('tab');
       if (askedTab && ['subscription', 'socialMedia', 'aiPlan', 'adCampaigns', 'aiCalling'].includes(askedTab)) return askedTab as 'subscription';
+      // Page refreshed: open the tab that was open (kept for this browser tab only)
+      const kept = savedDashboardTab();
+      if (kept) return kept as 'posted';
       // A builder's team member (remembered on this device) starts on Marketing Leads.
       try {
         const cached = JSON.parse(localStorage.getItem(`workspace:${localStorage.getItem('phone') || ''}`) || 'null');
@@ -170,6 +181,8 @@ const Dashboard: React.FC = () => {
       return isAdmin ? 'campaignReport' : 'posted';
     }
   );
+  // remember the open tab, so a refresh comes back to it
+  useEffect(() => { try { sessionStorage.setItem(`dashboardTab:${localStorage.getItem('phone') || ''}`, activeTab); } catch { /* ignore */ } }, [activeTab]);
   // Account Desk > Subscription Plans (and Billing links) change ?tab= while this page is open.
   const location = useLocation();
   useEffect(() => {
@@ -302,7 +315,7 @@ const Dashboard: React.FC = () => {
     setBuyerContactCredits(Number(localStorage.getItem('buyerContactCredits') || 0));
     if (!defaultTabApplied) {
       setDefaultTabApplied(true);
-      if (storedAccountType === 'buyer') setActiveTab('shortlisted');
+      if (storedAccountType === 'buyer' && !['shortlisted', 'contacted'].includes(savedDashboardTab())) setActiveTab('shortlisted');
     }
   }, [navigate, defaultTabApplied]);
 
