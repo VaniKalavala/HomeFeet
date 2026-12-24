@@ -13,7 +13,7 @@ const LANGS = {
   'gu-IN': 'Gujarati', 'pa-IN': 'Punjabi', 'od-IN': 'Odia'
 };
 const MOVES = ['flyin', 'reveal', 'flyover', 'walk', 'look', 'gentle', 'still'];
-const STYLES = ['plain', 'classic', 'strip', 'ribbon', 'tag', 'burst', 'card', 'glass', 'neon'];
+const STYLES = ['plain', 'classic', 'strip', 'ribbon', 'tag', 'burst', 'card', 'glass', 'neon', 'darkbox', 'pin', 'festive', 'gold3d'];
 const COLOURS = ['teal', 'emerald', 'green', 'cyan', 'blue', 'navy', 'indigo', 'purple', 'magenta', 'red', 'maroon', 'orange', 'gold', 'brown', 'slate'];
 const VOICES = {
   female: ['priya', 'ishita', 'neha', 'kavya', 'simran', 'ritu', 'suhani', 'roopa'],

@@ -10,7 +10,7 @@ const TEXT_IN = ['slide', 'fade', 'flash', 'zoom', 'pop', 'drop', 'left', 'right
 const TEXT_LOOP = ['none', 'pulse', 'shine', 'blink', 'shake', 'float', 'glow', 'wave', 'heartbeat', 'swing'];
 const TEXT_OUT = ['none', 'fade', 'flash', 'zoom', 'shrink', 'slide', 'blur', 'flip', 'drop'];
 const COLOURS = ['teal', 'emerald', 'green', 'cyan', 'blue', 'navy', 'indigo', 'purple', 'magenta', 'red', 'maroon', 'orange', 'gold', 'brown', 'slate'];
-const STYLES = ['plain', 'classic', 'strip', 'ribbon', 'tag', 'burst', 'card', 'glass', 'neon'];
+const STYLES = ['plain', 'classic', 'strip', 'ribbon', 'tag', 'burst', 'card', 'glass', 'neon', 'darkbox', 'pin', 'festive', 'gold3d'];
 
 const SCHEMA = {
   type: 'object',
@@ -42,7 +42,7 @@ Answer only from what you see and hear. Fields:
 - cameraSpeed and moves: how the camera moves on the shots: flyin (push towards a building from above), reveal (pull back), flyover (sweep across), walk (forward at eye level), look (slow turn), gentle (slight zoom), still.
 - textAmount, textPosition: how much text is on the video and whether it mostly sits at the top or bottom.
 - textIn, textLoop, textOut: how the main text comes in (slide, fade/dissolve, flash, zoom, pop = bounce, drop, left, right, spin, wipe, type = typewriter, words = word by word, letters = letters rise, blur = blur in, flip, elastic, glitch, rise = rises from a mask, none), what it does while on screen (none, pulse, shine, blink, shake, float, glow, wave, heartbeat, swing) and how it goes out (none = stays, fade, flash, zoom, shrink, slide, blur, flip, drop).
-- textStyle: plain (just words) or the closest banner look: classic, strip, ribbon, tag, burst, card, glass, neon.
+- textStyle: plain (just words) or the closest banner look: classic, strip, ribbon, tag, burst, card, glass, neon, darkbox (dark rounded box), pin (dark box with a location pin), festive (red badge with a gold frame), gold3d (big bold yellow 3D letters, no box).
 - colours: the main colours of the text and banners (one to three).
 - musicMood: a few words (e.g. "upbeat electronic", "calm piano", "none").
 - voiceTone: a few words about the voice-over (e.g. "energetic male", "warm female", "none").

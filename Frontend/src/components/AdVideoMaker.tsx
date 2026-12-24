@@ -185,8 +185,27 @@ const adFont = (px: number, weight = 800) => `${weight} ${Math.round(px)}px "Seg
 
 const OFFER_STYLES: Array<[string, string]> = [
   ['plain', 'Plain text'], ['classic', 'Classic box'], ['strip', 'Full-width strip'], ['ribbon', 'Ribbon'], ['tag', 'Price tag'],
-  ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow']
+  ['burst', 'Star burst'], ['card', 'White card + label'], ['glass', 'Glass'], ['neon', 'Neon glow'],
+  ['darkbox', 'Dark box'], ['pin', 'Location pin'], ['festive', 'Festive gold'], ['gold3d', 'Bold 3D gold']
 ];
+// a colour mixed towards black (k = 0..1)
+const shade = (hex: string, k: number) => {
+  const h = /^#?([0-9a-f]{6})$/i.exec(hex.trim())?.[1] || '1f2937';
+  const c = [0, 2, 4].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * (1 - k)));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+};
+// a red map pin (location), centred at cx, with its point at the bottom
+const drawPin = (ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) => {
+  const r = size * 0.36, top = cy - size * 0.5 + r;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = size * 0.12; ctx.shadowOffsetY = size * 0.04;
+  ctx.beginPath(); ctx.arc(cx, top, r, Math.PI * 0.82, Math.PI * 0.18); ctx.lineTo(cx, cy + size * 0.5); ctx.closePath();
+  const g = ctx.createLinearGradient(cx - r, top - r, cx + r, cy + size * 0.5); g.addColorStop(0, '#f87171'); g.addColorStop(1, '#b91c1c');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath(); ctx.arc(cx, top, r * 0.42, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.restore();
+};
 // short names for the size buttons (name, where to use it)
 // AI voice-over voices (Sarvam bulbul:v3, and bulbul:v4-flash voices made for ads) and the languages it speaks.
 const AI_VOICES: Record<'ads' | 'female' | 'male', [string, string][]> = {
@@ -582,13 +601,14 @@ const layoutOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     return { lines, w: d, h: d, fs, lh };
   }
   const plain = o.offerStyle === 'plain'; // no box: slightly bigger letters
-  const fs = m * (plain ? 0.06 : 0.05), lh = m * (plain ? 0.072 : 0.062);
-  ctx.font = adFont(fs, plain ? 900 : 800);
+  const big = o.offerStyle === 'gold3d'; // big bold 3D letters, no box
+  const fs = m * (big ? 0.075 : plain ? 0.06 : 0.05), lh = m * (big ? 0.088 : plain ? 0.072 : 0.062);
+  ctx.font = big ? `italic ${adFont(fs, 900)}` : adFont(fs, plain ? 900 : 800);
   const lines = wrap(ctx, text, o.offerStyle === 'strip' ? W - pad * 4 : W * 0.8, 2);
   const tw = widest(lines);
-  const extra: Record<string, number> = { ribbon: m * 0.12, tag: m * 0.15, glass: m * 0.11, plain: m * 0.03 };
+  const extra: Record<string, number> = { ribbon: m * 0.12, tag: m * 0.15, glass: m * 0.11, plain: m * 0.03, pin: m * 0.08 + fs * 0.95, festive: m * 0.16, gold3d: m * 0.06, darkbox: m * 0.09 };
   const w = o.offerStyle === 'strip' ? W : Math.min(W - pad * 2 - (o.offerStyle === 'ribbon' ? m * 0.08 : 0), tw + (extra[o.offerStyle] ?? m * 0.08));
-  const h = lines.length * lh + m * 0.04 + (o.offerStyle === 'card' ? m * 0.03 : 0) + (o.offerStyle === 'strip' ? m * 0.02 : 0);
+  const h = lines.length * lh + m * 0.04 + (o.offerStyle === 'card' ? m * 0.03 : 0) + (o.offerStyle === 'strip' ? m * 0.02 : 0) + (o.offerStyle === 'festive' ? m * 0.035 : 0) + (o.offerStyle === 'darkbox' || o.offerStyle === 'pin' ? m * 0.012 : 0);
   return { lines, w, h, fs, lh };
 };
 
@@ -600,8 +620,8 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
   const { w, h, lines, fs, lh } = L;
   const ink = inkOn(c1, c2), accInk = inkOn(accent);
   const grad = () => { const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, c1); g.addColorStop(1, c2); return g; };
-  const text = (cx: number, cy: number, color: string, weight = 800, outline = '') => {
-    ctx.font = adFont(fs, weight); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+  const text = (cx: number, cy: number, color: string | CanvasGradient, weight = 800, outline = '', italic = false) => {
+    ctx.font = italic ? `italic ${adFont(fs, weight)}` : adFont(fs, weight); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
     if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = fs * 0.14; ctx.lineJoin = 'round'; }
     const put = (t: string, px: number, py: number) => { if (outline) ctx.strokeText(t, px, py); ctx.fillText(t, px, py); };
     let left = chars < 0 ? Infinity : chars;
@@ -675,6 +695,47 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
     ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = m * 0.003; ctx.stroke();
     ctx.save(); roundRect(ctx, x, y, w, h, m * 0.02); ctx.clip(); ctx.fillStyle = accent; ctx.fillRect(x, y, m * 0.018, h); ctx.restore();
     text(x + w / 2 + m * 0.009, y + h / 2, '#ffffff');
+  } else if (st === 'darkbox' || st === 'pin') {
+    // deep glossy box in a dark shade of the main colour (like a premium label)
+    const r = m * 0.022;
+    shadow(true); roundRect(ctx, x, y, w, h, r);
+    const g = ctx.createLinearGradient(x, y, x, y + h); g.addColorStop(0, shade(c1, 0.55)); g.addColorStop(1, shade(c1, 0.78));
+    ctx.fillStyle = g; ctx.fill(); shadow(false);
+    ctx.save(); roundRect(ctx, x, y, w, h, r); ctx.clip();
+    const hi = ctx.createLinearGradient(x, y, x, y + h * 0.5); hi.addColorStop(0, 'rgba(255,255,255,.16)'); hi.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = hi; ctx.fillRect(x, y, w, h * 0.5); ctx.restore();
+    roundRect(ctx, x, y, w, h, r); ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = m * 0.002; ctx.stroke();
+    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = m * 0.01; ctx.shadowOffsetY = m * 0.003;
+    if (st === 'pin') {
+      const iw = fs * 0.95;
+      drawPin(ctx, x + m * 0.035 + iw / 2, y + h / 2, fs * 1.05);
+      text(x + m * 0.035 + iw + (w - m * 0.035 - iw) / 2, y + h / 2, '#ffffff', 900);
+    } else text(x + w / 2, y + h / 2, '#ffffff', 900);
+    shadow(false);
+  } else if (st === 'festive') {
+    // festive offer badge: rich red with a double gold frame, gold corners and gold letters
+    const r = m * 0.03, gold = (y0: number, y1: number) => { const g = ctx.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, '#fff3b0'); g.addColorStop(0.45, '#f5c542'); g.addColorStop(0.55, '#d99a1e'); g.addColorStop(1, '#fde68a'); return g; };
+    shadow(true); roundRect(ctx, x, y, w, h, r);
+    const red = ctx.createLinearGradient(x, y, x, y + h); red.addColorStop(0, '#c81e1e'); red.addColorStop(1, '#7a0f12');
+    ctx.fillStyle = red; ctx.fill(); shadow(false);
+    ctx.lineWidth = m * 0.009; ctx.strokeStyle = gold(y, y + h); roundRect(ctx, x, y, w, h, r); ctx.stroke();
+    const ins = m * 0.014; ctx.lineWidth = m * 0.003; roundRect(ctx, x + ins, y + ins, w - ins * 2, h - ins * 2, r * 0.7); ctx.stroke();
+    // gold diamonds at the sides and dots at the corners
+    ctx.fillStyle = gold(y, y + h);
+    [x, x + w].forEach((ex) => { const d = m * 0.022; ctx.beginPath(); ctx.moveTo(ex, y + h / 2 - d); ctx.lineTo(ex + d * 0.7, y + h / 2); ctx.lineTo(ex, y + h / 2 + d); ctx.lineTo(ex - d * 0.7, y + h / 2); ctx.closePath(); ctx.fill(); });
+    [[x + ins * 2.2, y + ins * 2.2], [x + w - ins * 2.2, y + ins * 2.2], [x + ins * 2.2, y + h - ins * 2.2], [x + w - ins * 2.2, y + h - ins * 2.2]].forEach(([px, py]) => { ctx.beginPath(); ctx.arc(px, py, m * 0.005, 0, Math.PI * 2); ctx.fill(); });
+    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = m * 0.008; ctx.shadowOffsetY = m * 0.003;
+    text(x + w / 2, y + h / 2, gold(y + h * 0.2, y + h * 0.8), 900, '#5b0a0c');
+    shadow(false);
+  } else if (st === 'gold3d') {
+    // big slanted yellow letters with a deep 3D edge and a soft shadow - no box
+    const d = Math.max(1, fs * 0.018), cx = x + w / 2, cy = y + h / 2;
+    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = m * 0.02; ctx.shadowOffsetY = m * 0.01;
+    text(cx + d * 6, cy + d * 6, '#5a3a06', 900, '', true);
+    shadow(false);
+    for (let k = 5; k >= 1; k--) text(cx + d * k, cy + d * k, k > 3 ? '#8a5a0b' : '#b7791f', 900, '', true);
+    const g = ctx.createLinearGradient(0, cy - fs * 0.6, 0, cy + fs * 0.6); g.addColorStop(0, '#fff7c2'); g.addColorStop(0.5, '#fde047'); g.addColorStop(1, '#f2b705');
+    text(cx, cy, g, 900, '', true);
   } else if (st === 'neon') {
     roundRect(ctx, x, y, w, h, m * 0.025); ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill();
     ctx.shadowColor = accent; ctx.shadowBlur = m * 0.035; ctx.strokeStyle = accent; ctx.lineWidth = m * 0.006; ctx.stroke(); ctx.stroke();
