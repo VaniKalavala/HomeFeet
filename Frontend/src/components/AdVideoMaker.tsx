@@ -548,12 +548,17 @@ type LogoKind = 'company' | 'project';
 // from / till: when the logo shows (seconds; till 0 or unset = till the end)
 type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }; // onCard false = not on the contact card; cardX/Y: moved there (centre, 0-1)
 const logoShownAt = (l: LogoItem, t: number) => t >= (l.from || 0) && (!l.till || t < (l.from || 0) + l.till);
-type Overlay = { titleAnim?: string; cardText?: string; title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
+type Overlay = { texts?: TextItem[]; titleAnim?: string; cardText?: string; title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
   offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number; offerOnCard?: boolean; phoneXY?: { x: number; y: number } | null; phoneOnPhotos?: boolean; phoneOnCard?: boolean; cardTextXY?: { x: number; y: number } | null; cardTextBg?: 'none' | 'box' | 'theme'; // false = phone number hidden there // phoneXY: phone moved on the contact card
   // more offers (e.g. different prices): shown one after another in the same place, or all together stacked
   moreOffers?: string[]; offerShow?: 'turns' | 'together' };
 type OfferPos = 'top' | 'bottom' | 'free';
+// extra text on the video (text tracks): its own words, place (centre, share of width / height), design, effects and time
+type TextItem = { id: string; text: string; x: number; y: number; style: string; fxIn: string; fxLoop: string; fxOut: string; from: number; till: number };
+// a text item drawn like the offer, in its own place and time
+const textOverlay = (o: Overlay, it: TextItem): Overlay => ({ ...o, offer: it.text, moreOffers: [], offerShow: 'turns', offerPos: 'free', offerX: it.x, offerY: it.y, offerStyle: it.style, offerIn: it.fxIn, offerLoop: it.fxLoop, offerOut: it.fxOut, offerFrom: it.from, offerTill: it.till, offerOnCard: false });
+const textShownAt = (it: TextItem, t: number, tEnd: number) => t >= it.from && t <= (it.till > 0 ? Math.min(tEnd, it.from + it.till) : tEnd);
 
 const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
   const m = Math.min(W, H); const size = m * l.size;
@@ -1011,6 +1016,8 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
   }
   // offer banner(s), with their effects
   drawOffers(ctx, W, H, o, t, tEnd, still);
+  // extra text items (text tracks); the still preview shows the ones on screen at the playhead
+  (o.texts || []).forEach((it) => { if (it.text.trim() && (!still || textShownAt(it, t, tEnd))) drawOfferFx(ctx, W, H, textOverlay(o, it), t, tEnd, still); });
   // logos, wherever they were placed
   o.logos.filter((l) => still || logoShownAt(l, t)).forEach((l) => drawLogo(ctx, l, W, H));
 };
@@ -1188,7 +1195,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const deskPanelRef = useRef<HTMLDivElement>(null);
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
-  const dragRef = useRef<{ kind: LogoKind | 'offer' | 'phone' | 'cardText'; dx: number; dy: number; card?: boolean } | null>(null);
+  const dragRef = useRef<{ kind: LogoKind | 'offer' | 'phone' | 'cardText' | 'text'; dx: number; dy: number; card?: boolean; id?: string } | null>(null);
   const [hoverLogo, setHoverLogo] = useState(false);
   const [offerPos, setOfferPos] = useState<OfferPos>('top');
   const [offerXY, setOfferXY] = useState({ x: 0.5, y: 0.5 });
@@ -1198,6 +1205,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [titleAnim, setTitleAnim] = useState('none'); // project name animation
   const [look, setLook] = useState('none'); // colour look of the photos and videos
   const [fxExtras, setFxExtras] = useState<string[]>([]); // effects on top: swirl, sparkle, snow, leak, flare, grain
+  const [texts, setTexts] = useState<TextItem[]>([]); // extra text on the video (text tracks)
+  const [selText, setSelText] = useState('');
+  const patchText = (id: string, p: Partial<TextItem>) => setTexts((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  // where text on the photos ends: the start of the contact card (or the end of the video)
+  const textEnd = () => segs.find((g) => g.kind === 'end')?.start ?? total;
+  const addText = () => {
+    const id = uid(), from = Math.max(0, Math.min(Math.round(headRef.current * 2) / 2, textEnd() - 1));
+    setTexts((l) => [...l, { id, text: 'Your text here', x: 0.5, y: 0.3 + 0.12 * (l.length % 4), style: 'darkbox', fxIn: 'pop', fxLoop: 'none', fxOut: 'fade', from, till: 4 }]);
+    setSelText(id);
+  };
   const [offerFrom, setOfferFrom] = useState(0);
   const [offerTill, setOfferTill] = useState(0);
   const [offerOnCard, setOfferOnCard] = useState(true);
@@ -1312,7 +1329,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { titleAnim, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
+  const overlay: Overlay = { texts, titleAnim, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -1629,6 +1646,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const cardLogoAt = (x: number, y: number) => [...endCardPlan(W, H, overlay).spots].reverse().find((sp) => { const b = logoBox({ img: sp.img, size: sp.size, x: sp.x / W, y: sp.y / H }, W, H); const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g; });
   const phoneAt = (x: number, y: number) => { const b = cardPillBox; if (!b || b.W !== W || b.H !== H || !phone.trim()) return null; const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g ? b : null; };
   const cardTextAt = (x: number, y: number) => { const b = cardTextBox; if (!b || b.W !== W || b.H !== H || !cardText.trim()) return null; const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g ? b : null; };
+  // the text item under the pointer (one on screen at the playhead), for dragging it
+  const textAt = (x: number, y: number) => {
+    const ctx = canvasRef.current?.getContext('2d'); if (!ctx) return null;
+    const end = segsRef.current.find((g) => g.kind === 'end')?.start ?? total, g = Math.min(W, H) * 0.02;
+    for (const it of [...texts].reverse()) {
+      if (!it.text.trim() || !textShownAt(it, headRef.current, end)) continue;
+      const r = offerRect(ctx, W, H, textOverlay(overlay, it));
+      if (r && x >= r.x - g && x <= r.x + r.L.w + g && y >= r.y - g && y <= r.y + r.L.h + g) return { it, r };
+    }
+    return null;
+  };
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (playing || exporting) return;
     const p = canvasPoint(e);
@@ -1644,7 +1672,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     }
     const l = logoAt(p.x, p.y);
     if (l) dragRef.current = { kind: l.kind, dx: p.x - l.x * W, dy: p.y - l.y * H };
-    else {
+    else if (textAt(p.x, p.y)) {
+      const { it, r } = textAt(p.x, p.y)!;
+      const c = { x: r.x + r.L.w / 2, y: r.y + r.L.h / 2 };
+      patchText(it.id, { x: c.x / W, y: c.y / H }); setSelText(it.id);
+      dragRef.current = { kind: 'text', id: it.id, dx: p.x - c.x, dy: p.y - c.y };
+    } else {
       const r = offerBoxAt(p.x, p.y);
       if (!r) return;
       const c = { x: r.x + r.L.w / 2, y: r.y + r.L.h / 2 };
@@ -1659,9 +1692,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (d?.kind === 'cardText') setCardTextXY({ x: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), y: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) });
     else if (d?.kind === 'phone') setPhoneXY({ x: Math.min(0.9, Math.max(0.1, (p.x - d.dx) / W)), y: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) });
     else if (d?.card && d.kind !== 'offer') { const k = d.kind; setLogos((list) => list.map((l) => (l.kind === k ? { ...l, cardX: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), cardY: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) } : l))); }
+    else if (d?.kind === 'text' && d.id) patchText(d.id, { x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
     else if (d && d.kind === 'offer') setOfferXY({ x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
     else if (d) updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H });
-    else setHoverLogo(!playing && !exporting && Boolean(onCardNow() ? cardLogoAt(p.x, p.y) || phoneAt(p.x, p.y) || cardTextAt(p.x, p.y) : logoAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
+    else setHoverLogo(!playing && !exporting && Boolean(onCardNow() ? cardLogoAt(p.x, p.y) || phoneAt(p.x, p.y) || cardTextAt(p.x, p.y) : logoAt(p.x, p.y) || textAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
   };
   const onPointerUp = () => { dragRef.current = null; };
 
@@ -2662,6 +2696,34 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 {segs.some((g) => g.kind === 'end') && <button type="button" onClick={() => { const sg = segs.find((g) => g.kind === 'end'); if (sg) goTo(Math.min(total, sg.start + Math.min(1, sg.duration / 2))); }} className="ml-3 text-xs font-semibold text-teal-700 underline">Show the contact card</button>}
               </div>
             )}
+            <div data-testid="more-text" className="space-y-2 rounded-lg border border-orange-200 bg-orange-50/50 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-orange-900">More text on the video</span>
+                <button type="button" onClick={addText} disabled={texts.length >= 6} className="rounded-md bg-orange-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-600 disabled:opacity-50">+ Add text</button>
+              </div>
+              {!texts.length && <p className="text-[11px] text-slate-600">Add more lines of text (up to 6), each with its own words, design and effects. Each one gets its own row on the timeline: drag the ends of its row to choose when it shows, and drag the text on the picture to place it anywhere.</p>}
+              {texts.map((it, k) => (
+                <div key={it.id} className={`space-y-1.5 rounded-md border bg-white p-2 ${selText === it.id ? 'border-orange-400' : 'border-slate-200'}`} onFocus={() => setSelText(it.id)}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-700">Text {k + 1}</span>
+                    <span className="text-[11px] text-slate-500">{fmtTime(Math.min(it.from, textEnd()))} - {it.till > 0 ? fmtTime(Math.min(textEnd(), it.from + it.till)) : 'the end'}</span>
+                    <button type="button" onClick={() => goTo(Math.min(total, it.from + 0.6))} className="text-[11px] font-semibold text-teal-700 underline">Show it</button>
+                    <button type="button" onClick={() => { setTexts((l) => l.filter((x) => x.id !== it.id)); if (selText === it.id) setSelText(''); }} aria-label={`Delete text ${k + 1}`} className="ml-auto text-xs font-semibold text-red-600">Delete</button>
+                  </div>
+                  <textarea value={it.text} onChange={(e) => patchText(it.id, { text: e.target.value.slice(0, 80) })} rows={2} className={input} aria-label={`Words of text ${k + 1}`} />
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-semibold text-slate-600">
+                    {([['Design', OFFER_STYLES, 'style'], ['Comes in with', FX_IN, 'fxIn'], ['While on screen', FX_LOOP, 'fxLoop'], ['Goes out with', FX_OUT, 'fxOut']] as const).map(([name, list, key]) => (
+                      <label key={key} className="block">{name}
+                        <select value={it[key]} aria-label={`${name} for text ${k + 1}`} onChange={(e) => patchText(it.id, { [key]: e.target.value } as Partial<TextItem>)} className="mt-0.5 w-full rounded border border-slate-300 px-1 py-1 text-xs font-normal text-slate-800">
+                          {list.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {texts.length > 0 && <p className="text-[11px] text-slate-500">To move a text, put the playhead where it shows ("Show it"), then drag it on the picture.</p>}
+            </div>
           </Section>
 
           <Section title="Colours &amp; design" summary={`${pal.name} · ${(OFFER_STYLES.find(([k]) => k === offerStyle) || OFFER_STYLES[0])[1]}${offerStyle === 'plain' ? '' : ' banner'}`} {...sec('design')}>
@@ -3013,6 +3075,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const cardSeg = segs.find((g) => g.kind === 'end') || null;
   const vidEnd = cardSeg ? cardSeg.start : total; // text and logos on the photos end where the contact card starts
   const offerEnd = offerTill > 0 ? Math.min(vidEnd, offerFrom + offerTill) : vidEnd;
+  const nT = texts.length; // text track rows on the timeline
   // drag the ends of a text / logo bar to make it shorter or longer (till = 0: till the contact card)
   const barDrag = useRef<{ x: number; from: number; end: number } | null>(null);
   const edges = (from: number, end: number, apply: (from: number, till: number) => void, name: string) => (['l', 'r'] as const).map((edge) => (
@@ -3080,7 +3143,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg, sceneKey: v.sceneKey, text: v.text })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -3100,7 +3163,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
     duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -3151,7 +3214,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       setClips(cl); setLogos(lg); setVoices(vs); setLogoFinds(finds); setResult(res);
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
-      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k)));
+      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); if (Array.isArray(st.texts)) setTexts(st.texts.filter((x: TextItem) => x && typeof x.text === 'string' && x.id)); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k)));
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setDirMade, st.dirMade); put(setResultSaved, st.resultSaved); put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
@@ -3233,6 +3296,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       <div className="flex w-10 shrink-0 flex-col border-r border-slate-100 pt-4">
         <div className="h-7"><button type="button" aria-label="Music" onClick={() => openTool('music')} className={rowBtn}><Music className="h-4 w-4" /></button></div>
         <div className="h-7"><button type="button" aria-label="Text and offers" onClick={() => openTool('text')} className={rowBtn}><Type className="h-4 w-4" /></button></div>
+        {texts.map((it, k) => <div key={it.id} className="h-7"><button type="button" aria-label={`Text ${k + 1}`} title={`Text ${k + 1}`} onClick={() => { setSelText(it.id); openTool('text'); }} className={rowBtn}><Type className="h-4 w-4 text-orange-500" /></button></div>)}
         <div className="h-7"><button type="button" aria-label="Project logo" title="Project logo" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4" /></button></div>
         <div className="h-7"><button type="button" aria-label="Company logo" title="Company logo" onClick={() => openTool('logos')} className={rowBtn}><ImagePlus className="h-4 w-4 text-indigo-600" /></button></div>
         <div className="h-12"><label aria-label="Add photos or videos" className={`${rowBtn} cursor-pointer`}><Film className="h-4 w-4" /><input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { addFiles(e.target.files, selClipIdx); e.target.value = ''; }} /></label></div>
@@ -3240,7 +3304,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       </div>
       <div className="relative min-w-0 flex-1">
         <div ref={tlRef} onScroll={onTlScroll} className={`overflow-x-auto overflow-y-hidden pb-1 ${isMobile ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}>
-          <div className="relative" style={{ width: isMobile ? total * pps + tlW : Math.max(tlW, total * pps + half + 40), height: 16 + 28 * 4 + 48 + 36 }}>
+          <div className="relative" style={{ width: isMobile ? total * pps + tlW : Math.max(tlW, total * pps + half + 40), height: 16 + 28 * (4 + nT) + 48 + 36 }}>
             {/* ruler (click to jump there) */}
             <div className="absolute inset-x-0 top-0 z-30 h-4 cursor-pointer touch-none" title="Click or drag to move the playhead"
               onPointerDown={(e) => { if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); goTo(Math.round(((e.clientX - r.left - half) / pps) * 10) / 10); }}
@@ -3264,12 +3328,24 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               {offer.trim() && cardChip(offerOnCard, () => setOfferOnCard(!offerOnCard), 'Offer')}
               {phone.trim() && cardChip(phoneOnCard, () => setPhoneOnCard(!phoneOnCard), 'Phone number')}
             </div>
+            {/* text tracks: one row each (drag the ends to choose when it shows) */}
+            {texts.map((it, k) => {
+              const from = Math.min(it.from, vidEnd), end = it.till > 0 ? Math.min(vidEnd, it.from + it.till) : vidEnd;
+              return (
+                <div key={it.id} className="absolute inset-x-0" style={{ top: 72 + k * 28, height: 28 }}>
+                  <button type="button" onClick={() => { setSelText(it.id); openTool('text'); }} aria-label={`Text track ${k + 1}: ${it.text}`}
+                    className={`absolute inset-y-0.5 truncate rounded-md px-2 text-left text-[11px] font-semibold text-orange-900 ${selText === it.id ? 'bg-orange-200 ring-2 ring-orange-400' : 'bg-orange-100'}`}
+                    style={{ left: at(from), width: Math.max(30, (end - from) * pps) }}>T {it.text.trim() || '(empty)'}</button>
+                  {edges(from, end, (f2, t2) => patchText(it.id, { from: f2, till: t2 }), `Text ${k + 1}`)}
+                </div>
+              );
+            })}
             {/* logos: project logo row, then company logo row */}
             {(['project', 'company'] as const).map((kind, k) => {
               const l = logoOf(kind), name = kind === 'project' ? 'Project logo' : 'Company logo';
               const from = Math.min(vidEnd, l?.from || 0), end = l?.till ? Math.min(vidEnd, from + l.till) : vidEnd;
               return (
-                <div key={kind} className="absolute inset-x-0" style={{ top: 72 + k * 28, height: 28 }}>
+                <div key={kind} className="absolute inset-x-0" style={{ top: 72 + nT * 28 + k * 28, height: 28 }}>
                   {l
                     ? <button type="button" onClick={() => openTool('logos')} title={`${name}: ${fmtTime(from)} - ${fmtTime(end)}`} className={`absolute inset-y-0.5 flex items-center gap-1 truncate rounded-md px-1.5 text-left text-[11px] font-semibold ${kind === 'project' ? 'bg-sky-100 text-sky-900' : 'bg-indigo-100 text-indigo-900'}`} style={{ left: at(from), width: Math.max(40, (end - from) * pps) }}><img src={l.url} alt="" className="h-5 w-5 shrink-0 rounded bg-white object-contain" />{name}</button>
                     : empty(`${tap} to add ${name.toLowerCase()}`, () => openTool('logos'))}
@@ -3279,7 +3355,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               );
             })}
             {/* clips */}
-            <div className="absolute inset-x-0" style={{ top: 128, height: 48 }}>
+            <div className="absolute inset-x-0" style={{ top: 128 + nT * 28, height: 48 }}>
               {segs.length === 0 && empty(`${tap} + Add clips below to add photos and videos`, () => {})}
               {segs.map((sg) => {
                 const isSel = sg.clip && sel?.kind === 'clip' && sel.id === sg.clip.id;
@@ -3305,7 +3381,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               {dropLine !== null && <div data-testid="clip-drop" className="pointer-events-none absolute -inset-y-1 z-40 w-1 -translate-x-1/2 rounded bg-teal-500" style={{ left: at(dropLine) }} />}
             </div>
             {/* voice-overs (drag to move) */}
-            <div className="absolute inset-x-0" style={{ top: 176, height: 36 }}>
+            <div className="absolute inset-x-0" style={{ top: 176 + nT * 28, height: 36 }}>
               {speechVoices.length === 0 && empty(`${tap} to add voice-over here`, () => { setSelVoice('new'); openTool('voice'); })}
               {speechVoices.map((v) => pieceEl(v))}
             </div>
