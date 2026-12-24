@@ -7,6 +7,7 @@ import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
 import { compressAdVideo } from '../lib/compressVideo';
+import { uploadAdFile } from './AdCampaigns';
 
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string; trans?: string; // trans: how the video changes into this clip
   trimStart?: number; srcDur?: number; thumb?: string; // video: skip the first trimStart seconds of a srcDur-long file
@@ -1008,6 +1009,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [dirStep, setDirStep] = useState(0);
   const [dirReview, setDirReview] = useState(true); // true: stop before the voice-over so the builder can check the script
   const [restored, setRestored] = useState(false); // the saved video (if any) has been put back
+  const [dirMade, setDirMade] = useState(false); // the AI Director already made this video and script (kept until New video / a new plan)
   const [dirMin, setDirMin] = useState(false); // "Check the script" box minimized
   const [dirPending, setDirPending] = useState<{ sceneMode: boolean; done: string } | null>(null); // AI Director progress: 1 video, 2 script, 3 music, 4 voice-over, 5 done
   const sampleRef = useRef<HTMLAudioElement | null>(null);
@@ -1024,6 +1026,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<{ url: string; ext: string; size: number } | null>(null);
+  const [resultSaved, setResultSaved] = useState(false); // the finished video is in Ad Campaigns (My AD videos)
+  const [adSave, setAdSave] = useState<{ pct: number; stage: string } | null>(null);
   const [msg, setMsg] = useState('');
   const acRef = useRef<AudioContext | null>(null);
   const onPlayTick = useRef<((t: number, playing: boolean) => void) | null>(null); // phone editor: move the timeline while playing
@@ -1840,7 +1844,22 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   };
   // AI Director: send small pictures of the clips + the details; Claude sends back the plan
   // (order, time and camera move per clip, text, colours, music, script, voice), applied here.
-  const runDirector = async () => {
+  const runDirector = async (fresh = false) => {
+    // already planned: keep this video and script, go straight to the voice-over (steps 1-3 done)
+    const sceneMade = scenes.some((x) => x.line.trim());
+    if (dirMade && !fresh && clips.length && (sceneMade || script.trim())) {
+      setMsg(''); setDirStep(4); setDirMin(false);
+      const done = 'AI Director: your video and script are already made, so they were kept (press "Make a new video & script" for new ones).';
+      if (dirReview || mine) { setDirPending({ sceneMode: sceneMade, done }); return; }
+      setAiBusy('director-voice');
+      try {
+        const text = sceneMade ? scenes.map((x) => x.line.trim()).filter(Boolean).join(' ') : script.trim();
+        await directorVoice(clips, scenes, sceneMade, aiVoice, aiLang, text, done);
+        await finishDirector(sceneMade);
+      } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); setDirStep(0); }
+      setAiBusy('');
+      return;
+    }
     let list = clips;
     if (!list.length && projId && projPick.length) list = await addProjectMedia();
     if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
@@ -1885,6 +1904,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const fromScenes = sc.map((x) => x.line.trim()).filter(Boolean).join(' ');
       if (fromScenes || p.script) { setScript((fromScenes || p.script).slice(0, SCRIPT_MAX)); setScriptBefore(''); }
       setScenes(sc.some((x) => x.line) ? sc : []);
+      setDirMade(true);
       if (p.language) setAiLang(p.language);
       setDirStep(3); await pause();
       // 3. background music
@@ -1923,6 +1943,23 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     setScript(lines.sort((a, b) => a[0] - b[0]).map(([, t]) => t).join(' ')); setScriptBefore('');
   };
 
+  // Save the finished video to the builder's account, for "My AD videos" in Ad Campaigns
+  const saveToCampaigns = async () => {
+    if (!result || adSave) return;
+    setMsg(''); setAdSave({ pct: 0, stage: 'Getting ready' });
+    try {
+      const blob = await fetch(result.url).then((r) => r.blob());
+      const name = (title.trim() || 'AD video').replace(/[^\w\s-]+/g, '').trim().slice(0, 50) || 'AD video';
+      const file = new File([blob], `${name}.${result.ext}`, { type: result.ext === 'mp4' ? 'video/mp4' : 'video/webm' });
+      const up = await uploadAdFile(file, (pct, stage) => setAdSave({ pct, stage: stage === 'Compressing' ? 'Making it smaller' : 'Uploading' }));
+      const first = clips[0]?.el; const thumb = first ? frameOf(first, 240) : '';
+      const r = await fetch(`${API_BASE}/ads/my-videos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ url: up.url, title: title.trim() || 'AD video', seconds: Math.round(total * 10) / 10, thumb }) });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not save the video. Please try again.');
+      setResultSaved(true);
+      setMsg('Saved to Ad Campaigns. To use it: Posted Properties -> Promote on your project -> Video -> pick it under "My AD videos" (also under Change banner / video of a campaign).');
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save the video. Please try again.'); }
+    setAdSave(null);
+  };
   // ---- drawing ----
   const drawAt = (t: number, live: boolean) => {
     const cv = canvasRef.current; if (!cv) return;
@@ -1982,7 +2019,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const run = async (record: boolean, from = 0) => {
     if (from >= total - 0.05) from = 0;
     if (!segs.length) { setMsg('Add at least one photo or video clip.'); return; }
-    stopPreview(); setMsg(''); setResult(null);
+    stopPreview(); setMsg(''); setResult(null); setResultSaved(false);
     const ctx = ac();
     const music = await loadMusic(musicId);
     const dest = record ? ctx.createMediaStreamDestination() : null;
@@ -2568,7 +2605,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               <div className="mt-3 w-full rounded-lg border border-green-200 bg-green-50 p-3 text-sm">
                 <p className="font-bold text-green-800">Your video is ready ({(result.size / 1024 / 1024).toFixed(1)} MB, {result.ext.toUpperCase()})</p>
                 <a href={result.url} download={`homefeet-ad-${Date.now()}.${result.ext}`} className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-4 py-2 font-bold text-white hover:bg-green-700"><Download className="h-4 w-4" /> Download video</a>
-                <p className="mt-2 text-xs text-green-900">Upload it in Ad Campaigns, or share it on WhatsApp, Facebook, Instagram and YouTube.{result.ext === 'webm' ? ' This browser saved a WebM file; for an MP4, use the latest Chrome or Edge.' : ''}</p>
+                {result.ext === 'mp4' && (resultSaved
+                  ? <p className="mt-2 text-xs font-bold text-green-800">✓ Saved to Ad Campaigns - pick it under "My AD videos" when you promote your project.</p>
+                  : <button type="button" onClick={saveToCampaigns} disabled={!!adSave} className="ml-2 mt-2 inline-flex items-center gap-1.5 rounded-lg border border-green-600 bg-white px-4 py-2 font-bold text-green-700 hover:bg-green-100 disabled:opacity-60">{adSave ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> {adSave.stage}… {adSave.pct}%</> : <><Upload className="h-4 w-4" /> Save to Ad Campaigns</>}</button>)}
+                <p className="mt-2 text-xs text-green-900">{result.ext === 'mp4' ? 'Save it to Ad Campaigns to use it in an ad, or download it to' : 'Download it to'} share on WhatsApp, Facebook, Instagram and YouTube.{result.ext === 'webm' ? ' This browser saved a WebM file; for an MP4, use the latest Chrome or Edge.' : ''}</p>
               </div>
             )}
           </>
@@ -2654,7 +2694,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
       s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
-        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId },
+        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
     const used = [...new Set([...meta.clips, ...meta.clips.flatMap((c) => c.parts || []), ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
@@ -2674,7 +2714,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
   }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
-    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
+    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
   useEffect(() => {
@@ -2726,7 +2766,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
       put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
-      put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
+      put(setDirMade, st.dirMade); put(setResultSaved, st.resultSaved); put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
       put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol); put(setRefId, st.refId);
       setRestored(true);
@@ -3149,9 +3189,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <p className="mt-1 text-[11px] text-slate-500">{dirReview ? 'The AI stops after writing the script, so you can read and change it before the voice-over is made.' : 'The AI makes the voice-over straight away. You can still change the script later in Voice-over.'}</p>
       </div>
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
+      {dirMade && !dirBusy && <p className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800 ring-1 ring-emerald-200">Your video and script are already made - <b>Create my ad</b> keeps them and goes straight to the voice-over. For a new plan from the AI, press <b>Make a new video &amp; script</b>.</p>}
       <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
       </button>
+      {dirMade && !dirBusy && <button type="button" onClick={() => { if (window.confirm('Make a new video and script with the AI? The order, timing, text and script you have now will be replaced (Undo brings them back).')) runDirector(true); }} disabled={aiBusy === 'project' || !clips.length} className="w-full rounded-lg border border-fuchsia-300 bg-white px-4 py-2 text-sm font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-60">Make a new video &amp; script</button>}
       {dirStep > 0 && (
         <ol className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
           {[`Making the video from your photos (order, timing, camera moves, text)`, `Writing the script from your photos in ${(AI_LANGS.find(([k]) => k === aiLang) || ['', 'English'])[1]}`, 'Adding background music', 'Making the voice-over'].map((t, k) => {

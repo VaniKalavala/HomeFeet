@@ -90,6 +90,43 @@ const api = async (path: string, method = 'GET', body?: object) => {
   return data;
 };
 
+// Videos made in the AD Video Maker and saved with "Save to Ad Campaigns".
+type MyVideo = { id: string; title: string; url: string; seconds: number; thumb: string; createdAt?: string };
+const MyAdVideos = ({ selected, onPick }: { selected: string; onPick: (url: string) => void }) => {
+  const [list, setList] = useState<MyVideo[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api('/my-videos').then((d) => setList(Array.isArray(d.videos) ? d.videos : [])).catch((e) => { setErr(e.message); setList([]); });
+  }, []);
+  const remove = async (v: MyVideo) => {
+    if (!window.confirm(`Remove "${v.title}" from My AD videos? Ads already using it keep it.`)) return;
+    try { await api(`/my-videos/${v.id}`, 'DELETE'); setList((l) => (l || []).filter((x) => x.id !== v.id)); } catch (e: any) { setErr(e.message); }
+  };
+  if (list === null) return <p className="mt-2 text-xs text-slate-500">Loading My AD videos…</p>;
+  return (
+    <div className="mt-3" data-testid="my-ad-videos">
+      <p className="text-xs font-semibold text-slate-700">Or pick one of My AD videos (made in the AD Video Maker):</p>
+      {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+      {!list.length ? (
+        <p className="mt-1 text-xs text-slate-500">None yet. In the AD Video Maker press "Make video", then "Save to Ad Campaigns".</p>
+      ) : (
+        <div className="mt-1 flex flex-wrap gap-2">
+          {list.map((v) => (
+            <div key={v.id} className={`relative w-32 overflow-hidden rounded-lg border-2 bg-white ${selected === v.url ? 'border-teal-500' : 'border-slate-200'}`}>
+              <button type="button" onClick={() => onPick(v.url)} className="block w-full text-left" aria-label={`Use ${v.title}`}>
+                {v.thumb ? <img src={v.thumb} alt="" className="h-20 w-full object-cover" /> : <div className="flex h-20 items-center justify-center bg-slate-200 text-slate-500"><Play className="h-6 w-6" /></div>}
+                <span className="block truncate px-1.5 pt-1 text-[11px] font-semibold text-slate-800">{v.title}</span>
+                <span className="block px-1.5 pb-1 text-[10px] text-slate-500">{v.seconds ? `${Math.round(v.seconds)} s · ` : ''}{selected === v.url ? '✓ Chosen' : 'Use this'}</span>
+              </button>
+              <button type="button" onClick={() => remove(v)} className="absolute right-1 top-1 rounded-full bg-white/90 p-0.5 text-slate-600 hover:text-red-600" aria-label={`Remove ${v.title}`}><X className="h-3 w-3" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 // Extra ad spend of earlier campaigns (+, added to the next payment) or
 // unused budget of ended ones (-, taken off it). Same rule as the server
 // (lib/adCarry.js): extra spend in full, a credit never below zero.
@@ -553,7 +590,8 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadMedia(f, 'video'); }} />
                     </label>
                     <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 500 MB (big videos are made smaller automatically). Best: 15–60 seconds, square (1:1) or vertical (4:5 / 9:16). Shown on Facebook & Instagram; Google Search ads are text only.</p>
-                    {form.videoUrl && <p className="mt-1 text-xs font-semibold text-green-700">✓ Video uploaded</p>}
+                    {form.videoUrl && <p className="mt-1 text-xs font-semibold text-green-700">✓ Video chosen</p>}
+                    <MyAdVideos selected={form.videoUrl} onPick={(url) => set({ videoUrl: url, mediaType: 'video' })} />
                     <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video (also shown for {END_CARD_SECONDS} seconds at the end of the video):</p>
                   </div>
                 )}
@@ -813,6 +851,7 @@ const ChangeMediaModal: React.FC<{ campaign: AdCampaign; onClose: () => void; on
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f, 'video'); }} />
             </label>
             <p className="mt-1 text-xs text-slate-500">MP4 or MOV, up to 500 MB (big videos are made smaller automatically). Best: 15–60 seconds, square or vertical.</p>
+            <MyAdVideos selected={videoUrl} onPick={(url) => { setVideoUrl(url); setMediaType('video'); }} />
             <p className="mt-2 text-xs font-semibold text-slate-700">Cover image for the video (also shown for {END_CARD_SECONDS} seconds at the end of the video):</p>
           </div>
         )}

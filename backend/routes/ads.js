@@ -105,6 +105,41 @@ router.post('/upload', requireUser, (req, res) => {
   });
 });
 
+// AD Video Maker -> Ad Campaigns: the builder's saved videos ("My AD videos").
+// The video is uploaded first with /upload (so it is the builder's own ad file).
+const myVideoView = (d) => ({ id: String(d._id), title: d.title, url: d.url, seconds: d.seconds || 0, size: d.size || 0, thumb: d.thumb || '', createdAt: d.createdAt });
+router.get('/my-videos', requireUser, async (req, res) => {
+  try {
+    const list = await require('../models/AdMyVideo').find({ userId: String(req.user._id) }).sort({ createdAt: -1 }).limit(40).lean();
+    res.json({ videos: list.map(myVideoView) });
+  } catch (e) { send(res, e); }
+});
+router.post('/my-videos', requireUser, async (req, res) => {
+  try {
+    const url = String(req.body?.url || '');
+    const m = /\/api\/files\/([a-f0-9]{24})$/i.exec(url);
+    if (!m || !url.startsWith(`${API_ORIGIN()}/api/files/`)) return res.status(400).json({ error: 'Upload the video first.' });
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+    const file = await bucket.find({ _id: new mongoose.Types.ObjectId(m[1]) }).next();
+    if (!file || file.metadata?.userId !== String(req.user._id) || !/^video\//.test(file.contentType || '')) return res.status(400).json({ error: 'Upload the video first.' });
+    const thumb = typeof req.body?.thumb === 'string' && req.body.thumb.length <= 120 * 1024 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(req.body.thumb) ? req.body.thumb : '';
+    const title = String(req.body?.title || '').replace(/[<>\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'AD video';
+    const Model = require('../models/AdMyVideo');
+    const old = await Model.findOne({ userId: String(req.user._id), fileId: m[1] }).lean();
+    if (old) return res.json({ video: myVideoView(old) });
+    const doc = await Model.create({ userId: String(req.user._id), title, url, fileId: m[1], seconds: Math.max(0, Math.min(600, Number(req.body?.seconds) || 0)), size: file.length || 0, thumb });
+    res.json({ video: myVideoView(doc) });
+  } catch (e) { send(res, e); }
+});
+router.delete('/my-videos/:id', requireUser, async (req, res) => {
+  try {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ error: 'Video not found' });
+    const r = await require('../models/AdMyVideo').deleteOne({ _id: req.params.id, userId: String(req.user._id) });
+    if (!r.deletedCount) return res.status(404).json({ error: 'Video not found' });
+    res.json({ ok: true }); // the file stays: a campaign may already use it
+  } catch (e) { send(res, e); }
+});
+
 // AD Video Maker: reference ad videos (added by the admin) for the AI Director.
 router.get('/references', requireUser, async (_req, res) => {
   try { res.json({ references: await require('../lib/adReferences').listReferences() }); }
