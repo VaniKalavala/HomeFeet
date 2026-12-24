@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
@@ -1165,7 +1165,30 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     }
     return next;
   };
-  const move = (i: number, d: number) => setClips((c) => { const n = [...c]; const j = i + d; if (j < 0 || j >= n.length) return c; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  // Put clip i at place `to` (0 = first). Voice pieces said over a clip (its own video sound, scene lines) move with it; music stays.
+  const reorder = (i: number, to: number) => {
+    if (i < 0 || i >= clips.length || to < 0 || to >= clips.length || to === i) return;
+    snap();
+    const next = [...clips]; const [c] = next.splice(i, 1); next.splice(to, 0, c);
+    const was = buildTimeline(clips, endCard, endDur).segs, now = buildTimeline(next, endCard, endDur).segs;
+    const key = (sg: Seg) => sg.clip?.id || 'end';
+    const shift = new Map(was.map((sg) => [key(sg), (now.find((x) => key(x) === key(sg))?.start ?? sg.start) - sg.start]));
+    setClips(next);
+    setVoices((l) => l.map((v) => {
+      if (v.bg) return v;
+      const sg = [...was].reverse().find((x) => x.start <= v.start + 0.05);
+      const d = sg ? shift.get(key(sg)) || 0 : 0;
+      return d ? { ...v, start: Math.max(0, Math.round((v.start + d) * 10) / 10) } : v;
+    }));
+  };
+  const move = (i: number, d: number) => reorder(i, i + d);
+  // drag a clip along the timeline to put it somewhere else (mouse: any clip; touch: the selected clip)
+  const [clipDrag, setClipDrag] = useState<{ id: string; dx: number } | null>(null);
+  const clipDragRef = useRef<{ id: string; x: number; moved: boolean } | null>(null);
+  const clipDragged = useRef(false);
+  const [moveTo, setMoveTo] = useState(false);
+  const selId = sel?.kind === 'clip' ? sel.id : '';
+  useEffect(() => { setMoveTo(false); }, [selId]);
   const remove = (i: number) => setClips((c) => { if (!c.some((x, k) => k !== i && x.url === c[i].url)) URL.revokeObjectURL(c[i].url); return c.filter((_, k) => k !== i); });
   // video: skip the first ts seconds (the length is kept within what is left)
   const setTrim = (i: number, ts: number) => setClips((c) => c.map((x, k) => {
@@ -2619,6 +2642,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   );
   const half = 20; // playhead near the left edge of the timeline
   const at = (t: number) => half + t * pps;
+  const dragTo = (id: string, dx: number) => {
+    const sg = segs.find((x) => x.clip?.id === id); if (!sg) return -1;
+    const mid = sg.start + sg.duration / 2 + dx / pps;
+    return segs.filter((x) => x.clip && x.clip.id !== id && x.start + x.duration / 2 < mid).length;
+  };
+  const dropLine = (() => {
+    if (!clipDrag) return null;
+    const to = dragTo(clipDrag.id, clipDrag.dx), others = segs.filter((x) => x.clip && x.clip.id !== clipDrag.id);
+    if (to < 0 || !others.length) return null;
+    return to === 0 ? others[0].start : others[to - 1].start + others[to - 1].duration;
+  })();
   const selClip = sel?.kind === 'clip' ? clips.find((c) => c.id === sel.id) || null : null;
   const selClipIdx = selClip ? clips.indexOf(selClip) : -1;
   const selVoiceClip = sel?.kind === 'voice' ? voices.find((v) => v.id === sel.id) || null : null;
@@ -2899,16 +2933,23 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 const bg = sg.clip ? (sg.clip.kind === 'image' ? sg.clip.url : sg.clip.thumb || '') : '';
                 const c = sg.clip, td = c && trimDrag?.kind === 'clip' && trimDrag.id === c.id ? trimDrag : null;
                 const dl = td?.side === 'l' ? td.d : 0, dur = sg.duration + (td ? (td.side === 'r' ? td.d : -td.d) : 0);
+                const dragging = c && clipDrag?.id === c.id ? clipDrag : null;
                 return (
-                  <button key={sg.clip?.id || 'end'} type="button" onClick={() => (sg.clip ? setSel(isSel ? null : { kind: 'clip', id: sg.clip.id }) : openTool('camera'))}
-                    className={`absolute inset-y-0.5 overflow-hidden rounded-md border-2 text-left ${isSel ? 'z-10 border-amber-400' : 'border-white'} ${sg.clip ? 'bg-slate-700' : 'bg-gradient-to-br from-teal-600 to-cyan-700'}`}
-                    style={{ left: at(sg.start + dl), width: Math.max(8, dur * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
+                  <button key={sg.clip?.id || 'end'} type="button" aria-label={c ? `Clip ${sg.index + 1}` : 'Contact card'}
+                    onClick={() => { if (clipDragged.current) { clipDragged.current = false; return; } if (sg.clip) setSel(isSel ? null : { kind: 'clip', id: sg.clip.id }); else openTool('camera'); }}
+                    onPointerDown={(e) => { if (!c || busy || (e.pointerType !== 'mouse' && !isSel)) return; clipDragged.current = false; e.currentTarget.setPointerCapture(e.pointerId); clipDragRef.current = { id: c.id, x: e.clientX, moved: false }; }}
+                    onPointerMove={(e) => { const d = clipDragRef.current; if (!d || !c || d.id !== c.id) return; const dx = e.clientX - d.x; if (Math.abs(dx) > 6) d.moved = true; if (d.moved) setClipDrag({ id: c.id, dx }); }}
+                    onPointerUp={(e) => { const d = clipDragRef.current; clipDragRef.current = null; setClipDrag(null); if (!d || !c || !d.moved) return; clipDragged.current = true; const to = dragTo(c.id, e.clientX - d.x); const from = clips.findIndex((q) => q.id === c.id); if (to >= 0 && to !== from) { reorder(from, to); setSel({ kind: 'clip', id: c.id }); setMsg(`Moved the clip to place ${to + 1}. Its own sound and voice lines moved with it.`); } }}
+                    onPointerCancel={() => { clipDragRef.current = null; setClipDrag(null); }}
+                    className={`absolute inset-y-0.5 overflow-hidden rounded-md border-2 text-left ${isSel ? 'z-10 touch-none border-amber-400' : 'border-white'} ${dragging ? 'z-30 cursor-grabbing opacity-80 shadow-lg' : c ? 'cursor-grab' : ''} ${sg.clip ? 'bg-slate-700' : 'bg-gradient-to-br from-teal-600 to-cyan-700'}`}
+                    style={{ left: at(sg.start + dl) + (dragging ? dragging.dx : 0), width: Math.max(8, dur * pps), backgroundImage: bg ? `url(${bg})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }}>
                     <span className={`absolute bottom-0.5 rounded bg-black/55 px-1 text-[9px] font-semibold text-white ${isSel ? 'left-4' : 'left-1'}`}>{sg.clip ? `${dur.toFixed(1)}s` : 'Contact card'}</span>
                     {isSel && c && trimHandle('clip', c.id, 'l', c.kind === 'video' ? -(c.trimStart || 0) : Math.min(0, c.duration - c.maxDuration), Math.max(0, c.duration - 0.5))}
                     {isSel && c && trimHandle('clip', c.id, 'r', Math.min(0, 0.5 - c.duration), Math.max(0, c.maxDuration - c.duration))}
                   </button>
                 );
               })}
+              {dropLine !== null && <div data-testid="clip-drop" className="pointer-events-none absolute -inset-y-1 z-40 w-1 -translate-x-1/2 rounded bg-teal-500" style={{ left: at(dropLine) }} />}
             </div>
             {/* voice-overs (drag to move) */}
             <div className="absolute inset-x-0" style={{ top: 176, height: 36 }}>
@@ -2931,6 +2972,18 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           The voice-over is {fmtTime(Math.ceil(overBy))} longer than the video. <span className="ml-auto shrink-0 font-bold text-teal-700 underline">Fit it</span>
         </button>
       )}
+      {selClip && moveTo && clips.length > 1 && (
+        <div data-testid="move-to" className="flex items-center gap-1.5 overflow-x-auto border-b border-teal-100 bg-teal-50 px-2 py-1.5">
+          <span className="shrink-0 text-[11px] font-bold text-teal-900">Put clip {selClipIdx + 1}:</span>
+          {[{ to: 0, label: 'At the start', thumb: '' }, ...clips.map((q, k) => ({ q, k })).filter(({ k }) => k !== selClipIdx).map(({ q, k }) => ({ to: k < selClipIdx ? k + 1 : k, label: `After clip ${k + 1}`, thumb: q.kind === 'image' ? q.url : q.thumb || '' }))].map((o) => (
+            <button key={o.label} type="button" disabled={o.to === selClipIdx} onClick={() => { reorder(selClipIdx, o.to); setMoveTo(false); setMsg(`Moved the clip to place ${o.to + 1}. Its own sound and voice lines moved with it.`); }}
+              className="flex shrink-0 items-center gap-1 rounded-md border border-teal-200 bg-white px-1.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-40">
+              {o.thumb && <img src={o.thumb} alt="" className="h-6 w-8 rounded object-cover" />}{o.label}{o.to === selClipIdx ? ' (here now)' : ''}
+            </button>
+          ))}
+          <button type="button" onClick={() => setMoveTo(false)} aria-label="Close Move to" className="ml-auto shrink-0 rounded p-1 text-slate-500 hover:bg-white"><X className="h-4 w-4" /></button>
+        </div>
+      )}
       {selClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
@@ -2941,6 +2994,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           {selClip.kind === 'image' && tool('cam', <Camera className="h-5 w-5" />, 'Camera', () => openTool('clip'))}
           {tool('left', <ChevronLeft className="h-5 w-5" />, 'Move left', () => move(selClipIdx, -1), { disabled: selClipIdx === 0 })}
           {tool('right', <ChevronRight className="h-5 w-5" />, 'Move right', () => move(selClipIdx, 1), { disabled: selClipIdx === clips.length - 1 })}
+          {tool('moveto', <MoveHorizontal className="h-5 w-5" />, 'Move to', () => setMoveTo((m) => !m), { disabled: clips.length < 2 })}
           {fileTool('addafter', 'Add after', selClipIdx)}
           {tool('del', <Trash2 className="h-5 w-5" />, 'Delete', () => delClip(selClipIdx), { danger: true })}
           {tool('done', <Check className="h-5 w-5" />, 'Done', () => setSel(null))}
