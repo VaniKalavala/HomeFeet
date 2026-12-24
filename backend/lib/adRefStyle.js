@@ -4,11 +4,11 @@
 // voice tone. The AI Director follows this "style recipe" when the builder
 // picks the reference. Uses GEMINI_API_KEY (model: GEMINI_VIDEO_MODEL, else
 // GEMINI_MODEL).
-const TRANSITIONS = ['cut', 'fade', 'slide', 'zoom', 'whip', 'flash'];
+const TRANSITIONS = ['cut', 'fade', 'slide', 'zoom', 'whip', 'flash', 'up', 'wipe', 'circle', 'spin', 'blur', 'glitch', 'leak', 'doors'];
 const MOVES = ['flyin', 'reveal', 'flyover', 'walk', 'look', 'gentle', 'still'];
-const TEXT_IN = ['slide', 'fade', 'flash', 'zoom', 'pop', 'drop', 'left', 'right', 'spin', 'wipe', 'type', 'none'];
-const TEXT_LOOP = ['none', 'pulse', 'shine', 'blink', 'shake', 'float'];
-const TEXT_OUT = ['none', 'fade', 'flash', 'zoom', 'shrink', 'slide'];
+const TEXT_IN = ['slide', 'fade', 'flash', 'zoom', 'pop', 'drop', 'left', 'right', 'spin', 'wipe', 'type', 'words', 'letters', 'blur', 'flip', 'elastic', 'glitch', 'rise', 'none'];
+const TEXT_LOOP = ['none', 'pulse', 'shine', 'blink', 'shake', 'float', 'glow', 'wave', 'heartbeat', 'swing'];
+const TEXT_OUT = ['none', 'fade', 'flash', 'zoom', 'shrink', 'slide', 'blur', 'flip', 'drop'];
 const COLOURS = ['teal', 'emerald', 'green', 'cyan', 'blue', 'navy', 'indigo', 'purple', 'magenta', 'red', 'maroon', 'orange', 'gold', 'brown', 'slate'];
 const STYLES = ['plain', 'classic', 'strip', 'ribbon', 'tag', 'burst', 'card', 'glass', 'neon'];
 
@@ -38,10 +38,10 @@ const PROMPT = `Watch this real-estate video ad and describe its editing style s
 Answer only from what you see and hear. Fields:
 - summary: one or two plain sentences about the style.
 - pace and shotSeconds: how fast the shots change (average seconds per shot).
-- transitions: how one shot changes to the next, most used first: cut (instant), fade (dissolve), slide (the new shot pushes in from a side), zoom (zooms into the next shot), whip (very fast blurred swipe), flash (white flash).
+- transitions: how one shot changes to the next, most used first: cut (instant), fade (dissolve), slide (the new shot pushes in from a side), zoom (zooms into the next shot), whip (very fast blurred swipe), flash (white flash), up (slides up), wipe (a line wipes across), circle (opens in a circle), spin (spins in), blur (blurs into the next shot), glitch (digital glitch), leak (warm light burst), doors (opens from the middle).
 - cameraSpeed and moves: how the camera moves on the shots: flyin (push towards a building from above), reveal (pull back), flyover (sweep across), walk (forward at eye level), look (slow turn), gentle (slight zoom), still.
 - textAmount, textPosition: how much text is on the video and whether it mostly sits at the top or bottom.
-- textIn, textLoop, textOut: how the main text comes in (slide, fade/dissolve, flash, zoom, pop = bounce, drop, left, right, spin, wipe, type = typewriter, none), what it does while on screen (none, pulse, shine, blink, shake, float) and how it goes out (none = stays, fade, flash, zoom, shrink, slide).
+- textIn, textLoop, textOut: how the main text comes in (slide, fade/dissolve, flash, zoom, pop = bounce, drop, left, right, spin, wipe, type = typewriter, words = word by word, letters = letters rise, blur = blur in, flip, elastic, glitch, rise = rises from a mask, none), what it does while on screen (none, pulse, shine, blink, shake, float, glow, wave, heartbeat, swing) and how it goes out (none = stays, fade, flash, zoom, shrink, slide, blur, flip, drop).
 - textStyle: plain (just words) or the closest banner look: classic, strip, ribbon, tag, burst, card, glass, neon.
 - colours: the main colours of the text and banners (one to three).
 - musicMood: a few words (e.g. "upbeat electronic", "calm piano", "none").

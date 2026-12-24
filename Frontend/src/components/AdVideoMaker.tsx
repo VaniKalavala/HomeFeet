@@ -342,6 +342,137 @@ const drawPhoto = (ctx: CanvasRenderingContext2D, c: Clip, W: number, H: number,
   });
 };
 
+// ---- picture looks and effects on top of the video ----
+// The look is painted over one clip (in that clip's own place, so it moves with slides).
+const drawLook = (ctx: CanvasRenderingContext2D, look: string, w: number, h: number) => {
+  if (!look || look === 'none') return;
+  const fill = (op: GlobalCompositeOperation, style: string, a = 1) => { ctx.save(); ctx.globalCompositeOperation = op; ctx.globalAlpha *= a; ctx.fillStyle = style; ctx.fillRect(0, 0, w, h); ctx.restore(); };
+  const vignette = (a: number, colour = '0,0,0') => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.6);
+    g.addColorStop(0, `rgba(${colour},0)`); g.addColorStop(1, `rgba(${colour},${a})`);
+    fill('source-over', g as unknown as string);
+  };
+  switch (look) {
+    case 'warm': fill('soft-light', 'rgba(255,140,40,1)', 0.38); fill('source-over', 'rgba(255,170,90,1)', 0.06); vignette(0.35); break;
+    case 'cool': fill('soft-light', 'rgba(40,130,255,1)', 0.38); fill('source-over', 'rgba(150,200,255,1)', 0.05); vignette(0.25); break;
+    case 'vivid': fill('saturation', '#ff0000', 0.3); fill('soft-light', '#ffffff', 0.12); break;
+    case 'cinema': fill('soft-light', 'rgba(0,150,170,1)', 0.3); fill('soft-light', 'rgba(255,150,70,1)', 0.15); vignette(0.55); break;
+    case 'bw': fill('saturation', '#000000', 1); fill('soft-light', '#ffffff', 0.1); break;
+    case 'dream': fill('screen', 'rgba(255,205,235,1)', 0.18); vignette(0.35, '255,255,255'); break;
+    default: break;
+  }
+};
+// small fixed random numbers for the particles (same every frame and in the exported video)
+const rnd = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+let grainTile: HTMLCanvasElement | null = null;
+const star = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number) => {
+  ctx.beginPath();
+  for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4, rr = k % 2 ? r * 0.28 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fill();
+};
+const drawExtras = (ctx: CanvasRenderingContext2D, W: number, H: number, t: number, extras: string[], cinema: boolean) => {
+  const m = Math.min(W, H);
+  const on = (k: string) => extras.includes(k);
+  ctx.save();
+  if (on('leak')) {
+    ctx.globalCompositeOperation = 'screen';
+    ([[0.45, 0.3, '255,120,40'], [1.7, 0.75, '255,70,140']] as const).forEach(([ph, yy, col], i) => {
+      const x = W * (0.5 + 0.55 * Math.sin(t * 0.35 + ph)), y = H * (yy + 0.15 * Math.cos(t * 0.27 + i));
+      const g = ctx.createRadialGradient(x, y, 0, x, y, m * 0.85);
+      g.addColorStop(0, `rgba(${col},0.42)`); g.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    });
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (on('swirl')) {
+    // gold rings of light orbiting the building: a bright head with a fading tail, dimmer behind it
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const cx = W / 2, cy = H * (0.3 + 0.22 * i), rx = W * (0.55 + 0.05 * i), ry = H * 0.06, tilt = -0.16 + 0.1 * i;
+      const head = t * (1.3 + 0.25 * i) + i * 2.1, tail = 3.4, steps = 54;
+      const pt = (a: number) => { const ex = Math.cos(a) * rx, ey = Math.sin(a) * ry; return [cx + ex * Math.cos(tilt) - ey * Math.sin(tilt), cy + ex * Math.sin(tilt) + ey * Math.cos(tilt)]; };
+      // each piece of the ring twice: a wide gold glow, then a thin bright core (like a light streak)
+      for (const pass of [0, 1]) {
+        for (let k = 0; k < steps; k++) {
+          const a0 = head - tail + (tail * k) / steps, a1 = a0 + tail / steps + 0.01;
+          const f = (k + 1) / steps, behind = Math.sin(a0) < 0 ? 0.4 : 1;
+          const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+          if (pass === 0) { ctx.strokeStyle = `rgba(255,${170 + Math.round(40 * f)},50,${0.55 * f * behind})`; ctx.lineWidth = m * (0.006 + 0.016 * f); ctx.shadowColor = 'rgba(255,160,30,.9)'; ctx.shadowBlur = m * 0.03 * f; }
+          else { ctx.strokeStyle = `rgba(255,${235 + Math.round(20 * f)},${170 + Math.round(80 * f)},${0.95 * f * behind})`; ctx.lineWidth = m * (0.002 + 0.005 * f); ctx.shadowBlur = 0; }
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+      }
+      ctx.shadowBlur = 0;
+      ctx.globalCompositeOperation = 'lighter';
+      const [hx, hy] = pt(head);
+      const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, m * 0.022);
+      g.addColorStop(0, 'rgba(255,250,225,.95)'); g.addColorStop(1, 'rgba(255,190,70,0)');
+      ctx.fillStyle = g; ctx.fillRect(hx - m * 0.025, hy - m * 0.025, m * 0.05, m * 0.05);
+      // sparkle dust left behind the head
+      for (let k = 0; k < 10; k++) {
+        const a = head - (k + 1) * 0.18 - rnd(i * 31 + k) * 0.1, [px, py] = pt(a);
+        ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = `rgba(255,${200 + k * 4},90,${0.9 * (1 - k / 10)})`;
+        star(ctx, px + (rnd(k + i * 7) - 0.5) * m * 0.03, py + (rnd(k * 3 + i) - 0.5) * m * 0.03, m * 0.006 * (1 - k / 14));
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (on('sparkle')) {
+    ctx.shadowColor = 'rgba(255,190,60,.9)'; ctx.shadowBlur = m * 0.012;
+    for (let i = 0; i < 45; i++) {
+      const x = rnd(i) * W, y = ((rnd(i + 99) * H - t * H * 0.025 * (0.5 + rnd(i + 7))) % H + H) % H;
+      const a = Math.max(0, Math.sin(t * (2 + rnd(i + 3) * 3) + i * 1.7)) ** 3;
+      if (a < 0.02) continue;
+      ctx.fillStyle = `rgba(255,${205 + Math.round(40 * rnd(i + 5))},${90 + Math.round(80 * rnd(i + 9))},${a})`;
+      star(ctx, x, y, m * 0.014 * (0.5 + rnd(i + 11)) * (0.6 + 0.4 * a));
+    }
+    ctx.shadowBlur = 0;
+  }
+  if (on('snow')) {
+    ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = m * 0.006;
+    for (let i = 0; i < 90; i++) {
+      const near = rnd(i + 50), r = m * (0.003 + 0.007 * near);
+      const y = ((rnd(i) * H + t * H * (0.05 + 0.09 * near)) % (H + r * 2)) - r;
+      const x = rnd(i + 20) * W + Math.sin(t * (0.5 + rnd(i + 30)) + i) * m * 0.03;
+      ctx.fillStyle = `rgba(255,255,255,${0.55 + 0.4 * near})`;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+  if (on('flare')) {
+    const k = (t % 7) / 1.6;
+    if (k < 1) {
+      const x = -W * 0.3 + k * W * 1.6, y = H * 0.28;
+      ctx.globalCompositeOperation = 'screen';
+      const band = ctx.createLinearGradient(x - m * 0.25, 0, x + m * 0.25, H * 0.15);
+      band.addColorStop(0, 'rgba(255,255,255,0)'); band.addColorStop(0.5, 'rgba(255,240,210,.45)'); band.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = band; ctx.fillRect(0, 0, W, H);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, m * 0.22);
+      g.addColorStop(0, 'rgba(255,250,230,.9)'); g.addColorStop(0.3, 'rgba(255,200,120,.35)'); g.addColorStop(1, 'rgba(255,160,80,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  if (on('grain')) {
+    if (!grainTile) {
+      grainTile = document.createElement('canvas'); grainTile.width = grainTile.height = 160;
+      const g = grainTile.getContext('2d')!, img = g.createImageData(160, 160);
+      for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+      g.putImageData(img, 0, 0);
+    }
+    const pat = ctx.createPattern(grainTile, 'repeat');
+    if (pat) {
+      ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.14;
+      ctx.translate(Math.floor(rnd(Math.floor(t * 24)) * 160), Math.floor(rnd(Math.floor(t * 24) + 5) * 160));
+      ctx.fillStyle = pat; ctx.fillRect(-160, -160, W + 320, H + 320);
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  // cinematic look: dark bars at the top and bottom
+  if (cinema) { ctx.fillStyle = '#000'; const b = Math.round(H * 0.06); ctx.fillRect(0, 0, W, b); ctx.fillRect(0, H - b, W, b); }
+  ctx.restore();
+};
+
 // ---- camera moves on photos (drone / walkthrough feel) ----
 const CAM_MOVES: Array<[string, string, string]> = [
   ['auto', 'Auto mix', 'A different move for each photo'],
@@ -357,7 +488,10 @@ const AUTO_ORDER = ['flyin', 'flyover', 'walk', 'reveal', 'look'];
 const CAM_SPEEDS: Array<[number, string]> = [[0.6, 'Slow'], [1, 'Normal'], [1.5, 'Fast']];
 // how one clip changes into the next (during the XFADE overlap)
 const TRANSITIONS: Array<[string, string, string]> = [['fade', 'Dissolve', 'The next clip slowly appears'], ['cut', 'Cut', 'Changes instantly'], ['slide', 'Slide', 'The next clip pushes in from the side'],
-  ['zoom', 'Zoom', 'Zooms into the next clip'], ['whip', 'Whip', 'A very fast blurred swipe'], ['flash', 'Flash', 'A white flash']];
+  ['zoom', 'Zoom', 'Zooms into the next clip'], ['whip', 'Whip', 'A very fast blurred swipe'], ['flash', 'Flash', 'A white flash'],
+  ['up', 'Slide up', 'The next clip pushes in from below'], ['wipe', 'Wipe', 'A line wipes across to the next clip'], ['circle', 'Circle', 'The next clip opens in a growing circle'],
+  ['spin', 'Spin', 'The next clip spins in'], ['blur', 'Blur', 'Blurs into the next clip'], ['glitch', 'Glitch', 'A quick digital glitch'],
+  ['leak', 'Light burst', 'A warm burst of light'], ['doors', 'Doors', 'The next clip opens from the middle']];
 const ease = (p: number) => p * p * (3 - 2 * p);
 type Cam = { zoom: number; panX: number; panY: number; rot: number; dy: number };
 // Where the camera is at progress p (0..1) through a photo. speed scales how far it travels.
@@ -395,7 +529,7 @@ type LogoKind = 'company' | 'project';
 // from / till: when the logo shows (seconds; till 0 or unset = till the end)
 type LogoItem = { kind: LogoKind; url: string; img: HTMLImageElement; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }; // onCard false = not on the contact card; cardX/Y: moved there (centre, 0-1)
 const logoShownAt = (l: LogoItem, t: number) => t >= (l.from || 0) && (!l.till || t < (l.from || 0) + l.till);
-type Overlay = { cardText?: string; title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
+type Overlay = { titleAnim?: string; cardText?: string; title: string; company: string; offer: string; phone: string; pal: Pal; logos: LogoItem[]; offerPos: OfferPos; offerStyle: string;
   // offer: centre (share of width / height) when dragged; effects in / while showing / out; shown from–till (seconds, till 0 = to the end)
   offerX: number; offerY: number; offerIn: string; offerLoop: string; offerOut: string; offerFrom: number; offerTill: number; offerOnCard?: boolean; phoneXY?: { x: number; y: number } | null; phoneOnPhotos?: boolean; phoneOnCard?: boolean; cardTextXY?: { x: number; y: number } | null; cardTextBg?: 'none' | 'box' | 'theme'; // false = phone number hidden there // phoneXY: phone moved on the contact card
   // more offers (e.g. different prices): shown one after another in the same place, or all together stacked
@@ -556,10 +690,22 @@ const drawOffer = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Overl
 // ---- offer effects ----
 const FX_IN: Array<[string, string]> = [
   ['slide', 'Slide in'], ['fade', 'Dissolve'], ['flash', 'Flash'], ['zoom', 'Zoom in'], ['pop', 'Bounce pop'], ['drop', 'Drop in'],
-  ['left', 'From left'], ['right', 'From right'], ['spin', 'Spin in'], ['wipe', 'Wipe'], ['type', 'Typewriter'], ['none', 'No effect']
+  ['left', 'From left'], ['right', 'From right'], ['spin', 'Spin in'], ['wipe', 'Wipe'], ['type', 'Typewriter'], ['words', 'Word by word'],
+  ['letters', 'Letters rise'], ['blur', 'Blur in'], ['flip', 'Flip in'], ['elastic', 'Elastic'], ['glitch', 'Glitch'], ['rise', 'Rise up'], ['none', 'No effect']
 ];
-const FX_LOOP: Array<[string, string]> = [['none', 'Stay still'], ['pulse', 'Pulse'], ['shine', 'Shine sweep'], ['blink', 'Blink'], ['shake', 'Shake'], ['float', 'Float']];
-const FX_OUT: Array<[string, string]> = [['none', 'Stay till end'], ['fade', 'Dissolve out'], ['flash', 'Flash out'], ['zoom', 'Zoom out'], ['shrink', 'Shrink away'], ['slide', 'Slide out']];
+const FX_LOOP: Array<[string, string]> = [['none', 'Stay still'], ['pulse', 'Pulse'], ['shine', 'Shine sweep'], ['blink', 'Blink'], ['shake', 'Shake'], ['float', 'Float'],
+  ['glow', 'Glow'], ['wave', 'Wave'], ['heartbeat', 'Heartbeat'], ['swing', 'Swing']];
+const FX_OUT: Array<[string, string]> = [['none', 'Stay till end'], ['fade', 'Dissolve out'], ['flash', 'Flash out'], ['zoom', 'Zoom out'], ['shrink', 'Shrink away'], ['slide', 'Slide out'],
+  ['blur', 'Blur out'], ['flip', 'Flip out'], ['drop', 'Drop down']];
+// how the project name comes in (at the start of the video)
+const TITLE_FX: Array<[string, string]> = [['none', 'Still'], ['fade', 'Fade up'], ['letters', 'Letter by letter'], ['type', 'Typewriter'], ['zoom', 'Zoom in'],
+  ['left', 'Slide from left'], ['split', 'Rise from a line'], ['underline', 'Underline draw'], ['glow', 'Golden glow']];
+// a colour look for the photos and videos (not the text)
+const LOOKS: Array<[string, string]> = [['none', 'Natural'], ['warm', 'Warm sunset'], ['cool', 'Cool modern'], ['vivid', 'Vivid'], ['cinema', 'Cinematic'], ['bw', 'Black & white'], ['dream', 'Soft dream']];
+// effects on top of the whole video (any number of them)
+const EXTRAS: Array<[string, string, string]> = [['swirl', 'Golden light swirl', 'Glowing gold rings of light circle around the building'], ['sparkle', 'Sparkles', 'Twinkling gold sparkles'],
+  ['snow', 'Snow', 'Soft snowflakes falling'], ['leak', 'Light leaks', 'Warm light drifting over the picture'], ['flare', 'Lens flare', 'A bright light sweeps across now and then'], ['grain', 'Film grain', 'A fine film texture']];
+const elasticOut = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 2 ** (-10 * p) * Math.sin((p * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1);
 const FX_IN_SECS = 0.8, FX_OUT_SECS = 0.6;
 const easeOut = (p: number) => 1 - (1 - p) ** 3;
 const backOut = (p: number) => { const c = 1.9; return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2; };
@@ -636,12 +782,13 @@ const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
   const left = still ? 99 : till - t;
   const totalChars = L.lines.join(' ').length;
   const typeSecs = Math.max(FX_IN_SECS, totalChars * 0.06);
-  const inSecs = o.offerIn === 'type' ? typeSecs : FX_IN_SECS;
+  const words = L.lines.join(' ').split(' ');
+  const inSecs = o.offerIn === 'type' ? typeSecs : o.offerIn === 'words' ? Math.max(FX_IN_SECS, words.length * 0.22) : o.offerIn === 'letters' ? Math.max(FX_IN_SECS, totalChars * 0.035) : FX_IN_SECS;
   const p = Math.min(1, local / inSecs), e = easeOut(p);
   const q = o.offerOut !== 'none' ? Math.min(1, Math.max(0, 1 - left / FX_OUT_SECS)) : 0;
   const cx = x + L.w / 2, cy = y + L.h / 2;
   const fromTop = cy < H / 2;
-  let alpha = 1, dx = 0, dy = 0, scale = 1, rot = 0, wipe = 1, flash = 0, screenFlash = 0, shine = -1, chars = -1;
+  let alpha = 1, dx = 0, dy = 0, scale = 1, rot = 0, wipe = 1, flash = 0, screenFlash = 0, shine = -1, chars = -1, sy = 1, blur = 0, rise = 0, glow = 0, skew = 0;
 
   switch (o.offerIn) {
     case 'slide': dy = (1 - e) * (fromTop ? -(y + L.h + m * 0.05) : H - y); alpha = Math.min(1, p * 2); break;
@@ -655,6 +802,13 @@ const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
     case 'spin': rot = -(1 - e) * Math.PI * 2; scale = 0.1 + 0.9 * e; alpha = e; break;
     case 'wipe': wipe = e; break;
     case 'type': chars = p >= 1 ? -1 : Math.floor(p * totalChars); break;
+    case 'words': { const n = Math.floor(p * words.length) + 1; chars = p >= 1 || n >= words.length ? -1 : words.slice(0, n).join(' ').length; alpha = Math.min(1, p * 6); break; }
+    case 'letters': chars = p >= 1 ? -1 : Math.min(totalChars, Math.floor(p * totalChars) + 1); dy = (1 - e) * m * 0.04; alpha = Math.min(1, p * 3); break;
+    case 'blur': blur = (1 - e) * m * 0.03; alpha = e; break;
+    case 'flip': sy = Math.max(0.001, backOut(p)); alpha = Math.min(1, p * 4); break;
+    case 'elastic': scale = Math.max(0.001, elasticOut(p)); alpha = Math.min(1, p * 5); break;
+    case 'glitch': if (p < 1) { dx = Math.sin(p * 97) * m * 0.04 * (1 - p); skew = Math.sin(p * 53) * 0.35 * (1 - p); alpha = p < 0.1 ? 0 : Math.floor(p * 14) % 3 === 1 ? 0.3 : 1; } break;
+    case 'rise': rise = 1 - e; break;
     default: break;
   }
   // while on screen (after it has come in)
@@ -666,6 +820,10 @@ const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
       case 'shake': { const k = on % 2.2; if (k < 0.5) rot += 0.07 * Math.sin(k * 45) * (1 - k / 0.5); break; }
       case 'float': dy += Math.sin(on * Math.PI * 2 * 0.5) * m * 0.012; break;
       case 'shine': { const k = on % 2.4; if (k < 0.9) shine = k / 0.9; break; }
+      case 'glow': glow = 0.5 + 0.5 * Math.sin(on * Math.PI * 2 * 0.8); break;
+      case 'wave': rot += Math.sin(on * Math.PI * 2 * 0.7) * 0.035; dy += Math.sin(on * Math.PI * 2 * 0.7 + 1) * m * 0.008; break;
+      case 'heartbeat': { const k = on % 1.4; scale *= 1 + (k < 0.12 ? Math.sin((k / 0.12) * Math.PI) * 0.07 : k > 0.24 && k < 0.36 ? Math.sin(((k - 0.24) / 0.12) * Math.PI) * 0.05 : 0); break; }
+      case 'swing': rot += Math.sin(on * Math.PI * 2 * 0.55) * 0.06; break;
       default: break;
     }
   }
@@ -677,6 +835,9 @@ const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
       case 'zoom': scale *= 1 + q * 0.8; alpha *= 1 - q; break;
       case 'shrink': scale *= Math.max(0, 1 - easeOut(q)); break;
       case 'slide': dy += q * q * (fromTop ? -(y + L.h + m * 0.05) : H - y); break;
+      case 'blur': blur = Math.max(blur, q * m * 0.03); alpha *= 1 - q; break;
+      case 'flip': sy *= Math.max(0.001, 1 - easeOut(q)); break;
+      case 'drop': dy += q * q * (H - y + m * 0.1); rot += q * 0.25; break;
       default: break;
     }
   }
@@ -704,8 +865,11 @@ const drawOfferFx = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ove
 
   ctx.save();
   ctx.globalAlpha = Math.min(1, alpha);
-  ctx.translate(cx + dx, cy + dy); ctx.rotate(rot); ctx.scale(scale, scale);
+  ctx.translate(cx + dx, cy + dy); ctx.rotate(rot); if (skew) ctx.transform(1, 0, skew, 1, 0, 0); ctx.scale(scale, scale * Math.max(0.001, sy));
   if (wipe < 1) { ctx.beginPath(); ctx.rect(-ow / 2, -oh / 2, ow * wipe, oh); ctx.clip(); }
+  if (rise > 0) { ctx.beginPath(); ctx.rect(-L.w / 2 - m * 0.02, -L.h / 2 - m * 0.02, L.w + m * 0.04, L.h + m * 0.04); ctx.clip(); ctx.translate(0, rise * (L.h + m * 0.04)); }
+  if (blur > 0.3) ctx.filter = `blur(${blur.toFixed(1)}px)`;
+  if (glow > 0) { ctx.shadowColor = 'rgba(255,225,140,.95)'; ctx.shadowBlur = m * 0.05 * glow; }
   ctx.drawImage(fxCanvas, -ow / 2, -oh / 2);
   ctx.restore();
   if (screenFlash > 0) { ctx.save(); ctx.fillStyle = `rgba(255,255,255,${screenFlash})`; ctx.fillRect(0, 0, W, H); ctx.restore(); }
@@ -744,15 +908,45 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
     const companyH = nameC ? m * 0.05 : 0;
     let y = bottom - pad - companyH - Math.max(0, lines.length - 1) * lh;
     if (o.offerPos === 'bottom' && L && !burst) y -= L.h + pad * 0.9;
+    // the name's animation plays at the start of the video (not in the still preview)
+    const ta = still ? 'none' : o.titleAnim || 'none';
+    const nChars = lines.join('').length;
+    const tp = Math.min(1, Math.max(0, t / (ta === 'type' || ta === 'letters' ? Math.max(1, nChars * 0.07) : 1.1))), te = easeOut(tp);
+    const blockH = lines.length * lh + companyH;
+    ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = m * 0.02;
     ctx.fillStyle = '#fff';
-    lines.forEach((l, k) => ctx.fillText(l, pad, y + k * lh));
-    if (nameC) {
+    if (ta === 'fade') { ctx.globalAlpha = te; ctx.translate(0, (1 - te) * m * 0.05); }
+    else if (ta === 'zoom') { ctx.globalAlpha = te; ctx.translate(pad, y); ctx.scale(0.55 + 0.45 * te, 0.55 + 0.45 * te); ctx.translate(-pad, -y); }
+    else if (ta === 'left') ctx.translate(-(1 - te) * (maxW + pad * 2), 0);
+    else if (ta === 'split') { ctx.beginPath(); ctx.rect(0, y - lh, W, blockH + m * 0.03); ctx.clip(); ctx.translate(0, (1 - te) * (blockH + lh)); }
+    else if (ta === 'glow') { ctx.shadowColor = 'rgba(255,200,80,.95)'; ctx.shadowBlur = m * (0.025 + 0.035 * (0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 0.6))); }
+    const typing = (ta === 'type' || ta === 'letters') && tp < 1;
+    if (typing) {
+      let rem = tp * nChars;
+      lines.forEach((l, k) => {
+        if (rem >= l.length) { ctx.fillText(l, pad, y + k * lh); rem -= l.length; return; }
+        if (rem < 0) return;
+        const n = Math.floor(rem), frac = rem - n, shown = l.slice(0, n);
+        ctx.fillText(shown, pad, y + k * lh);
+        const fx = pad + ctx.measureText(shown).width;
+        if (ta === 'letters') { ctx.save(); ctx.globalAlpha *= frac; ctx.fillText(l[n], fx, y + k * lh + (1 - frac) * m * 0.025); ctx.restore(); }
+        else if (Math.floor(t * 3) % 2 === 0) ctx.fillText('|', fx, y + k * lh);
+        rem = -1;
+      });
+    } else lines.forEach((l, k) => ctx.fillText(l, pad, y + k * lh));
+    if (ta === 'underline' && lines.length) {
+      const wide = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      ctx.shadowBlur = m * 0.01; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = m * 0.008; ctx.lineCap = 'round';
+      const uy = y + (lines.length - 1) * lh + m * 0.014;
+      ctx.beginPath(); ctx.moveTo(pad, uy); ctx.lineTo(pad + wide * te, uy); ctx.stroke();
+    }
+    if (nameC && !typing) {
       ctx.font = font(m * 0.036, 700);
       const cy = lines.length ? y + (lines.length - 1) * lh + companyH : y;
       ctx.fillText(`by ${nameC}`.slice(0, 70), pad, cy);
     }
-    ctx.shadowBlur = 0;
+    ctx.restore();
   }
   // offer banner(s), with their effects
   drawOffers(ctx, W, H, o, t, tEnd, still);
@@ -940,6 +1134,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [offerIn, setOfferIn] = useState('slide');
   const [offerLoop, setOfferLoop] = useState('none');
   const [offerOut, setOfferOut] = useState('none');
+  const [titleAnim, setTitleAnim] = useState('none'); // project name animation
+  const [look, setLook] = useState('none'); // colour look of the photos and videos
+  const [fxExtras, setFxExtras] = useState<string[]>([]); // effects on top: swirl, sparkle, snow, leak, flare, grain
   const [offerFrom, setOfferFrom] = useState(0);
   const [offerTill, setOfferTill] = useState(0);
   const [offerOnCard, setOfferOnCard] = useState(true);
@@ -1054,7 +1251,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
 
   const [W, H] = SIZES[format];
   const { segs, total } = useMemo(() => buildTimeline(clips, endCard, endDur), [clips, endCard, endDur]);
-  const overlay: Overlay = { phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
+  const overlay: Overlay = { titleAnim, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, title, company, offer, phone, pal, logos, offerPos, offerStyle, offerX: offerXY.x, offerY: offerXY.y, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, moreOffers, offerShow };
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const segsRef = useRef(segs); segsRef.current = segs;
 
@@ -2064,7 +2261,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
       // the clip after this one is coming in with a slide / whip: push this one out to the left
       const nx = list[s.index + 1], nl = nx ? t - nx.start : -1;
-      if (nx && nl >= 0 && nl < XFADE) { const nt = nx.clip?.trans || allTrans; if (nt === 'slide' || nt === 'whip') ctx.translate(-easeOut(nl / XFADE) * cw, 0); }
+      if (nx && nl >= 0 && nl < XFADE) { const nt = nx.clip?.trans || allTrans; if (nt === 'slide' || nt === 'whip') ctx.translate(-easeOut(nl / XFADE) * cw, 0); else if (nt === 'up') ctx.translate(0, -easeOut(nl / XFADE) * ch); }
       // this clip coming in
       const trQ = s.index > 0 && local < XFADE ? local / XFADE : 1;
       const tr = trQ < 1 ? (s.clip?.trans || allTrans) : '';
@@ -2072,16 +2269,27 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       else if (tr === 'slide') ctx.translate((1 - easeOut(trQ)) * cw, 0);
       else if (tr === 'whip') { ctx.translate((1 - easeOut(trQ)) * cw, 0); ctx.filter = `blur(${Math.round((1 - trQ) * cw * 0.025)}px)`; }
       else if (tr === 'zoom') { const z = 1.4 - 0.4 * easeOut(trQ); ctx.globalAlpha = Math.min(1, trQ * 1.7); ctx.translate(cw / 2, ch / 2); ctx.scale(z, z); ctx.translate(-cw / 2, -ch / 2); }
+      else if (tr === 'up') ctx.translate(0, (1 - easeOut(trQ)) * ch);
+      else if (tr === 'wipe') { ctx.beginPath(); ctx.rect(0, 0, cw * easeOut(trQ), ch); ctx.clip(); }
+      else if (tr === 'circle') { ctx.beginPath(); ctx.arc(cw / 2, ch / 2, Math.hypot(cw, ch) * 0.5 * easeOut(trQ), 0, Math.PI * 2); ctx.clip(); }
+      else if (tr === 'doors') { const e2 = easeOut(trQ); ctx.beginPath(); ctx.rect((cw / 2) * (1 - e2), 0, cw * e2, ch); ctx.clip(); }
+      else if (tr === 'spin') { const e2 = easeOut(trQ); ctx.globalAlpha = Math.min(1, trQ * 2); ctx.translate(cw / 2, ch / 2); ctx.rotate(-(1 - e2) * 0.6); ctx.scale(0.45 + 0.55 * e2, 0.45 + 0.55 * e2); ctx.translate(-cw / 2, -ch / 2); }
+      else if (tr === 'blur') { ctx.globalAlpha = trQ; ctx.filter = `blur(${Math.round((1 - trQ) * cw * 0.02)}px)`; }
+      else if (tr === 'glitch') { ctx.globalAlpha = trQ < 0.25 ? 0 : Math.floor(trQ * 14) % 3 === 1 ? 0.35 : 1; ctx.translate(Math.sin(trQ * 83) * cw * 0.05 * (1 - trQ), 0); }
       else if (tr) ctx.globalAlpha = trQ;
       if (s.kind === 'end') { drawEndCard(ctx, cw, ch, o); endShown = true; }
       else if (s.clip) {
         const p = local / s.duration;
         if (s.kind === 'image') drawPhoto(ctx, s.clip, cw, ch, camAt(s.clip.move || 'auto', p, s.index, camSpeed), p, o.pal.c1);
         else drawCover(ctx, s.clip.el, cw, ch, 1, 0, 0);
+        if (look !== 'none') { ctx.filter = 'none'; drawLook(ctx, look, cw, ch); }
       }
       if (tr === 'flash') { ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1 - Math.abs(2 * trQ - 1); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch); }
+      if (tr === 'leak') { ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = Math.sin(trQ * Math.PI) * 0.85; ctx.globalCompositeOperation = 'screen'; const g = ctx.createRadialGradient(cw * 0.7, ch * 0.3, 0, cw * 0.7, ch * 0.3, Math.max(cw, ch) * 0.8); g.addColorStop(0, 'rgba(255,230,180,1)'); g.addColorStop(0.4, 'rgba(255,140,60,.8)'); g.addColorStop(1, 'rgba(255,80,40,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch); ctx.globalCompositeOperation = 'source-over'; }
+      if (tr === 'glitch' && trQ > 0.2) { ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.5 * (1 - trQ); ctx.globalCompositeOperation = 'screen'; for (let b = 0; b < 5; b++) { const r = Math.sin(Math.floor(trQ * 20) * 13.7 + b * 7.3) * 0.5 + 0.5; ctx.fillStyle = b % 2 ? '#00ffff' : '#ff00ff'; ctx.fillRect(0, r * ch, cw, ch * 0.02 + r * ch * 0.04); } ctx.globalCompositeOperation = 'source-over'; }
       ctx.restore();
     }
+    if (fxExtras.length || (look === 'cinema' && !endShown)) drawExtras(ctx, cv.width, cv.height, t, fxExtras, look === 'cinema' && !endShown);
     const endSeg = list.find((s) => s.kind === 'end');
     if (!endShown || (endSeg && t - endSeg.start < XFADE)) drawOverlays(ctx, cv.width, cv.height, o, t, endSeg ? endSeg.start : list[list.length - 1].start + list[list.length - 1].duration, !live);
   };
@@ -2449,6 +2657,20 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           </Section>
 
           <Section title="Text animation &amp; effects" summary={[FX_IN, FX_LOOP, FX_OUT].map((list, i) => (list.find(([k]) => k === [offerIn, offerLoop, offerOut][i]) || list[0])[1]).join(' · ')} {...sec('fx')}>
+            <div>
+              <span className={label}>Picture look</span>
+              <div className="grid grid-cols-4 gap-1.5">{LOOKS.map(([k, n]) => <button key={k} type="button" onClick={() => setLook(k)} className={opt(look === k)}>{n}</button>)}</div>
+            </div>
+            <div data-testid="fx-extras">
+              <span className={label}>Extra effects (pick any)</span>
+              <div className="grid grid-cols-3 gap-1.5">{EXTRAS.map(([k, n, d]) => <button key={k} type="button" title={d} aria-pressed={fxExtras.includes(k)} onClick={() => setFxExtras((l) => (l.includes(k) ? l.filter((x) => x !== k) : [...l, k]))} className={opt(fxExtras.includes(k))}>{fxExtras.includes(k) ? '✓ ' : ''}{n}</button>)}</div>
+            </div>
+            <div data-testid="title-fx">
+              <span className={label}>Project name animation</span>
+              <div className="grid grid-cols-3 gap-1.5">{TITLE_FX.map(([k, n]) => <button key={k} type="button" onClick={() => setTitleAnim(k)} className={opt(titleAnim === k)}>{n}</button>)}</div>
+              {(!title.trim() || logos.some((l) => l.kind === 'project')) && <p className="mt-1 text-[11px] text-slate-500">The project name is written on the video only when you type a name and there is no project logo.</p>}
+            </div>
+            <p className="border-t border-slate-200 pt-2 text-xs font-bold text-slate-700">Main text (offer)</p>
             <p className="text-xs text-slate-500">How the offer comes in, moves while on screen and goes out. Press Preview to watch it.</p>
             {([['Comes in with', FX_IN, offerIn, setOfferIn], ['While on screen', FX_LOOP, offerLoop, setOfferLoop], ['Goes out with', FX_OUT, offerOut, setOfferOut]] as const).map(([name, list, value, set]) => (
               <div key={name}>
@@ -2797,7 +3019,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg, sceneKey: v.sceneKey, text: v.text })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
         duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -2817,7 +3039,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
     duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -2868,7 +3090,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       setClips(cl); setLogos(lg); setVoices(vs); setLogoFinds(finds); setResult(res);
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
-      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut);
+      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k)));
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
       put(setDirMade, st.dirMade); put(setResultSaved, st.resultSaved); put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
