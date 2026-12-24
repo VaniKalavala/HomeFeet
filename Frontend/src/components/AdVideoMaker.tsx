@@ -198,7 +198,7 @@ const AD_VOICE_LANG: Record<string, string> = { shubh_en_ads: 'en-IN', varun_en_
 const AI_LANGS: [string, string][] = [['en-IN', 'English'], ['hi-IN', 'Hindi'], ['te-IN', 'Telugu'], ['ta-IN', 'Tamil'], ['kn-IN', 'Kannada'], ['ml-IN', 'Malayalam'], ['mr-IN', 'Marathi'], ['bn-IN', 'Bengali'], ['gu-IN', 'Gujarati'], ['pa-IN', 'Punjabi'], ['od-IN', 'Odia']];
 const SCRIPT_MAX = 1500;
 const MY_SCRIPT_MAX = 1000; // the AI's limit for your own (cloned) voice
-const PITCHES: [number, string][] = [[-0.15, 'Deeper'], [0, 'Normal'], [0.15, 'Higher']];
+const PITCHES: [number, string][] = [[-0.3, 'Much deeper'], [-0.15, 'Deeper'], [0, 'Normal'], [0.15, 'Higher'], [0.3, 'Much higher']];
 // Line to read aloud when recording your voice for the AI (10-15 seconds).
 const READ_LINE: Record<string, string> = {
   'en-IN': 'Welcome to our new project. Beautiful homes in a great location, with parks, a clubhouse and easy loans. Visit our site office this weekend and book your dream home today.',
@@ -1398,10 +1398,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   };
   const authHeader = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
   const readError = async (r: Response) => { try { return (await r.json()).error as string; } catch { return ''; } };
-  const playSample = async (voice: string) => {
+  // text: a line of the builder's own script, heard with the chosen pitch and speed
+  const playSample = async (voice: string, text = '') => {
     setMsg(''); setAiBusy('sample:' + voice);
     try {
-      const r = await fetch(`${API_BASE}/ads/voice-sample?voice=${voice}&language=${aiLang}&pitch=${aiPitch}`, { headers: authHeader() });
+      const own = text ? `&text=${encodeURIComponent(text)}&pace=${aiPace}` : '';
+      const r = await fetch(`${API_BASE}/ads/voice-sample?voice=${voice}&language=${aiLang}&pitch=${aiPitch}${own}`, { headers: authHeader() });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not play the sample.');
       const url = URL.createObjectURL(await r.blob());
       sampleRef.current?.pause();
@@ -3079,11 +3081,39 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           <p className="text-sm font-bold text-slate-900">Check the script</p>
           <p className="text-xs text-slate-600">{dirPending.done.replace(/ Play it, then change anything you like\.$/, '')} Read the voice-over below and change any line if needed. The video is already made - you can also play it now.</p>
           {dirPending.sceneMode ? sceneRows : <textarea value={script} onChange={(e) => { setScript(e.target.value.slice(0, SCRIPT_MAX)); setScriptBefore(''); }} rows={5} aria-label="Voice-over script" className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" />}
+          {mine ? <p className="text-[11px] text-slate-500">Voice: My voice · {(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} - change it in Voice-over.</p> : (() => {
+            // choose the voice before it is made: hear each one say the first line of this script
+            const first = ((dirPending.sceneMode ? scenes.map((x) => x.line) : [script]).find((x) => x.trim()) || '').trim();
+            const line = first.length <= 160 ? first : first.slice(0, 160).replace(/\s+\S*$/, '');
+            const groups: Array<['ads' | 'female' | 'male', string]> = [['ads', 'Ad voices ★'], ['female', 'Female'], ['male', 'Male']];
+            const g = aiGender as 'ads' | 'female' | 'male';
+            return (
+              <div className="space-y-2 rounded-md border border-amber-200 bg-white p-2.5">
+                <p className="text-xs font-bold text-slate-800">Choose the voice <span className="font-normal text-slate-500">- press ▶ to hear it say your first line</span></p>
+                <div className="grid grid-cols-3 gap-1.5">{groups.map(([k, n]) => <button key={k} type="button" onClick={() => { setAiGender(k); const v = AI_VOICES[k][0][0]; setAiVoice(v); if (AD_VOICE_LANG[v]) setAiLang(AD_VOICE_LANG[v]); }} className={opt(g === k)}>{n}</button>)}</div>
+                <div className={`grid gap-1.5 ${g === 'ads' ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                  {AI_VOICES[g].map(([id, n]) => (
+                    <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+                      <button type="button" onClick={() => { setAiVoice(id); if (AD_VOICE_LANG[id]) setAiLang(AD_VOICE_LANG[id]); }} aria-pressed={aiVoice === id} className="min-w-0 flex-1 truncate py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
+                      <button type="button" onClick={() => playSample(id, line)} disabled={!!aiBusy} title={`Hear ${n}`} aria-label={`Hear ${n} say your first line`} className="px-2 py-1.5 disabled:opacity-50">
+                        {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Pitch</span>
+                  <div className="mt-0.5 grid grid-cols-5 gap-1">{PITCHES.map(([v, n]) => <button key={v} type="button" onClick={() => setAiPitch(v)} aria-label={`Pitch: ${n}`} className={`${opt(aiPitch === v)} !px-1 text-[11px]`}>{n}</button>)}</div></div>
+                <div><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Speed</span>
+                  <div className="mt-0.5 grid grid-cols-3 gap-1">{([[0.85, 'Slow'], [1, 'Normal'], [1.15, 'Fast']] as Array<[number, string]>).map(([v, n]) => <button key={v} type="button" onClick={() => setAiPace(v)} aria-label={`Speed: ${n}`} className={`${opt(aiPace === v)} text-[11px]`}>{n}</button>)}</div></div>
+                <button type="button" onClick={() => playSample(aiVoice, line)} disabled={!!aiBusy || !line} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-600 px-3 py-1.5 text-xs font-bold text-teal-700 disabled:opacity-50">{aiBusy === 'sample:' + aiVoice ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />} Hear {(AI_VOICES[g].find(([k]) => k === aiVoice) || ['', 'this voice'])[1]} with this pitch and speed</button>
+                <p className="text-[11px] text-slate-500">{(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} · the voice, pitch and speed you pick here are used for the voice-over.</p>
+              </div>
+            );
+          })()}
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => { approveDirectorScript(); }} disabled={aiBusy === 'director-voice' || (mine && !myVoice)} className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{aiBusy === 'director-voice' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making the voice-over…</> : <><Mic className="h-4 w-4" /> Make the voice-over</>}</button>
             <button type="button" onClick={() => { const sm = dirPending.sceneMode; setMsg(`${dirPending.done} No voice-over yet - the script is in Voice-over when you want it.`); finishDirector(sm); }} disabled={aiBusy === 'director-voice'} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-60">Skip voice-over</button>
           </div>
-          <p className="text-[11px] text-slate-500">Voice: {(AI_VOICES.ads.concat(AI_VOICES.female, AI_VOICES.male).find(([k]) => k === aiVoice) || ['', mine ? 'My voice' : aiVoice])[1]} · {(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} - change them in Voice-over.</p>
         </div>
       )}
       {!clips.length && !projPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}

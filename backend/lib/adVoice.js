@@ -175,13 +175,26 @@ const makeSceneVoices = async (input, { userId, isAdmin, user }) => {
   return out;
 };
 
-// A short sample of a voice in a language (cached).
-const voiceSample = async ({ voice, language, pitch }) => {
+// A short sample of a voice in a language (cached). With text (a line of the
+// builder's own script, up to 160 characters) it says that line, at the pace given;
+// those samples are limited per user, as each one is a new call to Sarvam.
+const SAMPLE_TEXT_MAX = 160, OWN_SAMPLES_PER_HOUR = 60;
+const ownSamples = new Map();
+const voiceSample = async ({ voice, language, pitch, text, pace, userId }) => {
   // an ad voice is heard in the language it is made for
   const lang = AD_VOICES.get(voice)?.lang || (LANGUAGES.includes(language) ? language : 'en-IN');
-  const args = checkInput({ text: SAMPLE[lang] || SAMPLE['en-IN'], language: SAMPLE[lang] ? lang : 'en-IN', voice, pace: 1, pitch });
+  const own = String(text || '').replace(/\s+/g, ' ').trim().slice(0, SAMPLE_TEXT_MAX);
+  if (own && userId) {
+    const now = Date.now(), list = (ownSamples.get(String(userId)) || []).filter((t) => now - t < 3600000);
+    if (list.length >= OWN_SAMPLES_PER_HOUR) throw fail(429, 'You have listened to many samples in the last hour. Please try again a little later.');
+    list.push(now); ownSamples.set(String(userId), list);
+  }
+  const args = own
+    ? checkInput({ text: own, language: lang, voice, pace: Number(pace) || 1, pitch })
+    : checkInput({ text: SAMPLE[lang] || SAMPLE['en-IN'], language: SAMPLE[lang] ? lang : 'en-IN', voice, pace: 1, pitch });
   if (args.voice === 'mine') throw fail(400, 'Please pick a voice.');
-  const key = `${args.voice}|${args.language}|${args.pitch}`;
+  const key = `${args.voice}|${args.language}|${args.pitch}|${args.pace}|${own}`;
+  if (sampleCache.size > 300) sampleCache.clear();
   if (!sampleCache.has(key)) sampleCache.set(key, await callSarvam(args));
   return sampleCache.get(key);
 };

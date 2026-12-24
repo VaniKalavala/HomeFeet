@@ -159,7 +159,7 @@ router.get('/project-file', requireUser, async (req, res) => {
 // A short sample of one voice, to hear it before making the voice-over.
 router.get('/voice-sample', requireUser, async (req, res) => {
   try {
-    const mp3 = await require('../lib/adVoice').voiceSample({ voice: String(req.query.voice || ''), language: String(req.query.language || 'en-IN'), pitch: Number(req.query.pitch) || 0 });
+    const mp3 = await require('../lib/adVoice').voiceSample({ voice: String(req.query.voice || ''), language: String(req.query.language || 'en-IN'), pitch: Number(req.query.pitch) || 0, text: String(req.query.text || ''), pace: Number(req.query.pace) || 1, userId: req.user?._id });
     res.set('Cache-Control', 'private, max-age=86400').type('audio/mpeg').send(mp3);
   } catch (e) { send(res, e); }
 });
