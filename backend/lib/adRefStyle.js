@@ -137,7 +137,7 @@ async function watchVideo(buffer, mime) {
 // Watch the video and save the recipe on the reference (status: pending -> ready / failed).
 async function analyseReference(id, buffer, mime) {
   const Ref = require('../models/AdReferenceVideo');
-  await Ref.updateOne({ _id: id }, { styleStatus: 'pending', styleError: '' });
+  await Ref.updateOne({ _id: id }, { styleStatus: 'pending', styleError: '', styleStartedAt: new Date() });
   try {
     const style = await watchVideo(buffer, mime);
     await Ref.updateOne({ _id: id }, { style, styleStatus: 'ready', styleError: '' });

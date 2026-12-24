@@ -85,7 +85,7 @@ const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
 };
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
 // An example ad from the admin's reference library (the AI Director copies its style)
-type RefVideo = { id: string; title: string; notes: string; url: string; seconds: number; thumb: string; styleStatus?: string; styleSummary?: string };
+type RefVideo = { id: string; title: string; notes: string; url: string; seconds: number; thumb: string; styleStatus?: string; styleSummary?: string; styleError?: string };
 // Six still pictures (and the length) of a video, for the AI to see its style.
 const grabFrames = async (f: File) => {
   const url = URL.createObjectURL(f);
@@ -3599,9 +3599,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <button type="button" onClick={() => setRefWatch(refWatch === v.id ? '' : v.id)} className="shrink-0 font-semibold text-teal-700">{refWatch === v.id ? 'Close' : 'Watch'}</button>
                 {isAdmin && <button type="button" onClick={() => removeRef(v)} disabled={refBusy === v.id} aria-label={`Remove ${v.title}`} className="shrink-0 text-red-600 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button>}
               </div>
-              {(isAdmin || v.styleStatus === 'ready') && (
+              {(isAdmin || v.styleStatus === 'ready' || refId === v.id) && (
                 <div className="w-0 min-w-full space-y-1 px-2 pb-2 text-[10px] leading-snug text-slate-500">
-                  <p className="line-clamp-3" title={v.styleSummary || ''}>{v.styleStatus === 'ready' ? <><b className="text-emerald-700">✓ Style read:</b> {v.styleSummary || 'cuts, text animation and camera speed'}</> : v.styleStatus === 'pending' ? 'Watching the video to learn its style…' : v.styleStatus === 'failed' ? 'Could not read its style.' : 'Style not read yet.'}</p>
+                  <p className="line-clamp-3" title={v.styleSummary || ''}>{v.styleStatus === 'ready' ? <><b className="text-emerald-700">✓ Style read:</b> {v.styleSummary || 'cuts, text animation and camera speed'}</> : v.styleStatus === 'pending' ? 'Watching the video to learn its style…' : !isAdmin ? 'Style not read yet - the AI follows its title, notes and pictures.' : v.styleStatus === 'failed' ? <span className="text-red-600">Could not read its style{v.styleError ? ': ' + v.styleError : '.'}</span> : v.styleStatus === 'none' ? 'Style not read - GEMINI_API_KEY is not set on the server.' : 'Style not read yet.'}</p>
                   {isAdmin && v.styleStatus !== 'pending' && <button type="button" onClick={() => analyseRef(v)} disabled={!!refBusy} aria-label={`Read the style of ${v.title}`} className={`w-full rounded-md px-2 py-1 text-[11px] font-bold disabled:opacity-40 ${v.styleStatus === 'ready' ? 'border border-indigo-200 text-indigo-700' : 'bg-indigo-600 text-white'}`}>{v.styleStatus === 'ready' ? 'Read style again' : 'Read style'}</button>}
                 </div>
               )}

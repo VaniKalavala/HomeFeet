@@ -184,8 +184,8 @@ router.delete('/my-voice-clips/:id', requireUser, async (req, res) => {
 });
 
 // AD Video Maker: reference ad videos (added by the admin) for the AI Director.
-router.get('/references', requireUser, async (_req, res) => {
-  try { res.json({ references: await require('../lib/adReferences').listReferences() }); }
+router.get('/references', requireUser, async (req, res) => {
+  try { res.json({ references: await require('../lib/adReferences').listReferences({ admin: campaignPlans.isAdminUser(req.user) }) }); }
   catch (e) { res.status(500).json({ error: 'Could not load the reference videos.' }); }
 });
 

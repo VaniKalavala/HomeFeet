@@ -14,11 +14,24 @@ function checkFrames(raw) {
   return out.length ? out : null;
 }
 
-const view = (d) => ({ id: String(d._id), title: d.title, notes: d.notes || '', url: d.url, seconds: d.seconds || 0, thumb: d.frames?.[0] || '', styleStatus: d.styleStatus || '', styleSummary: d.style?.summary || '' });
+// A read still 'pending' after 10 minutes was cut off (server restart, timeout): show it as failed so it can be read again.
+const STALE_MS = 10 * 60 * 1000;
+const statusOf = (d) => {
+  const s = d.styleStatus || '';
+  const since = new Date(d.styleStartedAt || d.createdAt || 0).getTime();
+  return s === 'pending' && Date.now() - since > STALE_MS ? 'failed' : s;
+};
+const view = (d, opts = {}) => {
+  const styleStatus = statusOf(d);
+  const v = { id: String(d._id), title: d.title, notes: d.notes || '', url: d.url, seconds: d.seconds || 0, thumb: d.frames?.[0] || '', styleStatus, styleSummary: d.style?.summary || '' };
+  // only the admin sees why a read failed (the raw Gemini message)
+  if (opts.admin && styleStatus !== 'ready') v.styleError = styleStatus === 'failed' && (d.styleStatus || '') === 'pending' ? 'The read stopped before it finished.' : (d.styleError || '');
+  return v;
+};
 
-async function listReferences() {
+async function listReferences(opts = {}) {
   const docs = await Model().find().sort({ createdAt: -1 }).limit(60).lean();
-  return docs.map(view);
+  return docs.map((d) => view(d, opts));
 }
 
 // What the AI Director gets: name, notes, length and the frames as image blocks.

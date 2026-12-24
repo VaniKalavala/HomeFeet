@@ -15,6 +15,7 @@ const adReferenceVideoSchema = new mongoose.Schema({
   style: { type: mongoose.Schema.Types.Mixed, default: null },
   styleStatus: { type: String, default: '' }, // '', pending, ready, failed, none (no Gemini key)
   styleError: { type: String, default: '' },
+  styleStartedAt: { type: Date, default: null }, // when the last read began (a read stuck longer than 10 min counts as stopped)
   uploadedBy: { type: String, default: '' },
   createdAt: { type: Date, default: Date.now }
 });

@@ -811,8 +811,9 @@ router.post('/ad-references/:id/analyse', isAdmin, async (req, res) => {
     await new Promise((resolve, reject) => bucket.openDownloadStream(new mongoose.Types.ObjectId(doc.fileId)).on('data', (c) => chunks.push(c)).on('error', reject).on('end', resolve));
     const style = await require('../lib/adRefStyle').analyseReference(doc._id, Buffer.concat(chunks), fileDoc?.contentType || 'video/mp4');
     const fresh = await Ref.findById(doc._id).lean();
-    if (!style) return res.status(502).json({ error: 'Gemini could not read the style of this video. Please try again later.', reference: require('../lib/adReferences').view(fresh) });
-    res.json({ reference: require('../lib/adReferences').view(fresh) });
+    const shown = require('../lib/adReferences').view(fresh, { admin: true });
+    if (!style) return res.status(502).json({ error: 'Gemini could not read the style of this video' + (fresh?.styleError ? ': ' + fresh.styleError : '. Please try again later.'), reference: shown });
+    res.json({ reference: shown });
   } catch (e) {
     console.error('Ad reference analyse error:', e);
     res.status(500).json({ error: 'Could not read the style of this video. Please try again.' });
