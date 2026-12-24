@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarPlus, ExternalLink, ImagePlus, Megaphone, Pause, Pencil, Play, RefreshCw, Upload, Wallet, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import LinkText from './LinkText';
@@ -424,6 +424,11 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const [uploading, setUploading] = useState<UploadProgress | null>(null);
+  // Has saved videos in "My AD videos" -> the ad starts as a Video ad (unless the builder already picked Image / Video).
+  const mediaPicked = useRef(false);
+  useEffect(() => {
+    api('/my-videos').then((d) => { if (Array.isArray(d.videos) && d.videos.length && !mediaPicked.current) set({ mediaType: 'video' }); }).catch(() => {});
+  }, []);
 
   // Upload a new banner or video (compressing big videos first), then use it in the ad.
   const uploadMedia = async (file: File, _kind: 'image' | 'video') => {
@@ -576,7 +581,7 @@ export const PromoteProjectModal: React.FC<{ propertyId: string; onClose: () => 
                 <div className="flex flex-wrap gap-2">
                   {(['image', 'video'] as const).map((t) => (
                     <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 ${form.mediaType === t ? 'border-teal-500 bg-teal-50' : 'border-slate-200'}`}>
-                      <input type="radio" checked={form.mediaType === t} onChange={() => set({ mediaType: t })} className="accent-teal-600" />
+                      <input type="radio" checked={form.mediaType === t} onChange={() => { mediaPicked.current = true; set({ mediaType: t }); }} className="accent-teal-600" />
                       <span className="font-semibold">{t === 'image' ? 'Image / banner' : 'Video'}</span>
                     </label>
                   ))}
