@@ -2903,6 +2903,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const id = window.setTimeout(() => { refPolls.current += 1; loadRefs(); }, 8000);
     return () => window.clearTimeout(id);
   }, [refs, refBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const readAllStyles = async () => { for (const v of (refs || []).filter((x) => x.styleStatus !== 'ready' && x.styleStatus !== 'pending')) await analyseRef(v); };
   const analyseRef = async (v: RefVideo) => {
     setRefBusy(`style-${v.id}`);
     setRefs((l) => (l || []).map((x) => (x.id === v.id ? { ...x, styleStatus: 'pending' } : x)));
@@ -2968,6 +2969,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const refLibrary = (isAdmin || (refs && refs.length > 0)) && (
     <div id="ad-ref-library" className="scroll-mt-20 space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
       <div className="flex items-center gap-2"><span className={label}>AD Reference Library</span>
+        {isAdmin && (refs || []).some((v) => v.styleStatus !== 'ready' && v.styleStatus !== 'pending') && <button type="button" onClick={readAllStyles} disabled={!!refBusy} className="rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40">{refBusy.startsWith('style-') ? 'Reading styles…' : `Read style of ${(refs || []).filter((v) => v.styleStatus !== 'ready' && v.styleStatus !== 'pending').length} video(s)`}</button>}
         {refId && <button type="button" onClick={() => setRefId('')} className="ml-auto text-xs font-semibold text-teal-700">No reference</button>}</div>
       <p className="text-[11px] text-slate-500">Optional: pick an example ad. The AI copies its style (pace, changes between shots, camera moves, text animation, colours, music mood) with your own photos and details.</p>
       {refs === null ? <p className="text-xs text-slate-500">Loading reference videos…</p> : refs.length === 0 ? <p className="text-xs text-slate-500">No reference videos yet. Add one below; builders will see it here.</p> : (
@@ -2986,9 +2988,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 {isAdmin && <button type="button" onClick={() => removeRef(v)} disabled={refBusy === v.id} aria-label={`Remove ${v.title}`} className="shrink-0 text-red-600 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button>}
               </div>
               {(isAdmin || v.styleStatus === 'ready') && (
-                <div className="flex w-0 min-w-full items-start gap-1 px-2 pb-1.5 text-[10px] leading-snug text-slate-500">
-                  <span className="line-clamp-3 min-w-0 flex-1" title={v.styleSummary || ''}>{v.styleStatus === 'ready' ? <><b className="text-emerald-700">✓ Style read:</b> {v.styleSummary || 'cuts, text animation and camera speed'}</> : v.styleStatus === 'pending' ? 'Watching the video to learn its style…' : v.styleStatus === 'failed' ? 'Could not read its style.' : 'Style not read yet.'}</span>
-                  {isAdmin && v.styleStatus !== 'pending' && <button type="button" onClick={() => analyseRef(v)} disabled={!!refBusy} aria-label={`Read the style of ${v.title}`} className="shrink-0 font-semibold text-indigo-700 disabled:opacity-40">{v.styleStatus === 'ready' ? 'Read again' : 'Read style'}</button>}
+                <div className="w-0 min-w-full space-y-1 px-2 pb-2 text-[10px] leading-snug text-slate-500">
+                  <p className="line-clamp-3" title={v.styleSummary || ''}>{v.styleStatus === 'ready' ? <><b className="text-emerald-700">✓ Style read:</b> {v.styleSummary || 'cuts, text animation and camera speed'}</> : v.styleStatus === 'pending' ? 'Watching the video to learn its style…' : v.styleStatus === 'failed' ? 'Could not read its style.' : 'Style not read yet.'}</p>
+                  {isAdmin && v.styleStatus !== 'pending' && <button type="button" onClick={() => analyseRef(v)} disabled={!!refBusy} aria-label={`Read the style of ${v.title}`} className={`w-full rounded-md px-2 py-1 text-[11px] font-bold disabled:opacity-40 ${v.styleStatus === 'ready' ? 'border border-indigo-200 text-indigo-700' : 'bg-indigo-600 text-white'}`}>{v.styleStatus === 'ready' ? 'Read style again' : 'Read style'}</button>}
                 </div>
               )}
             </div>); })}
