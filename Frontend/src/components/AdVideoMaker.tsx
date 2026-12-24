@@ -17,7 +17,7 @@ type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el
 // One voice-over piece on the timeline (several allowed, each at its own time).
 // bg: moved to the music row - plays as background music (music volume,
 // quieter while a voice speaks) instead of as a voice-over.
-type VoiceClip = { id: string; buf: AudioBuffer; url: string; start: number; vol: number; label: string; wave: string; bg?: boolean };
+type VoiceClip = { id: string; buf: AudioBuffer; url: string; start: number; vol: number; label: string; wave: string; bg?: boolean; sceneKey?: string; text?: string }; // sceneKey/text: the scene line it says
 // Small waveform picture of a voice-over for the timeline.
 const waveOf = (buf: AudioBuffer) => {
   const c = document.createElement('canvas'); c.width = 240; c.height = 28;
@@ -111,7 +111,7 @@ type DraftMeta = {
   clips: Array<{ id: string; kind: 'image' | 'video'; name: string; file: string; duration: number; maxDuration: number; move?: string; trans?: string; trimStart?: number; srcDur?: number;
     fit?: Clip['fit']; size?: number; fitBg?: Clip['fitBg']; layout?: Clip['layout']; partAnim?: Clip['partAnim']; parts?: Array<{ file: string; name: string }> }>;
   logos: Array<{ kind: LogoKind; file: string; x: number; y: number; size: number; bg: boolean; from?: number; till?: number; onCard?: boolean; cardX?: number; cardY?: number }>;
-  voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean }>;
+  voices: Array<{ id: string; file: string; start: number; vol: number; label: string; bg?: boolean; sceneKey?: string; text?: string }>;
   finds: Array<{ key: string; kind: LogoKind; label: string; file: string }> | null;
   result: { file: string; ext: string; size: number } | null;
   s: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -1699,7 +1699,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (!pt) continue;
       const sg = pt.x.clipId === 'end' ? segs.find((g) => g.kind === 'end') : segs.find((g) => g.clip?.id === pt.x.clipId);
       if (!sg) continue;
-      pieces.push({ id: uid(), buf: pt.buf, url: URL.createObjectURL(pt.blob), start: Math.round((sg.start + 0.25) * 10) / 10, vol: 1, label: `${DIRECTOR_TAG} · ${pt.x.scene} · ${name}`, wave: waveOf(pt.buf) });
+      pieces.push({ id: uid(), buf: pt.buf, url: URL.createObjectURL(pt.blob), start: Math.round((sg.start + 0.25) * 10) / 10, vol: 1, label: `${DIRECTOR_TAG} · ${pt.x.scene} · ${name}`, wave: waveOf(pt.buf), sceneKey: pt.x.key, text: pt.x.line.trim() });
     }
     setClips(fitted);
     if (endOn !== endCard) setEndCard(endOn);
@@ -1713,6 +1713,51 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make the voice-over.'); }
     setAiBusy('');
   };
+  // the voice piece that says a scene's line (older pieces: found by the scene name in the label)
+  const pieceOf = (x: Scene) => voices.find((v) => v.sceneKey === x.key) || voices.find((v) => !v.sceneKey && v.label.startsWith(`${DIRECTOR_TAG} · ${x.scene} · `));
+  // Make the voice for one line again (after changing its words) and put it back at its place on the timeline
+  const remakeLine = async (key: string) => {
+    const x = scenes.find((q) => q.key === key); if (!x) return;
+    const line = x.line.trim();
+    if (!line) { setMsg('Type the words for this line first.'); return; }
+    const voice = mine ? 'mine' : aiVoice;
+    setMsg(''); setAiBusy(`line:${key}`);
+    try {
+      const r = await fetch(`${API_BASE}/ads/voiceover-scenes`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: [line], language: aiLang, voice, pace: aiPace, pitch: voice === 'mine' ? 0 : aiPitch }) });
+      if (!r.ok) throw new Error((await readError(r)) || 'Could not make this line. Please try again.');
+      const b64 = ((await r.json()) as { audios: Array<string | null> }).audios?.[0];
+      if (!b64) throw new Error('Could not make this line. Please try again.');
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const buf = await ac().decodeAudioData(bytes.buffer.slice(0));
+      snap();
+      const old = pieceOf(x);
+      // its picture is made longer when the new words need more time (later pieces move along with it)
+      let nextClips = clips, nextEnd = endDur, shiftAfter = Infinity, shift = 0;
+      const segsNow = buildTimeline(clips, endCard, endDur).segs;
+      const sg = x.clipId === 'end' ? segsNow.find((g) => g.kind === 'end') : segsNow.find((g) => g.clip?.id === x.clipId);
+      if (!sg) throw new Error(x.clipId === 'end' ? 'Turn on the contact card first (Camera & ending).' : 'The clip for this line was removed.');
+      const at = old ? old.start : Math.round((sg.start + 0.25) * 10) / 10;
+      const need = Math.round((at - sg.start + buf.duration + XFADE * 0.5) * 10) / 10;
+      if (x.clipId === 'end') { if (need > endDur) nextEnd = Math.min(10, Math.ceil(need)); }
+      else {
+        const c = clips.find((q) => q.id === x.clipId);
+        if (c && c.kind === 'image' && c.duration < need) {
+          const d = Math.min(15, need); shift = d - c.duration; shiftAfter = sg.start + c.duration - XFADE;
+          nextClips = clips.map((q) => (q.id === c.id ? { ...q, duration: d, maxDuration: Math.max(q.maxDuration, d) } : q));
+        }
+      }
+      const name = (AI_VOICES.ads.concat(AI_VOICES.female, AI_VOICES.male).find(([k]) => k === voice) || ['', voice === 'mine' ? 'My voice' : 'AI'])[1];
+      const piece: VoiceClip = { id: old?.id || uid(), buf, url: URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' })), start: at, vol: old?.vol ?? 1, label: `${DIRECTOR_TAG} · ${x.scene} · ${name}`, wave: waveOf(buf), sceneKey: x.key, text: line };
+      if (nextClips !== clips) setClips(nextClips);
+      if (nextEnd !== endDur) setEndDur(nextEnd);
+      setVoices((l) => [...l.filter((v) => v !== old).map((v) => (shift && v.start >= shiftAfter ? { ...v, start: Math.round((v.start + shift) * 10) / 10 } : v)), piece]);
+      setMsg(`Made the voice for "${x.scene}" again${shift ? ` (its picture is now ${Math.round(shift * 10) / 10}s longer for the new words)` : ''}. Play it to check.`);
+      // hear it straight away
+      sampleRef.current?.pause(); const a = new Audio(piece.url); sampleRef.current = a; a.play().catch(() => {});
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not make this line.'); }
+    setAiBusy('');
+  };
+  const playLine = (x: Scene) => { const v = pieceOf(x); if (!v) return; sampleRef.current?.pause(); const a = new Audio(v.url); sampleRef.current = a; a.play().catch(() => {}); };
   const setSceneLine = (key: string, line: string) => setScenes((l) => {
     const n = l.map((x) => (x.key === key ? { ...x, line } : x));
     setScript(n.map((x) => x.line.trim()).filter(Boolean).join(' ').slice(0, SCRIPT_MAX)); setScriptBefore('');
@@ -2086,7 +2131,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <tbody>{scenes.map((x) => {
           const gone = x.clipId !== 'end' && !clips.some((c) => c.id === x.clipId);
           return <tr key={x.key} className="border-t border-fuchsia-100 align-top"><td className={`py-1.5 pr-2 text-xs font-semibold ${gone ? 'text-slate-400 line-through' : 'text-slate-700'}`}>{x.scene}{gone && <span className="block font-normal no-underline">clip removed</span>}</td>
-            <td className="py-1"><textarea value={x.line} onChange={(e) => setSceneLine(x.key, e.target.value.slice(0, 300))} rows={2} aria-label={`Voice-over for ${x.scene}`} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" /></td></tr>;
+            <td className="py-1"><textarea value={x.line} onChange={(e) => setSceneLine(x.key, e.target.value.slice(0, 300))} rows={2} aria-label={`Voice-over for ${x.scene}`} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" />
+              {!dirPending && !gone && (() => { const v = pieceOf(x); const changed = !!v && v.text !== undefined && v.text !== x.line.trim(); return (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  {v && <button type="button" onClick={() => playLine(x)} aria-label={`Play the voice for ${x.scene}`} className="inline-flex items-center gap-1 font-semibold text-teal-700"><Play className="h-3 w-3" /> Play</button>}
+                  <button type="button" onClick={() => remakeLine(x.key)} disabled={!!aiBusy || !x.line.trim() || (mine && !myVoice)} aria-label={`Make the voice for ${x.scene} again`} className={`inline-flex items-center gap-1 font-bold disabled:opacity-40 ${changed ? 'rounded bg-fuchsia-600 px-2 py-0.5 text-white' : 'text-fuchsia-700'}`}>{aiBusy === `line:${x.key}` ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Mic className="h-3 w-3" />} {v ? 'Remake this line' : 'Make voice for this line'}</button>
+                  {changed && <span className="text-fuchsia-700">Words changed - remake to hear them</span>}
+                </div>); })()}</td></tr>;
         })}</tbody></table>
   );
   const settingsPanel = (
@@ -2301,7 +2352,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                   <button type="button" onClick={() => { if (window.confirm('Remove the scene script? (The voice-over pieces stay.)')) setScenes([]); }} className="ml-auto text-xs font-semibold text-slate-500 hover:text-red-600">Remove</button></div>
                 {sceneRows}
                 <button type="button" onClick={remakeScenes} disabled={aiBusy === 'scenes' || (mine && !myVoice)} className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'scenes' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Making…</> : <><Mic className="h-3.5 w-3.5" /> Make the scene voice-over again</>}</button>
-                <p className="text-[11px] text-slate-500">Each line plays when its picture is on screen. Uses the voice and language chosen below.</p>
+                <p className="text-[11px] text-slate-500">Each line plays when its picture is on screen. To change one line: edit its words, then press <b>Remake this line</b> - only that line is made again, at the same place. Uses the voice and language chosen below.</p>
               </div>
             )}
             {/* AI voice from a typed script */}
@@ -2572,7 +2623,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       clips: (await Promise.all(clips.map(async (c) => ({ id: c.id, kind: c.kind, name: c.name, file: await fid(c.url), duration: c.duration, maxDuration: c.maxDuration, move: c.move, trimStart: c.trimStart, srcDur: c.srcDur,
         trans: c.trans, fit: c.fit, size: c.size, fitBg: c.fitBg, layout: c.layout, partAnim: c.partAnim, parts: c.parts ? (await Promise.all(c.parts.map(async (x) => ({ file: await fid(x.url), name: x.name })))).filter((x) => x.file) : undefined })))).filter((c) => c.file),
       logos: (await Promise.all(logos.map(async (l) => ({ kind: l.kind, file: await fid(l.url), x: l.x, y: l.y, size: l.size, bg: l.bg, from: l.from, till: l.till, onCard: l.onCard, cardX: l.cardX, cardY: l.cardY })))).filter((l) => l.file),
-      voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg })))).filter((v) => v.file),
+      voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg, sceneKey: v.sceneKey, text: v.text })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
       s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, offerFrom, offerTill, offerOnCard, phoneXY, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
@@ -2636,7 +2687,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const vs: VoiceClip[] = [];
       for (const v of m.voices || []) {
         const url = urlOf(v.file); if (!url) continue;
-        try { const buf = await ac().decodeAudioData(await files[v.file].arrayBuffer()); vs.push({ id: v.id, buf, url, start: v.start, vol: v.vol, label: v.label, wave: waveOf(buf), bg: v.bg }); } catch { /* skip */ }
+        try { const buf = await ac().decodeAudioData(await files[v.file].arrayBuffer()); vs.push({ id: v.id, buf, url, start: v.start, vol: v.vol, label: v.label, wave: waveOf(buf), bg: v.bg, sceneKey: v.sceneKey, text: v.text }); } catch { /* skip */ }
       }
       const finds = m.finds ? m.finds.filter((f) => files[f.file]).map((f) => ({ key: f.key, kind: f.kind, label: f.label, url: urlOf(f.file), blob: files[f.file] })) : null;
       const res = m.result && files[m.result.file] ? { url: urlOf(m.result.file), ext: m.result.ext, size: m.result.size } : null;
