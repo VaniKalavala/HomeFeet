@@ -80,28 +80,47 @@ const uploadVideo = async (adAccountId, videoUrl, token, waitMs = 180000) => {
   throw new Error('Meta is still processing the video. Try launching again in a few minutes.');
 };
 
-// Instant form: name, phone, email + the same questions as today's leads.
-const leadFormQuestions = (property) => {
+// Instant form: name, phone, email + qualifying questions tuned to the project
+// (configuration from its floor plans, its location, and visit timing).
+const leadFormQuestions = (property, campaign = {}) => {
   const bhks = [...new Set((property.floorPlanUnits || []).map((u) => String(u.bedrooms || '').trim()).filter(Boolean))];
   const configs = (bhks.length ? bhks : ['2 BHK', '3 BHK']).slice(0, 6).map((b, i) => ({ key: `c${i}`, value: /bhk/i.test(b) ? b : `${b} BHK` }));
-  return [
+  const place = String(property.locality || property.city || String(campaign.location?.label || '').split(',')[0] || '').trim();
+  const questions = [
     { type: 'FULL_NAME' },
     { type: 'PHONE' },
     { type: 'EMAIL' },
-    { type: 'CUSTOM', key: 'configuration', label: 'Which configuration are you interested in?', options: [...configs, { key: 'other', value: 'Other' }] },
-    { type: 'CUSTOM', key: 'visit', label: 'When would you like to visit the site?', options: [
-      { key: 'this_week', value: 'This week' }, { key: 'next_week', value: 'Next week' }, { key: 'later', value: 'Later' }
-    ] }
+    { type: 'CUSTOM', key: 'configuration', label: 'Which configuration are you interested in?', options: [...configs, { key: 'other', value: 'Other' }] }
   ];
+  if (place) questions.push({ type: 'CUSTOM', key: 'location_ok', label: `Are you comfortable with the project location at ${place}?`.slice(0, 120), options: [
+    { key: 'yes', value: "Yes, I'm comfortable" }, { key: 'know_more', value: "I'd like to know more" }
+  ] });
+  questions.push({ type: 'CUSTOM', key: 'visit', label: 'When would you like to visit the site?', options: [
+    { key: 'this_week', value: 'This week' }, { key: 'next_week', value: 'Next week' }, { key: 'later', value: 'Later' }
+  ] });
+  return questions;
 };
 
 const createLeadForm = async (pageId, token, campaign, property) => {
   const pToken = await pageToken(pageId, token);
+  const project = campaign.projectName || property.projectName || 'this project';
   const form = await call('POST', `${pageId}/leadgen_forms`, {
     // Form names must be unique per Page; a retried launch gets a new one.
     name: `HomeFeet - ${campaign.projectName} - ${String(campaign._id).slice(-6)} - ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
-    questions: leadFormQuestions(property),
+    questions: leadFormQuestions(property, campaign),
+    context_card: {
+      title: `Enquire about ${project}`.slice(0, 60),
+      style: 'LIST_STYLE',
+      content: ['Latest pricing & availability', 'Floor plans and brochure', 'Arrange your site visit']
+    },
     privacy_policy: { url: privacyUrl(), link_text: 'Privacy policy' },
+    thank_you_page: {
+      title: 'Thank you! Your enquiry has been received.',
+      body: 'Our property expert will contact you shortly with the latest availability, pricing and project details.',
+      button_type: 'VIEW_WEBSITE',
+      button_text: 'Visit HomeFeet.in',
+      website_url: campaign.landingUrl || SITE()
+    },
     follow_up_action_url: campaign.landingUrl || SITE(),
     locale: 'en_US'
   }, pToken);
