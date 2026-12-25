@@ -72,3 +72,92 @@ export async function clearDraft(user: string) {
     await done(t);
   } finally { d.close(); }
 }
+
+// ---- Previous videos: when the builder starts a new video, the old one is kept here
+// (the last HIST_MAX per user, on this device) and can be opened again. Each one keeps
+// its own copy of the files, under "hist:<user>:<id>:<file>".
+const HIST_MAX = 10;
+export type HistInfo = { id: string; title: string; savedAt: number; thumb: string; clips: number; seconds: number };
+type HistStored<M> = Stored<M> & { info: Omit<HistInfo, 'id'> };
+const hkey = (user: string, id: string) => `hist:${user}:${id}`;
+const histRange = (user: string) => IDBKeyRange.bound(`hist:${user}:`, `hist:${user}:\uffff`);
+
+const histEntries = async (t: IDBTransaction, user: string) => {
+  const keys = await ask(t.objectStore(DRAFTS).getAllKeys(histRange(user)) as IDBRequest<IDBValidKey[]>);
+  const out: Array<{ key: string; s: HistStored<unknown> }> = [];
+  for (const k of keys) { const s = await ask(t.objectStore(DRAFTS).get(k) as IDBRequest<HistStored<unknown> | undefined>); if (s) out.push({ key: String(k), s }); }
+  return out.sort((a, b) => b.s.savedAt - a.s.savedAt);
+};
+const dropHist = (t: IDBTransaction, key: string, s: HistStored<unknown>) => {
+  (s.files || []).forEach((f) => t.objectStore(FILES).delete(`${key}:${f}`));
+  t.objectStore(DRAFTS).delete(key);
+};
+
+// Moves the current video into Previous videos (and clears it). False when there is none.
+export async function archiveDraft(user: string, info: Omit<HistInfo, 'id' | 'savedAt'>) {
+  gen++;
+  const d = await open();
+  try {
+    const t = d.transaction([DRAFTS, FILES], 'readwrite');
+    const drafts = t.objectStore(DRAFTS), files = t.objectStore(FILES);
+    const cur = await ask(drafts.get(user) as IDBRequest<Stored<unknown> | undefined>);
+    if (!cur) { await done(t); return false; }
+    const now = Date.now(), key = hkey(user, now.toString(36));
+    for (const f of cur.files) {
+      const b = await ask(files.get(`${user}:${f}`) as IDBRequest<Blob | undefined>);
+      if (b) files.put(b, `${key}:${f}`);
+      files.delete(`${user}:${f}`);
+    }
+    drafts.put({ meta: cur.meta, files: cur.files, savedAt: now, info: { ...info, savedAt: now } } as HistStored<unknown>, key);
+    drafts.delete(user);
+    // keep only the newest HIST_MAX
+    const all = await histEntries(t, user);
+    all.slice(HIST_MAX).forEach((e) => dropHist(t, e.key, e.s));
+    await done(t);
+    return true;
+  } finally { d.close(); }
+}
+
+export async function listHistory(user: string): Promise<HistInfo[]> {
+  const d = await open();
+  try {
+    const t = d.transaction([DRAFTS], 'readonly');
+    const all = await histEntries(t, user);
+    return all.map((e) => ({ ...e.s.info, id: e.key.slice(hkey(user, '').length), savedAt: e.s.savedAt }));
+  } finally { d.close(); }
+}
+
+// Makes a previous video the current one again (it leaves the list). The caller first
+// moves the current video into the list (archiveDraft) so nothing is lost.
+export async function restoreHistory(user: string, id: string) {
+  gen++;
+  const d = await open();
+  try {
+    const t = d.transaction([DRAFTS, FILES], 'readwrite');
+    const drafts = t.objectStore(DRAFTS), files = t.objectStore(FILES);
+    const key = hkey(user, id);
+    const h = await ask(drafts.get(key) as IDBRequest<HistStored<unknown> | undefined>);
+    if (!h) { await done(t); return false; }
+    const cur = await ask(drafts.get(user) as IDBRequest<Stored<unknown> | undefined>);
+    (cur?.files || []).forEach((f) => files.delete(`${user}:${f}`));
+    for (const f of h.files) {
+      const b = await ask(files.get(`${key}:${f}`) as IDBRequest<Blob | undefined>);
+      if (b) files.put(b, `${user}:${f}`);
+    }
+    drafts.put({ meta: h.meta, files: h.files, savedAt: Date.now() } as Stored<unknown>, user);
+    dropHist(t, key, h);
+    await done(t);
+    return true;
+  } finally { d.close(); }
+}
+
+export async function deleteHistory(user: string, id: string) {
+  const d = await open();
+  try {
+    const t = d.transaction([DRAFTS, FILES], 'readwrite');
+    const key = hkey(user, id);
+    const h = await ask(t.objectStore(DRAFTS).get(key) as IDBRequest<HistStored<unknown> | undefined>);
+    if (h) dropHist(t, key, h);
+    await done(t);
+  } finally { d.close(); }
+}
