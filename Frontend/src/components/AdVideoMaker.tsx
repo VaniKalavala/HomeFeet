@@ -1260,6 +1260,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [mvSecs, setMvSecs] = useState(0);
   const [mvConsent, setMvConsent] = useState(false);
   const [mvRedo, setMvRedo] = useState(false);
+  const [mvFrom, setMvFrom] = useState(''); // title of the My voice library piece the sample came from
   const mvRecRef = useRef<MediaRecorder | null>(null);
   const [aiVoice, setAiVoice] = useState('priya');
   const [aiPace, setAiPace] = useState(1);
@@ -1816,14 +1817,26 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   useEffect(() => {
     fetch(`${API_BASE}/ads/my-voice`, { headers: authHeader() }).then((r) => (r.ok ? r.json() : { voice: null })).then((d) => setMyVoice(d.voice || null)).catch(() => setMyVoice(null));
   }, []);
-  const takeSample = async (blob: Blob) => {
+  const takeSample = async (blob: Blob, from = '') => {
     try {
       const buf = await ac().decodeAudioData(await blob.arrayBuffer());
-      if (buf.duration < 6) { setMsg('Please record at least 10 seconds (read the whole line).'); return; }
+      if (buf.duration < 6) { setMsg(from ? `"${from}" is too short. The AI needs at least 6 seconds of the voice (10 to 15 is best).` : 'Please record at least 10 seconds (read the whole line).'); return false; }
       const wav = toWav(buf, 30);
       if (mvSample) URL.revokeObjectURL(mvSample.url);
-      setMvSample({ blob: wav, url: URL.createObjectURL(wav), secs: Math.min(30, buf.duration) });
-    } catch { setMsg('Could not read that recording. Please try again.'); }
+      setMvSample({ blob: wav, url: URL.createObjectURL(wav), secs: Math.min(30, buf.duration) }); setMvFrom(from);
+      return true;
+    } catch { setMsg('Could not read that recording. Please try again.'); return false; }
+  };
+  // a voice from My voice library becomes the AI's "My voice": the AI learns its sound (pitch, tone)
+  // from the first 30 seconds and speaks any script in it (saved after the consent tick)
+  const cloneLibVoice = async (c: LibVoice) => {
+    setMsg(''); setLibBusy('clone:' + c.id);
+    try {
+      const r = await fetch(c.url);
+      if (!r.ok) throw new Error('fetch');
+      if (await takeSample(await r.blob(), c.title)) setMvRedo(true);
+    } catch { setMsg('Could not open that voice. Please try again.'); }
+    setLibBusy('');
   };
   const startMvRec = async () => {
     setMsg('');
@@ -1850,7 +1863,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       fd.append('file', mvSample.blob, 'my-voice.wav'); fd.append('language', aiLang); fd.append('consent', 'true');
       const r = await fetch(`${API_BASE}/ads/my-voice`, { method: 'POST', headers: authHeader(), body: fd });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not save your voice. Please try again.');
-      setMyVoice((await r.json()).voice); setMvRedo(false); setMvConsent(false);
+      setMyVoice((await r.json()).voice); setMvRedo(false); setMvConsent(false); setMvFrom('');
+      setMsg('Your voice is ready. The AI will speak the voice-over in it.');
       URL.revokeObjectURL(mvSample.url); setMvSample(null);
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save your voice.'); }
     setAiBusy('');
@@ -1868,6 +1882,31 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const mine = aiGender === 'mine';
   const scriptMax = mine ? MY_SCRIPT_MAX : SCRIPT_MAX;
   const showRecorder = mine && myVoice !== undefined && (!myVoice || mvRedo);
+  const libClone = (head: string) => voiceLib && voiceLib.length ? (
+    <div className="space-y-1">
+      <p className="text-[11px] font-semibold text-slate-600">{head}</p>
+      {voiceLib.map((c) => (
+        <div key={c.id} className="flex items-center gap-2 rounded-md bg-violet-50 px-2 py-1 text-xs">
+          <button type="button" onClick={() => playLib(c)} aria-label={`${libPlay === c.id ? 'Stop' : 'Play'} ${c.title}`} className="rounded-full bg-violet-100 p-1 text-violet-700 hover:bg-violet-200">{libPlay === c.id ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}</button>
+          <span className="min-w-0 flex-1 truncate font-semibold text-slate-800">{c.title}</span>
+          {c.seconds > 0 && <span className="shrink-0 text-slate-500">{fmtTime(c.seconds)}</span>}
+          <button type="button" onClick={() => cloneLibVoice(c)} disabled={!!libBusy || !!aiBusy || mvRecording} aria-label={`Use the voice ${c.title}`} className="shrink-0 rounded-md bg-violet-600 px-2 py-0.5 font-bold text-white hover:bg-violet-700 disabled:opacity-50">{libBusy === 'clone:' + c.id ? 'Opening…' : 'Use this voice'}</button>
+        </div>
+      ))}
+    </div>
+  ) : null;
+  const mvSaveJsx = mvSample && !mvRecording ? (
+    <>
+      {mvFrom && <p className="text-xs font-semibold text-violet-800">Voice: {mvFrom} <span className="font-normal text-slate-500">(the AI learns its sound from the first {Math.round(mvSample.secs)} seconds)</span></p>}
+  <>
+    <audio src={mvSample.url} controls className="h-9 w-full" />
+    <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" checked={mvConsent} onChange={(e) => setMvConsent(e.target.checked)} className="mt-0.5 accent-teal-600" /> This is my own voice, or I have the person's permission to use it.</label>
+    <button type="button" onClick={createMyVoice} disabled={!mvConsent || !!aiBusy} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50">
+      {aiBusy === 'create' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Saving your voice…</> : 'Save my voice'}
+    </button>
+  </>
+    </>
+  ) : null;
 
   const makeAiVoice = async () => {
     if (!script.trim()) { setMsg('Type the script first, or press "Write it for me".'); return; }
@@ -2925,15 +2964,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                         </>
                       )}
                     </div>
-                    {mvSample && !mvRecording && (
-                      <>
-                        <audio src={mvSample.url} controls className="h-9 w-full" />
-                        <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" checked={mvConsent} onChange={(e) => setMvConsent(e.target.checked)} className="mt-0.5 accent-teal-600" /> This is my own voice, or I have the person's permission to use it.</label>
-                        <button type="button" onClick={createMyVoice} disabled={!mvConsent || !!aiBusy} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50">
-                          {aiBusy === 'create' ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> Saving your voice…</> : 'Save my voice'}
-                        </button>
-                      </>
-                    )}
+                    {libClone('Or use a voice from My voice library (6 seconds or more):')}
+                    {mvSaveJsx}
                   </div>
                 )}
               </div>
@@ -3695,31 +3727,51 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           {dirMin ? <p className="text-xs text-slate-600">Script and voice choice hidden. Press <b>Show</b> to read or change them, or make the voice-over now.</p> : <>
           <p className="text-xs text-slate-600">{dirPending.done.replace(/ Play it, then change anything you like\.$/, '')} Read the voice-over below and change any line if needed. The video is already made - you can also play it now.</p>
           {dirPending.sceneMode ? sceneRows : <textarea value={script} onChange={(e) => { setScript(e.target.value.slice(0, SCRIPT_MAX)); setScriptBefore(''); }} rows={5} aria-label="Voice-over script" className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm" />}
-          {mine ? <p className="text-[11px] text-slate-500">Voice: My voice · {(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} - change it in Voice-over.</p> : (() => {
+          {(() => {
             // choose the voice before it is made: hear each one say the first line of this script
             const first = ((dirPending.sceneMode ? scenes.map((x) => x.line) : [script]).find((x) => x.trim()) || '').trim();
             const line = first.length <= 160 ? first : first.slice(0, 160).replace(/\s+\S*$/, '');
-            const groups: Array<['ads' | 'female' | 'male', string]> = [['ads', 'Ad voices ★'], ['female', 'Female'], ['male', 'Male']];
-            const g = aiGender as 'ads' | 'female' | 'male';
+            const groups: Array<['ads' | 'female' | 'male' | 'mine', string]> = [['ads', 'Ad voices ★'], ['female', 'Female'], ['male', 'Male'], ['mine', 'My voice']];
+            const g = aiGender as 'ads' | 'female' | 'male' | 'mine';
             return (
               <div className="space-y-2 rounded-md border border-amber-200 bg-white p-2.5">
                 <p className="text-xs font-bold text-slate-800">Choose the voice <span className="font-normal text-slate-500">- press ▶ to hear it say your first line</span></p>
-                <div className="grid grid-cols-3 gap-1.5">{groups.map(([k, n]) => <button key={k} type="button" onClick={() => { setAiGender(k); const v = AI_VOICES[k][0][0]; setAiVoice(v); if (AD_VOICE_LANG[v]) setAiLang(AD_VOICE_LANG[v]); }} className={opt(g === k)}>{n}</button>)}</div>
-                <div className={`grid gap-1.5 ${g === 'ads' ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
-                  {AI_VOICES[g].map(([id, n]) => (
-                    <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
-                      <button type="button" onClick={() => { setAiVoice(id); if (AD_VOICE_LANG[id]) setAiLang(AD_VOICE_LANG[id]); }} aria-pressed={aiVoice === id} className="min-w-0 flex-1 truncate py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
-                      <button type="button" onClick={() => playSample(id, line)} disabled={!!aiBusy} title={`Hear ${n}`} aria-label={`Hear ${n} say your first line`} className="px-2 py-1.5 disabled:opacity-50">
-                        {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Pitch</span>
-                  <div className="mt-0.5 grid grid-cols-5 gap-1">{PITCHES.map(([v, n]) => <button key={v} type="button" onClick={() => setAiPitch(v)} aria-label={`Pitch: ${n}`} className={`${opt(aiPitch === v)} !px-1 text-[11px]`}>{n}</button>)}</div></div>
+                <div className="grid grid-cols-4 gap-1.5">{groups.map(([k, n]) => <button key={k} type="button" onClick={() => { setAiGender(k); if (k === 'mine') return; const v = AI_VOICES[k][0][0]; setAiVoice(v); if (AD_VOICE_LANG[v]) setAiLang(AD_VOICE_LANG[v]); }} className={opt(g === k)}>{n}</button>)}</div>
+                {g === 'mine' ? (
+                  <div data-testid="dir-my-voice" className="space-y-2 rounded-lg bg-slate-50 p-2 text-xs">
+                    {myVoice === undefined && <p className="text-slate-500">Checking your voice…</p>}
+                    {myVoice && !mvRedo && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="font-bold text-teal-800">✓ Your voice is ready</span>
+                        <span className="text-slate-500">saved {new Date(myVoice.createdAt).toLocaleDateString()}</span>
+                        <button type="button" onClick={() => setMvRedo(true)} className="ml-auto font-semibold text-teal-700 underline">Use another voice</button>
+                      </div>
+                    )}
+                    {myVoice !== undefined && (!myVoice || mvRedo) && <>
+                      <p className="text-slate-700">Pick a voice from My voice library. The AI learns how it sounds - its pitch and tone - and speaks your scene script in it.</p>
+                      {libClone('My voice library (6 seconds or more):') || <p className="text-slate-500">My voice library is empty. Save a voice first: click a voice piece on the voice-over row and press "Save to my voices". Or record your voice in Voice-over → AI voice → My voice.</p>}
+                      {mvSaveJsx}
+                      {mvRedo && myVoice && <button type="button" onClick={() => { setMvRedo(false); setMvFrom(''); if (mvSample) URL.revokeObjectURL(mvSample.url); setMvSample(null); }} className="font-semibold text-slate-500 underline">Keep my current voice</button>}
+                    </>}
+                    <p className="text-[11px] text-slate-500">Up to {MY_SCRIPT_MAX} letters of script in your own voice.</p>
+                  </div>
+                ) : (
+                  <div className={`grid gap-1.5 ${g === 'ads' ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                    {AI_VOICES[g].map(([id, n]) => (
+                      <div key={id} className={`flex items-center overflow-hidden rounded-lg border ${aiVoice === id ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+                        <button type="button" onClick={() => { setAiVoice(id); if (AD_VOICE_LANG[id]) setAiLang(AD_VOICE_LANG[id]); }} aria-pressed={aiVoice === id} className="min-w-0 flex-1 truncate py-1.5 pl-2 text-left text-xs font-semibold">{n}</button>
+                        <button type="button" onClick={() => playSample(id, line)} disabled={!!aiBusy} title={`Hear ${n}`} aria-label={`Hear ${n} say your first line`} className="px-2 py-1.5 disabled:opacity-50">
+                          {aiBusy === 'sample:' + id ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {g !== 'mine' && <div><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Pitch</span>
+                  <div className="mt-0.5 grid grid-cols-5 gap-1">{PITCHES.map(([v, n]) => <button key={v} type="button" onClick={() => setAiPitch(v)} aria-label={`Pitch: ${n}`} className={`${opt(aiPitch === v)} !px-1 text-[11px]`}>{n}</button>)}</div></div>}
                 <div><span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Speed</span>
                   <div className="mt-0.5 grid grid-cols-3 gap-1">{([[0.85, 'Slow'], [1, 'Normal'], [1.15, 'Fast']] as Array<[number, string]>).map(([v, n]) => <button key={v} type="button" onClick={() => setAiPace(v)} aria-label={`Speed: ${n}`} className={`${opt(aiPace === v)} text-[11px]`}>{n}</button>)}</div></div>
-                <button type="button" onClick={() => playSample(aiVoice, line)} disabled={!!aiBusy || !line} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-600 px-3 py-1.5 text-xs font-bold text-teal-700 disabled:opacity-50">{aiBusy === 'sample:' + aiVoice ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />} Hear {(AI_VOICES[g].find(([k]) => k === aiVoice) || ['', 'this voice'])[1]} with this pitch and speed</button>
+                {g !== 'mine' && <button type="button" onClick={() => playSample(aiVoice, line)} disabled={!!aiBusy || !line} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-600 px-3 py-1.5 text-xs font-bold text-teal-700 disabled:opacity-50">{aiBusy === 'sample:' + aiVoice ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Play className="h-3 w-3" />} Hear {(AI_VOICES[g].find(([k]) => k === aiVoice) || ['', 'this voice'])[1]} with this pitch and speed</button>}
                 <p className="text-[11px] text-slate-500">{(AI_LANGS.find(([k]) => k === aiLang) || ['', aiLang])[1]} · the voice, pitch and speed you pick here are used for the voice-over.</p>
               </div>
             );
