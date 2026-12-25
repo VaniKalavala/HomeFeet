@@ -1262,6 +1262,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [voices, setVoices] = useState<VoiceClip[]>([]);
   const [selVoice, setSelVoice] = useState('new'); // the voice piece being edited; 'new' = the next one is added
   const [duck, setDuck] = useState(0.3); // music level while a voice plays
+  const [steadyMusic, setSteadyMusic] = useState(true); // with a voice-over: keep the music at that level for the whole video (no rise in the gaps)
   const [voiceClean, setVoiceClean] = useState(true); // cut rumble / hum and even out the voice
   const [head, setHead] = useState(0); // playhead (seconds)
   const headRef = useRef(0); headRef.current = head;
@@ -2557,9 +2558,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const blist = all.filter((x) => x.v.bg); // sounds moved to the music row
     if (music || blist.length) {
       const g = ctx.createGain();
-      g.gain.setValueAtTime(musicVol, now);
+      // with a voice-over and "same level" on: the music stays at the voice level all through (no rise where no one speaks)
+      const steady = steadyMusic && duck < 1 && voices.some((v) => !v.bg);
+      const level = steady ? musicVol * duck : musicVol;
+      g.gain.setValueAtTime(level, now);
       // music gets quieter while a voice plays (merged when pieces are close)
-      if (duck < 1) {
+      if (duck < 1 && !steady) {
         const spans: Array<[number, number]> = [];
         vlist.map((x) => [Math.max(0, x.at), Math.min(left, x.end)] as [number, number]).sort((a, b) => a[0] - b[0])
           .forEach(([a, b]) => { const last = spans[spans.length - 1]; if (last && a - last[1] < 0.8) last[1] = Math.max(last[1], b); else spans.push([a, b]); });
@@ -2568,7 +2572,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           g.gain.setValueAtTime(musicVol * duck, now + b); g.gain.linearRampToValueAtTime(musicVol, now + b + 0.5);
         });
       }
-      g.gain.setValueAtTime(musicVol, now + Math.max(0, left - 1.5));
+      g.gain.setValueAtTime(level, now + Math.max(0, left - 1.5));
       g.gain.linearRampToValueAtTime(0.0001, now + left);
       outs.forEach((o) => g.connect(o));
       if (music) {
@@ -3134,6 +3138,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <label className="flex items-center gap-2 font-semibold text-slate-600">Music while a voice plays
                   <select value={duck} onChange={(e) => setDuck(Number(e.target.value))} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm font-normal text-slate-800">{DUCK_LEVELS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
                 </label>
+                {duck < 1 && <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" checked={steadyMusic} onChange={(e) => setSteadyMusic(e.target.checked)} aria-label="Keep the music at the same level when no one is speaking" className="mt-0.5 accent-teal-600" /><span><b>Same music level all through</b> - the music stays at this level where no one is speaking too (it does not get louder between voice pieces)</span></label>}
                 <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" checked={voiceClean} onChange={(e) => setVoiceClean(e.target.checked)} className="mt-0.5 accent-teal-600" /><span><b>Clean up voice</b> - cuts low rumble, fan hum and hiss, and evens out loud and soft words. Recordings here also use the phone's own noise reduction.</span></label>
               </div>
             )}
@@ -3163,6 +3168,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             {musicId !== 'none' && <label className="flex items-center gap-2 text-sm text-slate-600">Music volume <input type="range" min={0.05} max={1} step={0.05} value={musicVol} onChange={(e) => setMusicVol(Number(e.target.value))} className="flex-1 accent-teal-600" /></label>}
             {musicId !== 'none' && <label className="flex items-center gap-2 text-sm text-slate-600">While a voice plays
               <select value={duck} onChange={(e) => setDuck(Number(e.target.value))} className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-sm">{DUCK_LEVELS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>}
+            {musicId !== 'none' && duck < 1 && voices.some((v) => !v.bg) && <label className="flex items-start gap-2 text-sm text-slate-600"><input type="checkbox" checked={steadyMusic} onChange={(e) => setSteadyMusic(e.target.checked)} className="mt-1 accent-teal-600" /><span>Same music level all through (no louder music where no one is speaking)</span></label>}
             <p className="text-xs text-slate-500">All tracks are free to use in your ads.</p>
           </Section>
 
@@ -3290,7 +3296,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
       s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
-        duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
+        duck, steadyMusic, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
     const used = [...new Set([...meta.clips, ...meta.clips.flatMap((c) => c.parts || []), ...meta.logos, ...meta.voices, ...(meta.finds || []), ...(meta.result ? [meta.result] : [])].map((x) => x.file))];
@@ -3310,7 +3316,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
   }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
-    duck, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
+    duck, steadyMusic, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
   useEffect(() => {
@@ -3361,7 +3367,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
       put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); if (Array.isArray(st.texts)) setTexts(st.texts.filter((x: TextItem) => x && typeof x.text === 'string' && x.id)); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k)));
-      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setVoiceClean, st.voiceClean);
+      put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setSteadyMusic, st.steadyMusic); put(setVoiceClean, st.voiceClean);
       put(setDirMade, st.dirMade); put(setResultSaved, st.resultSaved); put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
       put(setDirStep, st.dirStep); put(setDirReview, st.dirReview); put(setDirPending, st.dirPending); put(setDirOpen, st.dirOpen); put(setMusicId, st.musicId); put(setMusicVol, st.musicVol); put(setRefId, st.refId);
