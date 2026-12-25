@@ -5,7 +5,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftToLine, BookmarkPlus, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Redo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
-import { archiveDraft, clearDraft, deleteHistory, draftGen, listHistory, loadDraft, restoreHistory, saveDraft, type HistInfo } from '../lib/adDraft';
+import { archiveDraft, clearDraft, deleteHistory, draftGen, listHistory, loadDraft, putDraft, readHistory, saveDraft, type HistInfo } from '../lib/adDraft';
+import { deleteSaved, downloadSaved, getSaved, onSaveStatus, saveStatus, uploadSaved, type SavedVideo } from '../lib/adSaved';
 import { compressAdVideo } from '../lib/compressVideo';
 import { uploadAdFile } from './AdCampaigns';
 
@@ -3408,16 +3409,32 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const hasWork = !!(clips.length || logos.length || voices.length || result || script.trim() || logoFinds?.length);
-  // ---- Previous videos (this device): the last 10 videos, kept when a new one is started ----
-  const [history, setHistory] = useState<HistInfo[] | null>(null);
+  // ---- Previous video: when a new video is started, the old one is kept - on this device and
+  // in the builder's account (so it opens on any device). Only the last one is kept.
+  type Prev = { key: string; title: string; thumb: string; clips: number; seconds: number; savedAt: number; local: boolean; account: boolean };
+  const [history, setHistory] = useState<HistInfo[] | null>(null); // on this device (at most 1)
+  const [saved, setSaved] = useState<SavedVideo | null | undefined>(undefined); // in the account
+  const [saveSt, setSaveSt] = useState(saveStatus());
   const [histOpen, setHistOpen] = useState(false);
-  useEffect(() => { listHistory(draftUser).then(setHistory).catch(() => setHistory([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [prevBusy, setPrevBusy] = useState('');
+  const loadPrev = () => { listHistory(draftUser).then(setHistory).catch(() => setHistory([])); getSaved().then(setSaved).catch(() => setSaved(null)); };
+  useEffect(() => { loadPrev(); return onSaveStatus((st) => { setSaveSt(st); if (st.state === 'done') getSaved().then(setSaved).catch(() => {}); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const prevs: Prev[] = [];
+  { const lo = history?.[0];
+    if (saved) prevs.push({ key: saved.key, title: saved.title, thumb: saved.thumb, clips: saved.clips, seconds: saved.seconds, savedAt: Date.parse(saved.savedAt) || 0, local: !!lo && lo.id === saved.key, account: true });
+    // a device copy older than the account copy was replaced from another device: only the newest is kept
+    if (lo && (!saved || (lo.id !== saved.key && lo.savedAt > (Date.parse(saved.savedAt) || 0)))) prevs.push({ key: lo.id, title: lo.title, thumb: lo.thumb, clips: lo.clips, seconds: lo.seconds, savedAt: lo.savedAt, local: true, account: false }); }
   const histInfo = () => {
     const first = clips.find((c) => c.el); let thumb = '';
     try { if (first) thumb = frameOf(first.el, 160); } catch { /* no picture */ }
     return { title: (title.trim() || proj?.name || clips[0]?.name.replace(/\.[^.]+$/, '') || 'Untitled video').slice(0, 80), thumb, clips: clips.length, seconds: Math.round(total) };
   };
-  // save the latest changes, then move this video into Previous videos (or just clear it when empty)
+  // upload a previous video kept on this device to the account (it keeps going after the editor reloads)
+  const uploadPrev = async (id: string) => {
+    const h = await readHistory(draftUser, id).catch(() => null);
+    if (h) uploadSaved({ key: id, title: h.info.title, thumb: h.info.thumb, clips: h.info.clips, seconds: h.info.seconds }, h.meta, h.files);
+  };
+  // save the latest changes, then keep this video as the previous one (or just clear it when empty)
   const putAway = async () => {
     cleared.current = true;
     clearTimeout(saveTimer.current); saveTimer.current = 0;
@@ -3426,27 +3443,40 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!hasWork) { await clearDraft(draftUser).catch(() => {}); return; }
     const info = histInfo();
     try { cleared.current = false; await draftNow.current(); } catch { /* keep what was saved */ } finally { cleared.current = true; }
-    const kept = await archiveDraft(draftUser, info).catch(() => false);
-    if (!kept) await clearDraft(draftUser).catch(() => {});
+    const id = await archiveDraft(draftUser, info).catch(() => '');
+    if (!id) { await clearDraft(draftUser).catch(() => {}); return; }
+    await uploadPrev(id);
   };
   const newVideo = async () => {
-    if (hasWork && !window.confirm('Start a new video? This video is kept in "Previous videos" (in Create With AI Director) on this device, so you can open it again later. The last 10 videos are kept.')) return;
+    if (hasWork && !window.confirm('Start a new video? This video is kept as your previous video (in Create With AI Director) - on this device and in your account, so you can open it again on any device. Only the last one is kept.')) return;
     await putAway();
     onNew ? onNew() : window.location.reload();
   };
-  const openHistory = async (h: HistInfo) => {
-    if (busy) return;
-    if (hasWork && !window.confirm(`Open "${h.title}"? The video you are working on now is kept in Previous videos.`)) return;
-    setMsg('');
-    await putAway();
-    const ok = await restoreHistory(draftUser, h.id).catch(() => false);
-    if (!ok) { setMsg('Could not open that video. Please try again.'); cleared.current = false; listHistory(draftUser).then(setHistory).catch(() => {}); return; }
-    onNew ? onNew() : window.location.reload();
+  const openPrev = async (e: Prev) => {
+    if (busy || prevBusy) return;
+    if (hasWork && !window.confirm(`Open "${e.title}"? The video you are working on now is kept as your previous video instead.`)) return;
+    setMsg(''); setPrevBusy(e.key);
+    try {
+      let data: { meta: unknown; files: Record<string, Blob> } | null = null;
+      if (e.local) data = await readHistory(draftUser, e.key).catch(() => null);
+      if (!data && e.account && saved) data = { meta: saved.meta, files: await downloadSaved(saved, (d, t) => setMsg(`Opening "${e.title}"… ${d} of ${t} files`)) };
+      if (!data) throw new Error('Could not open that video. Please try again.');
+      const hadWork = hasWork;
+      await putAway();
+      await putDraft(draftUser, data.meta, data.files);
+      // it is the open video now: when nothing took its place, it leaves the list
+      if (!hadWork) { if (e.local) await deleteHistory(draftUser, e.key).catch(() => {}); if (e.account) await deleteSaved(); }
+      onNew ? onNew() : window.location.reload();
+    } catch (err) {
+      cleared.current = false; setPrevBusy(''); loadPrev();
+      setMsg(err instanceof Error ? err.message : 'Could not open that video.');
+    }
   };
-  const removeHistory = async (h: HistInfo) => {
-    if (!window.confirm(`Remove "${h.title}" from Previous videos? It cannot be opened again.`)) return;
-    await deleteHistory(draftUser, h.id).catch(() => {});
-    setHistory((l) => (l || []).filter((x) => x.id !== h.id));
+  const removePrev = async (e: Prev) => {
+    if (!window.confirm(`Remove "${e.title}"? It cannot be opened again${e.account ? ' on any device' : ''}.`)) return;
+    if (e.local) await deleteHistory(draftUser, e.key).catch(() => {});
+    if (e.account) await deleteSaved();
+    loadPrev();
   };
   const newBtn = (cls: string) => <button type="button" onClick={newVideo} disabled={exporting || recording} title="Start a new video (clears this one)" aria-label="New video" className={`inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 ${cls}`}><FilePlus2 className="h-4 w-4" /><span className={cls.includes('icon') ? 'sr-only' : ''}>New video</span></button>;
   const SHEETS: Record<string, string> = { size: 'Video size', text: 'Text on the video', logos: 'Logos', design: 'Colours & design', fx: 'Text animation & effects', voice: 'Voice-over', music: 'Background music', library: 'Music library', clip: selClip ? `Clip ${selClipIdx + 1}` : 'Clip', camera: 'Camera moves & contact card', export: 'Make video', director: 'Create With AI Director' };
@@ -3850,27 +3880,29 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const directorPanel = (
     <div className="space-y-3">
       {refLibrary}
-      {history && history.length > 0 && (
+      {(prevs.length > 0 || saveSt.state === 'saving') && (
         <div data-testid="prev-videos" className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-2.5">
           <button type="button" onClick={() => setHistOpen((v) => !v)} aria-expanded={histOpen} className="flex w-full items-center gap-2 text-left">
             <Film className="h-4 w-4 text-indigo-700" />
-            <span className="text-sm font-bold text-indigo-900">Previous videos ({history.length})</span>
-            <span className="text-[11px] text-slate-500">open one again, with all its steps</span>
-            <ChevronDown className={`ml-auto h-4 w-4 text-slate-500 transition-transform ${histOpen ? 'rotate-180' : ''}`} />
+            <span className="text-sm font-bold text-indigo-900">Previous video{prevs.length > 1 ? 's' : ''}</span>
+            <span className="truncate text-[11px] text-slate-500">{prevs[0] ? `${prevs[0].title} - open it again, with all its steps` : 'saving…'}</span>
+            <ChevronDown className={`ml-auto h-4 w-4 shrink-0 text-slate-500 transition-transform ${histOpen ? 'rotate-180' : ''}`} />
           </button>
+          {saveSt.state === 'saving' && <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800"><span className="h-3 w-3 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" /> Saving "{saveSt.title}" to your account… {saveSt.done} of {saveSt.total} files</p>}
+          {saveSt.state === 'failed' && history?.[0]?.id === saveSt.key && <p className="mt-1.5 text-[11px] text-red-700">Could not save "{saveSt.title}" to your account: {saveSt.error} It is kept on this device. <button type="button" onClick={() => { uploadPrev(saveSt.key); }} className="font-bold underline">Try again</button></p>}
           {histOpen && <div className="mt-2 space-y-1.5">
-            {history.map((h) => (
-              <div key={h.id} className="flex items-center gap-2 rounded-md bg-white p-1.5 text-sm ring-1 ring-slate-200">
+            {prevs.map((h) => (
+              <div key={h.key + h.account} className="flex items-center gap-2 rounded-md bg-white p-1.5 text-sm ring-1 ring-slate-200">
                 {h.thumb ? <img src={h.thumb} alt="" className="h-10 w-10 shrink-0 rounded object-cover" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-slate-100"><Film className="h-4 w-4 text-slate-400" /></span>}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold text-slate-800">{h.title}</span>
-                  <span className="block text-[11px] text-slate-500">{new Date(h.savedAt).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {h.clips} clip{h.clips === 1 ? '' : 's'}{h.seconds ? ` · ${fmtTime(h.seconds)}` : ''}</span>
+                  <span className="block text-[11px] text-slate-500">{new Date(h.savedAt).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {h.clips} clip{h.clips === 1 ? '' : 's'}{h.seconds ? ` · ${fmtTime(h.seconds)}` : ''} · {h.account ? (h.local ? 'in your account and on this device' : 'in your account') : 'on this device'}</span>
                 </span>
-                <button type="button" onClick={() => { openHistory(h); }} disabled={busy} aria-label={`Open ${h.title}`} className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50">Open</button>
-                <button type="button" onClick={() => { removeHistory(h); }} aria-label={`Remove ${h.title} from Previous videos`} className="shrink-0 rounded p-1 text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
+                <button type="button" onClick={() => { openPrev(h); }} disabled={busy || !!prevBusy} aria-label={`Open ${h.title}`} className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{prevBusy === h.key ? 'Opening…' : 'Open'}</button>
+                <button type="button" onClick={() => { removePrev(h); }} disabled={!!prevBusy} aria-label={`Remove ${h.title} from Previous videos`} className="shrink-0 rounded p-1 text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
               </div>
             ))}
-            <p className="text-[11px] text-slate-500">Kept on this device (the last 10). "New video" puts the video you are making here.</p>
+            <p className="text-[11px] text-slate-500">"New video" keeps the video you are making here (only the last one), on this device and in your account - so you can open it on any phone or computer you sign in on.</p>
           </div>}
         </div>
       )}

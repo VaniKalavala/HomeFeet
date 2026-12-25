@@ -76,7 +76,7 @@ export async function clearDraft(user: string) {
 // ---- Previous videos: when the builder starts a new video, the old one is kept here
 // (the last HIST_MAX per user, on this device) and can be opened again. Each one keeps
 // its own copy of the files, under "hist:<user>:<id>:<file>".
-const HIST_MAX = 10;
+const HIST_MAX = 1; // only the last previous video (a copy is also kept in the builder's account: lib/adSaved)
 export type HistInfo = { id: string; title: string; savedAt: number; thumb: string; clips: number; seconds: number };
 type HistStored<M> = Stored<M> & { info: Omit<HistInfo, 'id'> };
 const hkey = (user: string, id: string) => `hist:${user}:${id}`;
@@ -93,16 +93,16 @@ const dropHist = (t: IDBTransaction, key: string, s: HistStored<unknown>) => {
   t.objectStore(DRAFTS).delete(key);
 };
 
-// Moves the current video into Previous videos (and clears it). False when there is none.
-export async function archiveDraft(user: string, info: Omit<HistInfo, 'id' | 'savedAt'>) {
+// Moves the current video into Previous videos (and clears it). Gives its id, or '' when there is none.
+export async function archiveDraft(user: string, info: Omit<HistInfo, 'id' | 'savedAt'>): Promise<string> {
   gen++;
   const d = await open();
   try {
     const t = d.transaction([DRAFTS, FILES], 'readwrite');
     const drafts = t.objectStore(DRAFTS), files = t.objectStore(FILES);
     const cur = await ask(drafts.get(user) as IDBRequest<Stored<unknown> | undefined>);
-    if (!cur) { await done(t); return false; }
-    const now = Date.now(), key = hkey(user, now.toString(36));
+    if (!cur) { await done(t); return ''; }
+    const now = Date.now(), id = now.toString(36), key = hkey(user, id);
     for (const f of cur.files) {
       const b = await ask(files.get(`${user}:${f}`) as IDBRequest<Blob | undefined>);
       if (b) files.put(b, `${key}:${f}`);
@@ -114,7 +114,7 @@ export async function archiveDraft(user: string, info: Omit<HistInfo, 'id' | 'sa
     const all = await histEntries(t, user);
     all.slice(HIST_MAX).forEach((e) => dropHist(t, e.key, e.s));
     await done(t);
-    return true;
+    return id;
   } finally { d.close(); }
 }
 
@@ -160,4 +160,24 @@ export async function deleteHistory(user: string, id: string) {
     if (h) dropHist(t, key, h);
     await done(t);
   } finally { d.close(); }
+}
+
+// A previous video with its files (to upload it, or to open it).
+export async function readHistory<M>(user: string, id: string): Promise<{ meta: M; files: Record<string, Blob>; info: HistInfo } | null> {
+  const d = await open();
+  try {
+    const t = d.transaction([DRAFTS, FILES], 'readonly');
+    const key = hkey(user, id);
+    const h = await ask(t.objectStore(DRAFTS).get(key) as IDBRequest<HistStored<M> | undefined>);
+    if (!h) return null;
+    const files: Record<string, Blob> = {};
+    for (const f of h.files) { const b = await ask(t.objectStore(FILES).get(`${key}:${f}`) as IDBRequest<Blob | undefined>); if (b) files[f] = b; }
+    return { meta: h.meta, files, info: { ...h.info, id, savedAt: h.savedAt } };
+  } finally { d.close(); }
+}
+
+// Makes the given video (meta + files) the current one, replacing what is there.
+export async function putDraft<M>(user: string, meta: M, files: Record<string, Blob>) {
+  await clearDraft(user);
+  return saveDraft(user, meta, Object.keys(files), files, gen);
 }

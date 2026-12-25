@@ -140,6 +140,33 @@ router.delete('/my-videos/:id', requireUser, async (req, res) => {
   } catch (e) { send(res, e); }
 });
 
+// AD Video Maker: the builder's previous video, kept in their account (one per builder) so it opens on any device
+const savedUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } }).single('file');
+router.post('/saved-video/file', requireUser, (req, res) => {
+  savedUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'A photo or clip is too big to keep in your account (over 60 MB).' : 'Could not read the file.' });
+      res.json(await require('../lib/adSavedVideo').uploadFile(String(req.user._id), req.file));
+    } catch (e) { send(res, e); }
+  });
+});
+router.put('/saved-video', requireUser, async (req, res) => {
+  try { res.json({ video: await require('../lib/adSavedVideo').saveVideo(String(req.user._id), req.body || {}) }); } catch (e) { send(res, e); }
+});
+router.get('/saved-video', requireUser, async (req, res) => {
+  try { res.json({ video: await require('../lib/adSavedVideo').getVideo(String(req.user._id)) }); } catch (e) { send(res, e); }
+});
+router.get('/saved-video/file/:fileId', requireUser, async (req, res) => {
+  try {
+    const f = await require('../lib/adSavedVideo').openFile(String(req.user._id), req.params.fileId);
+    res.set({ 'Content-Type': f.type, 'Content-Length': String(f.size), 'Cache-Control': 'private, max-age=3600' });
+    f.stream.on('error', () => { if (!res.headersSent) res.status(404).end(); else res.end(); }).pipe(res);
+  } catch (e) { send(res, e); }
+});
+router.delete('/saved-video', requireUser, async (req, res) => {
+  try { await require('../lib/adSavedVideo').deleteVideo(String(req.user._id)); res.json({ ok: true }); } catch (e) { send(res, e); }
+});
+
 // AD Video Maker: the builder's own voice library ("My voice library") - voice pieces
 // saved to use again in later videos (e.g. the sound of their own video).
 const VOICE_CLIP_TYPES = { 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/wave': '.wav', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/webm': '.webm', 'audio/ogg': '.ogg' };
