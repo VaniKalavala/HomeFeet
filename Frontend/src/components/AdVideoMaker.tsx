@@ -77,6 +77,35 @@ const brochurePages = async (blob: Blob): Promise<HTMLCanvasElement[]> => {
   task.destroy().catch(() => {}); // frees the worker
   return out;
 };
+// The whole brochure, page by page (for finding floor plans and amenity pictures): render(i, max) draws page i.
+const BROCHURE_MAX_PAGES = 24;
+type BroFind = { key: string; kind: 'plan' | 'amenity'; label: string; url: string; blob: Blob };
+const openBrochure = async (blob: Blob): Promise<{ count: number; render: (i: number, max: number) => Promise<HTMLCanvasElement>; close: () => void }> => {
+  const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+  const isPdf = blob.type === 'application/pdf' || String.fromCharCode(...head) === '%PDF-';
+  if (!isPdf) {
+    const [c] = await brochurePages(blob);
+    return { count: 1, render: async (_i, max) => { const k = Math.min(1, max / Math.max(c.width, c.height)); const d = document.createElement('canvas'); d.width = Math.round(c.width * k); d.height = Math.round(c.height * k); d.getContext('2d')?.drawImage(c, 0, 0, d.width, d.height); return d; }, close: () => {} };
+  }
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) });
+  const doc = await task.promise;
+  return {
+    count: Math.min(BROCHURE_MAX_PAGES, doc.numPages),
+    render: async (i, max) => {
+      const page = await doc.getPage(i + 1);
+      const v1 = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, max / Math.max(v1.width, v1.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+      const ctx = c.getContext('2d'); if (!ctx) return c;
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, canvas: c, viewport }).promise;
+      return c;
+    },
+    close: () => { task.destroy().catch(() => {}); }
+  };
+};
 const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
   const k = Math.min(1, max / Math.max(c.width, c.height));
   const d = document.createElement('canvas'); d.width = Math.round(c.width * k); d.height = Math.round(c.height * k);
@@ -1273,6 +1302,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [projects, setProjects] = useState<ProjectMedia[] | null>(null);
   const [projId, setProjId] = useState('');
   const [projPick, setProjPick] = useState<string[]>([]);
+  const [broFinds, setBroFinds] = useState<BroFind[] | null>(null); // floor plans / amenity pictures cut out of the brochure
+  const [broPick, setBroPick] = useState<string[]>([]);
+  const [broStep, setBroStep] = useState('');
   const [useBrochure, setUseBrochure] = useState(true);
   const [refs, setRefs] = useState<RefVideo[] | null>(null); // reference library (null = loading)
   const [refId, setRefId] = useState(''); // the reference the AI Director copies ('' = none)
@@ -1408,7 +1440,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       try {
         if (f.type.startsWith('image/')) {
           const img = new Image(); img.src = url; await img.decode();
-          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10, move: allMove === 'mixed' ? 'auto' : allMove });
+          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10, move: allMove === 'mixed' ? 'auto' : allMove, ...(/ - (Floor|Site|Master) plan · /i.test(f.name) ? { fit: 'whole' as const } : {}) });
         } else if (f.type.startsWith('video/')) {
           const v = document.createElement('video');
           v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
@@ -2016,6 +2048,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (p) { if (!title.trim()) setTitle(p.name); if (!company.trim() && p.company) setCompany(p.company); if (!phone.trim() && p.phone) setPhone(p.phone); }
     if (p?.companyLogo && !logoOf('company')) useSavedCompanyLogo(p);
     setLogoFinds(null);
+    setBroFinds((old) => { old?.forEach((x) => URL.revokeObjectURL(x.url)); return null; }); setBroPick([]);
   };
   const projectBlob = async (id: string, url: string) => {
     const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(id)}&url=${encodeURIComponent(url)}`, { headers: authHeader() });
@@ -2058,6 +2091,52 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look for logos.'); }
     setAiBusy('');
   };
+  // floor plans and amenity pictures inside the brochure: every page (up to 24) goes to the AI a few
+  // at a time, it says where each picture is, and the picture is cut out of a sharp copy of the page
+  const findBrochureImages = async () => {
+    if (!proj?.brochure) return;
+    setMsg(''); setAiBusy('brochure'); setBroStep('Opening the brochure…');
+    let bro: Awaited<ReturnType<typeof openBrochure>> | null = null;
+    try {
+      bro = await openBrochure(await projectBlob(proj.id, proj.brochure));
+      const hits: Array<{ page: number; kind: 'plan' | 'amenity'; label: string; x: number; y: number; w: number; h: number }> = [];
+      const PER = 6;
+      for (let from = 0; from < bro.count; from += PER) {
+        const nums = Array.from({ length: Math.min(PER, bro.count - from) }, (_, k) => from + k);
+        setBroStep(`Looking at pages ${from + 1}-${nums[nums.length - 1] + 1} of ${bro.count}…`);
+        const pages: string[] = [];
+        for (const n of nums) pages.push(pageJpeg(await bro.render(n, 1000), 1000));
+        const r = await fetch(`${API_BASE}/ads/brochure-images`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages, projectName: proj.name, firstPage: from + 1 }) });
+        if (!r.ok) throw new Error((await readError(r)) || 'Could not look through the brochure. Please try again.');
+        const { images } = await r.json() as { images: typeof hits };
+        for (const im of images || []) if (nums[im.page] !== undefined) hits.push({ ...im, page: nums[im.page] });
+      }
+      setBroStep('Cutting out the pictures…');
+      const finds: BroFind[] = [];
+      for (const page of [...new Set(hits.map((h) => h.page))]) {
+        const c = await bro.render(page, 2000);
+        for (const l of hits.filter((h) => h.page === page)) {
+          const pad = 0.02; // a little room, so a slightly-off box still holds the whole picture
+          const x0 = Math.max(0, (l.x - pad) * c.width), y0 = Math.max(0, (l.y - pad) * c.height);
+          const x1 = Math.min(c.width, (l.x + l.w + pad) * c.width), y1 = Math.min(c.height, (l.y + l.h + pad) * c.height);
+          const w = Math.round(x1 - x0), h = Math.round(y1 - y0); if (w < 40 || h < 40) continue;
+          const k = Math.min(1, 1920 / Math.max(w, h));
+          const d = document.createElement('canvas'); d.width = Math.round(w * k); d.height = Math.round(h * k);
+          const dx = d.getContext('2d'); if (!dx) continue;
+          dx.fillStyle = '#fff'; dx.fillRect(0, 0, d.width, d.height); dx.drawImage(c, x0, y0, w, h, 0, 0, d.width, d.height);
+          const blob = await new Promise<Blob | null>((res) => d.toBlob(res, 'image/jpeg', 0.9));
+          if (blob) finds.push({ key: uid(), kind: l.kind, label: l.label, url: URL.createObjectURL(blob), blob });
+        }
+      }
+      finds.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'plan' ? -1 : 1));
+      setBroFinds((old) => { old?.forEach((x) => URL.revokeObjectURL(x.url)); return finds; });
+      setBroPick(finds.map((x) => x.key));
+      const plans = finds.filter((x) => x.kind === 'plan').length, ams = finds.length - plans;
+      setMsg(finds.length ? `Found ${plans} floor plan${plans === 1 ? '' : 's'} and ${ams} amenity picture${ams === 1 ? '' : 's'} in the brochure. Untick any you do not want, then add them.` : 'No floor plans or amenity pictures were found in the brochure.');
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look through the brochure.'); }
+    bro?.close();
+    setBroStep(''); setAiBusy('');
+  };
   const useFoundLogo = async (f: LogoFind, kind: LogoKind) => { await setLogoFile(kind, new File([f.blob], `${kind}-logo.png`, { type: 'image/png' })); setMsg(`${kind === 'project' ? 'Project' : 'Company'} logo added - drag it on the picture to move it.`); };
   const logoFinder = !proj ? null : (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
@@ -2084,9 +2163,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   );
   // download the ticked project photos / plans / video and add them as clips
   const addProjectMedia = async (): Promise<Clip[]> => {
-    if (!proj || !projPick.length) return clips;
+    if (!proj || (!projPick.length && !broPick.length)) return clips;
     setAiBusy('project'); setMsg('');
     const files: File[] = []; let bad = 0;
+    for (const b of (broFinds || []).filter((x) => broPick.includes(x.key))) files.push(new File([b.blob], `${proj.name} - ${b.kind === 'plan' ? (/site|master|layout/i.test(b.label) ? 'Site' : 'Floor') + ' plan' : 'Amenity'} · ${b.label}.jpg`.replace(/[\\/:*?"<>|]/g, ' '), { type: 'image/jpeg' }));
     for (const m of proj.media.filter((x) => projPick.includes(x.url))) {
       try {
         const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(proj.id)}&url=${encodeURIComponent(m.url)}`, { headers: authHeader() });
@@ -2097,7 +2177,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       } catch { bad++; }
     }
     const next = files.length ? await addFiles(files, -1) : clips;
-    setProjPick([]);
+    setProjPick([]); setBroPick([]);
     setAiBusy('');
     if (bad) setMsg(`${bad} of the project's files could not be opened and were left out.`);
     return next;
@@ -2266,7 +2346,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       return;
     }
     let list = clips;
-    if (!list.length && projId && projPick.length) list = await addProjectMedia();
+    if (!list.length && projId && (projPick.length || broPick.length)) list = await addProjectMedia();
     if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
     setMsg(''); setAiBusy('director'); setDirStep(1); setDirPending(null);
     const pause = () => new Promise((res) => setTimeout(res, 350)); // so each step can be seen
@@ -3680,8 +3760,35 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                     {on && <span className="absolute right-0.5 top-0.5 rounded-full bg-fuchsia-600 p-0.5 text-white"><Check className="h-3 w-3" /></span>}
                   </button>); })}
               </div>
-              <button type="button" onClick={() => { addProjectMedia(); }} disabled={!projPick.length || aiBusy === 'project'} className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 text-xs font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> Adding…</> : <><ImagePlus className="h-3.5 w-3.5" /> Add {projPick.length} to the video</>}</button>
+              <button type="button" onClick={() => { addProjectMedia(); }} disabled={(!projPick.length && !broPick.length) || aiBusy === 'project'} className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 text-xs font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> Adding…</> : <><ImagePlus className="h-3.5 w-3.5" /> Add {projPick.length + broPick.length} to the video</>}</button>
             </>}
+            {proj.brochure && (
+              <div data-testid="bro-images" className="space-y-1.5 rounded-lg border border-fuchsia-200 bg-white p-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-700">Floor plans & amenities from the brochure</span>
+                  <button type="button" onClick={() => { findBrochureImages(); }} disabled={!!aiBusy} className="ml-auto inline-flex items-center gap-1 rounded-full bg-fuchsia-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-fuchsia-700 disabled:opacity-50">
+                    {aiBusy === 'brochure' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Looking…</> : <><Sparkles className="h-3 w-3" /> {broFinds ? 'Look again' : 'Find in brochure'}</>}
+                  </button>
+                </div>
+                {aiBusy === 'brochure' && broStep && <p className="text-[11px] text-slate-500">{broStep}</p>}
+                {!broFinds && aiBusy !== 'brochure' && <p className="text-[11px] text-slate-500">The AI looks through every page of the brochure and cuts out each floor plan and amenity picture, to use in the video like your photos.</p>}
+                {broFinds && broFinds.length > 0 && <>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-600"><span>Tick the ones to use ({broPick.length} of {broFinds.length})</span>
+                    <button type="button" onClick={() => setBroPick(broFinds.map((x) => x.key))} className="ml-auto font-semibold text-teal-700">All</button>
+                    <button type="button" onClick={() => setBroPick([])} className="font-semibold text-teal-700">None</button></div>
+                  <div className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto sm:grid-cols-5">
+                    {broFinds.map((b) => { const on = broPick.includes(b.key); return (
+                      <button key={b.key} type="button" title={b.label} aria-pressed={on} aria-label={`${b.kind === 'plan' ? 'Plan' : 'Amenity'}: ${b.label}`} onClick={() => setBroPick((l) => (on ? l.filter((x) => x !== b.key) : [...l, b.key]))} className={`relative aspect-square overflow-hidden rounded-md border-2 bg-white ${on ? 'border-fuchsia-600' : 'border-transparent opacity-60'}`}>
+                        <img src={b.url} alt={b.label} className={`h-full w-full ${b.kind === 'plan' ? 'object-contain' : 'object-cover'}`} />
+                        <span className={`absolute left-0.5 top-0.5 rounded px-1 text-[9px] font-bold text-white ${b.kind === 'plan' ? 'bg-indigo-600' : 'bg-emerald-600'}`}>{b.kind === 'plan' ? 'PLAN' : 'AMENITY'}</span>
+                        <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{b.label}</span>
+                        {on && <span className="absolute right-0.5 top-0.5 rounded-full bg-fuchsia-600 p-0.5 text-white"><Check className="h-3 w-3" /></span>}
+                      </button>); })}
+                  </div>
+                  {proj.media.length === 0 ? <button type="button" onClick={() => { addProjectMedia(); }} disabled={(!projPick.length && !broPick.length) || aiBusy === 'project'} className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-300 bg-white px-3 py-1.5 text-xs font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-600 border-t-transparent" /> Adding…</> : <><ImagePlus className="h-3.5 w-3.5" /> Add {projPick.length + broPick.length} to the video</>}</button> : <p className="text-[11px] text-slate-500">Added together with the project photos ticked above (or when you press Create my ad). Plans show the whole picture, nothing cut off.</p>}
+                </>}
+              </div>
+            )}
             {logoFinder}
             {proj.brochure && <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={useBrochure} onChange={(e) => setUseBrochure(e.target.checked)} className="mt-0.5" /> <span>Read the project brochure for details (sizes, amenities, location). <a href={mediaSrc(proj.brochure)} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 underline">Open brochure</a></span></label>}
           </>)}
@@ -3706,7 +3813,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       </div>
       <p className="text-xs text-slate-500">Uses the project name, offer and phone number from "Text on the video" if you filled them in.</p>
       {dirMade && !dirBusy && <p className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800 ring-1 ring-emerald-200">Your video and script are already made - <b>Create my ad</b> keeps them and goes straight to the voice-over. For a new plan from the AI, press <b>Make a new video &amp; script</b>.</p>}
-      <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || (!clips.length && !projPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
+      <button type="button" onClick={() => { runDirector(); }} disabled={dirBusy || aiBusy === 'project' || aiBusy === 'brochure' || (!clips.length && !projPick.length && !broPick.length)} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-br from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:from-fuchsia-700 hover:to-indigo-700 disabled:opacity-60">
         {dirBusy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> {aiBusy === 'director' ? 'AI Director is planning your ad… (up to a minute)' : 'Making the voice-over…'}</> : <><Wand2 className="h-4 w-4" /> Create my ad</>}
       </button>
       {dirMade && !dirBusy && <button type="button" onClick={() => { if (window.confirm('Make a new video and script with the AI? The order, timing, text and script you have now will be replaced (Undo brings them back).')) runDirector(true); }} disabled={aiBusy === 'project' || !clips.length} className="w-full rounded-lg border border-fuchsia-300 bg-white px-4 py-2 text-sm font-bold text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-60">Make a new video &amp; script</button>}
@@ -3783,7 +3890,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           </div>
         </div>
       )}
-      {!clips.length && !projPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}
+      {!clips.length && !projPick.length && !broPick.length && <p className="text-xs font-semibold text-amber-700">Choose your project photos above, or add your own photos or video clips first.</p>}
     </div>
   );
   const cameraEditor = (

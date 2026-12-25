@@ -225,6 +225,10 @@ router.get('/my-project-media', requireUser, async (req, res) => {
   try { res.json({ projects: await require('../lib/adProjectMedia').listProjects(req.user) }); } catch (e) { send(res, e); }
 });
 // Where the project logo and the company logo are on brochure pages (the browser cuts them out).
+// AD Video Maker: floor plans and amenity pictures inside the project brochure (a few pages per call)
+router.post('/brochure-images', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adBrochureImages').findBrochureImages(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
 router.post('/find-logos', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adLogos').findLogos(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });
