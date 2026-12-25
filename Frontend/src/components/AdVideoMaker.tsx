@@ -2,7 +2,7 @@
 // video clips, with company / project logos placed anywhere, offer text, phone number, a recorded
 // voice-over and background music. Exports an MP4 (or WebM on older browsers).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftToLine, BookmarkPlus, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowLeftToLine, BookmarkPlus, ArrowRightToLine, Camera, Check, Copy, ChevronDown, ChevronLeft, ChevronUp, ChevronRight, Crop, Download, FilePlus2, Film, ImagePlus, Maximize2, Mic, Minus, MoveHorizontal, Music, Palette, Pause, Play, Plus, Scissors, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, Trash2, Type, Undo2, Redo2, Upload, Wand2, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { AD_TRACKS, renderAdTrack } from '../lib/adMusic';
 import { clearDraft, draftGen, loadDraft, saveDraft } from '../lib/adDraft';
@@ -1528,15 +1528,37 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     setClips((list) => list.flatMap((x) => (x.id === c.id ? [a, b] : [x])));
     return b.id;
   };
-  // Undo for cuts and deletes in the editor (keeps the last 20 steps)
-  const undoStack = useRef<Array<{ clips: Clip[]; voices: VoiceClip[] }>>([]);
+  // Undo / redo for changes to the clips and voice pieces (the last 50 steps, kept until a new video)
+  type Step = { clips: Clip[]; voices: VoiceClip[] };
+  const UNDO_MAX = 50;
+  const undoStack = useRef<Step[]>([]);
+  const redoStack = useRef<Step[]>([]);
   const [undoN, setUndoN] = useState(0);
-  const snap = () => { undoStack.current = [...undoStack.current.slice(-19), { clips, voices }]; setUndoN(undoStack.current.length); };
+  const [redoN, setRedoN] = useState(0);
+  const snap = () => { undoStack.current = [...undoStack.current.slice(-(UNDO_MAX - 1)), { clips, voices }]; redoStack.current = []; setUndoN(undoStack.current.length); setRedoN(0); };
   const undo = () => {
     const last = undoStack.current.pop(); setUndoN(undoStack.current.length);
     if (!last) return;
+    redoStack.current = [...redoStack.current.slice(-(UNDO_MAX - 1)), { clips, voices }]; setRedoN(redoStack.current.length);
     setClips(last.clips); setVoices(last.voices); setSel(null);
   };
+  const redo = () => {
+    const next = redoStack.current.pop(); setRedoN(redoStack.current.length);
+    if (!next) return;
+    undoStack.current = [...undoStack.current.slice(-(UNDO_MAX - 1)), { clips, voices }]; setUndoN(undoStack.current.length);
+    setClips(next.clips); setVoices(next.voices); setSel(null);
+  };
+  // Ctrl+Z = undo, Ctrl+Y / Ctrl+Shift+Z = redo (not while typing in a box)
+  const undoKeys = useRef<(e: KeyboardEvent) => void>(() => {});
+  undoKeys.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { if (undoStack.current.length) { e.preventDefault(); undo(); } }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { if (redoStack.current.length) { e.preventDefault(); redo(); } }
+  };
+  useEffect(() => { const h = (e: KeyboardEvent) => undoKeys.current(e); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, []);
   // the clip under the playhead, if it is the selected one
   const clipAtHead = (id: string) => {
     const sg = segs.find((x) => x.clip?.id === id);
@@ -3582,7 +3604,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       )}
       {selClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
+          {(undoN > 0 || redoN > 0) && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo, { disabled: !undoN })}
+          {(undoN > 0 || redoN > 0) && tool('redo', <Redo2 className="h-5 w-5" />, 'Redo', redo, { disabled: !redoN })}
           {tool('split', <Scissors className="h-5 w-5" />, 'Split', async () => { const id = await splitAt(head); if (id) setSel({ kind: 'clip', id }); })}
           {tool('cutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutClip(selClip.id, 'before'))}
           {tool('cuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutClip(selClip.id, 'after'))}
@@ -3597,7 +3620,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         </div>
       ) : selVoiceClip ? (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
+          {(undoN > 0 || redoN > 0) && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo, { disabled: !undoN })}
+          {(undoN > 0 || redoN > 0) && tool('redo', <Redo2 className="h-5 w-5" />, 'Redo', redo, { disabled: !redoN })}
           {tool('vsplit', <Scissors className="h-5 w-5" />, 'Split', () => splitVoice(selVoiceClip))}
           {tool('vcutb', <ArrowLeftToLine className="h-5 w-5" />, 'Cut before', () => cutVoice(selVoiceClip, 'before'))}
           {tool('vcuta', <ArrowRightToLine className="h-5 w-5" />, 'Cut after', () => cutVoice(selVoiceClip, 'after'))}
@@ -3614,7 +3638,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         </div>
       ) : (
         <div className="flex items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {undoN > 0 && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo)}
+          {(undoN > 0 || redoN > 0) && tool('undo', <Undo2 className="h-5 w-5" />, 'Undo', undo, { disabled: !undoN })}
+          {(undoN > 0 || redoN > 0) && tool('redo', <Redo2 className="h-5 w-5" />, 'Redo', redo, { disabled: !redoN })}
           {fileTool('add', 'Add clips', -1)}
           {tool('size', <Crop className="h-5 w-5" />, 'Size', () => openTool('size'))}
           {tool('text', <Type className="h-5 w-5" />, 'Text', () => openTool('text'))}
