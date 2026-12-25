@@ -2332,7 +2332,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const runDirector = async (fresh = false) => {
     // already planned: keep this video and script, go straight to the voice-over (steps 1-3 done)
     const sceneMade = scenes.some((x) => x.line.trim());
-    if (dirMade && !fresh && clips.length && (sceneMade || script.trim())) {
+    // newly ticked project photos / brochure pictures: add them and plan the video again with them
+    const picked = !!projId && (projPick.length > 0 || broPick.length > 0);
+    if (dirMade && !fresh && !picked && clips.length && (sceneMade || script.trim())) {
       setMsg(''); setDirStep(4); setDirMin(false);
       const done = 'AI Director: your video and script are already made, so they were kept (press "Make a new video & script" for new ones).';
       if (dirReview || mine) { setDirPending({ sceneMode: sceneMade, done }); return; }
@@ -2346,7 +2348,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       return;
     }
     let list = clips;
-    if (!list.length && projId && (projPick.length || broPick.length)) list = await addProjectMedia();
+    if (picked) list = await addProjectMedia(); // adds them after any clips already there
     if (!list.length) { setMsg(projId ? 'Tick the project photos to use, or add your own photos or video clips.' : 'Choose your project above, or add your project photos or video clips first.'); return; }
     setMsg(''); setAiBusy('director'); setDirStep(1); setDirPending(null);
     const pause = () => new Promise((res) => setTimeout(res, 350)); // so each step can be seen
@@ -2365,8 +2367,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         return c.kind === 'image' ? { ...c, duration: x.seconds, maxDuration: Math.max(c.maxDuration, x.seconds), move: x.move, trans } : { ...c, duration: Math.max(1, Math.min(c.maxDuration, x.seconds)), trans };
       }).filter((c): c is Clip => !!c);
       if (!next.length) throw new Error('The AI Director could not plan the video. Please try again.');
+      // floor plans / amenity pictures the builder picked from the brochure always stay in, even if the AI left one out
+      const planned = next.length;
+      next.push(...list.filter((c) => / - (Floor plan|Site plan|Amenity) · /.test(c.name) && !next.some((x) => x.id === c.id)).map((c): Clip => ({ ...c, duration: 3, move: /plan · /.test(c.name) ? 'still' : 'look' })));
       // the scene script: each clip's line, then the closing line on the contact card
       const sc: Scene[] = (p.clips || []).filter((x) => list[x.clip]).map((x, k) => ({ key: uid(), clipId: next[k].id, scene: x.scene || `Clip ${k + 1}`, line: x.line || '' }));
+      next.slice(planned).forEach((c) => sc.push({ key: uid(), clipId: c.id, scene: (c.name.match(/(Floor plan|Site plan|Amenity) · .*$/)?.[0] || c.name).replace(/\.\w+$/, ''), line: '' }));
       if (p.endLine) sc.push({ key: uid(), clipId: 'end', scene: 'End card', line: p.endLine });
       snap();
       const left = list.length - next.length;
