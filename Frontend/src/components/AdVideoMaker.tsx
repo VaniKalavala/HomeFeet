@@ -1668,7 +1668,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     return [...c.slice(0, i), { ...c[i], parts: undefined }, ...back, ...c.slice(i + 1)];
   });
   const setAllMoves = (mv: string) => { setAllMove(mv); setClips((c) => c.map((x) => (x.kind === 'image' ? { ...x, move: mv } : x))); };
-  const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d } : x)));
+  // A photo can stay on screen as long as you like (up to 20s); a video can only
+  // use what the file has, so its cap stays its own length.
+  const setDur = (i: number, d: number) => setClips((c) => c.map((x, k) => (k === i ? { ...x, duration: d, maxDuration: x.kind === 'image' ? Math.max(x.maxDuration, d) : x.maxDuration } : x)));
 
   const logoOf = (kind: LogoKind) => logos.find((l) => l.kind === kind);
   const setLogoFile = async (kind: LogoKind, f: File | undefined) => {
@@ -3721,7 +3723,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       {selClip.kind === 'video' && (selClip.srcDur || 0) > 1.5 && (
         <label className="block"><span className={label}>Skip the first</span><span className="flex items-center gap-2"><input type="range" min={0} max={Math.max(0, Math.floor(((selClip.srcDur || 1) - 1) * 10) / 10)} step={0.1} value={selClip.trimStart || 0} onChange={(e) => setTrim(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{(selClip.trimStart || 0).toFixed(1)}s</b></span></label>
       )}
-      <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
+      <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={selClip.kind === 'image' ? 20 : Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
       {selClip.kind === 'image' && (
         <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
           {(selClip.parts?.length || 0) > 0 && (<>
