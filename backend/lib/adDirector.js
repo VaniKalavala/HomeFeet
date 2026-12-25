@@ -289,7 +289,7 @@ function tidy(plan, photos, tracks, chars) {
     script: fromLines || clean(plan.script, limit),
     voiceGender: gender,
     voice: VOICES[gender].includes(plan.voice) ? plan.voice : VOICES[gender][0],
-    note: clean(plan.note, 300)
+    note: (() => { const n = clean(plan.note, 600); if (n.length < 600) return n; const cut = n.slice(0, 600); const end = cut.lastIndexOf('. '); return end > 300 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '…'); })()
   };
 }
 

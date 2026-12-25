@@ -152,7 +152,7 @@ const makeVoiceover = async (input, { userId, isAdmin, user }) => {
 
 // A scene-by-scene voice-over (AI Director): one short clip per scene line, so
 // each line can play when its picture is on screen. Counts as one voice-over.
-const MAX_SCENES = 14;
+const MAX_SCENES = 21; // up to 20 clips (the editor's limit) plus the contact card line
 const makeSceneVoices = async (input, { userId, isAdmin, user }) => {
   const lines = (Array.isArray(input.lines) ? input.lines : []).slice(0, MAX_SCENES + 1).map((t) => String(t || '').replace(/\s+/g, ' ').trim());
   if (lines.length > MAX_SCENES) throw fail(400, `Up to ${MAX_SCENES} scenes per video.`);
