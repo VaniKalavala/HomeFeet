@@ -584,10 +584,12 @@ type Overlay = { texts?: TextItem[]; titleAnim?: string; cardText?: string; titl
   moreOffers?: string[]; offerShow?: 'turns' | 'together' };
 type OfferPos = 'top' | 'bottom' | 'free';
 // extra text on the video (text tracks): its own words, place (centre, share of width / height), design, effects and time
-type TextItem = { id: string; text: string; x: number; y: number; style: string; fxIn: string; fxLoop: string; fxOut: string; from: number; till: number };
+type TextItem = { id: string; text: string; x: number; y: number; style: string; fxIn: string; fxLoop: string; fxOut: string; from: number; till: number; onCard?: boolean; offVideo?: boolean; cardX?: number; cardY?: number }; // onCard: also on the contact card (in its own place there); offVideo: only on the card
 // a text item drawn like the offer, in its own place and time
 const textOverlay = (o: Overlay, it: TextItem): Overlay => ({ ...o, offer: it.text, moreOffers: [], offerShow: 'turns', offerPos: 'free', offerX: it.x, offerY: it.y, offerStyle: it.style, offerIn: it.fxIn, offerLoop: it.fxLoop, offerOut: it.fxOut, offerFrom: it.from, offerTill: it.till, offerOnCard: false });
-const textShownAt = (it: TextItem, t: number, tEnd: number) => t >= it.from && t <= (it.till > 0 ? Math.min(tEnd, it.from + it.till) : tEnd);
+// the same text on the contact card: its own place there, shown for the whole card
+const cardTextOverlay = (o: Overlay, it: TextItem): Overlay => ({ ...textOverlay(o, it), offerX: it.cardX ?? it.x, offerY: it.cardY ?? 0.78, offerFrom: 0, offerTill: 0 });
+const textShownAt = (it: TextItem, t: number, tEnd: number) => !it.offVideo && t >= it.from && t <= (it.till > 0 ? Math.min(tEnd, it.from + it.till) : tEnd);
 
 const logoBox = (l: { img: HTMLImageElement; size: number; x: number; y: number }, W: number, H: number) => {
   const m = Math.min(W, H); const size = m * l.size;
@@ -1046,7 +1048,7 @@ const drawOverlays = (ctx: CanvasRenderingContext2D, W: number, H: number, o: Ov
   // offer banner(s), with their effects
   drawOffers(ctx, W, H, o, t, tEnd, still);
   // extra text items (text tracks); the still preview shows the ones on screen at the playhead
-  (o.texts || []).forEach((it) => { if (it.text.trim() && (!still || textShownAt(it, t, tEnd))) drawOfferFx(ctx, W, H, textOverlay(o, it), t, tEnd, still); });
+  (o.texts || []).forEach((it) => { if (it.text.trim() && !it.offVideo && (!still || textShownAt(it, t, tEnd))) drawOfferFx(ctx, W, H, textOverlay(o, it), t, tEnd, still); });
   // logos, wherever they were placed
   o.logos.filter((l) => still || logoShownAt(l, t)).forEach((l) => drawLogo(ctx, l, W, H));
 };
@@ -1224,7 +1226,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const deskPanelRef = useRef<HTMLDivElement>(null);
   const pal = useMemo(() => palOf(theme, custom), [theme, custom]);
   const [logos, setLogos] = useState<LogoItem[]>([]);
-  const dragRef = useRef<{ kind: LogoKind | 'offer' | 'phone' | 'cardText' | 'text'; dx: number; dy: number; card?: boolean; id?: string } | null>(null);
+  const dragRef = useRef<{ kind: LogoKind | 'offer' | 'phone' | 'cardText' | 'text' | 'cardItem'; dx: number; dy: number; card?: boolean; id?: string } | null>(null);
   const [hoverLogo, setHoverLogo] = useState(false);
   const [offerPos, setOfferPos] = useState<OfferPos>('top');
   const [offerXY, setOfferXY] = useState({ x: 0.5, y: 0.5 });
@@ -1241,7 +1243,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const textEnd = () => segs.find((g) => g.kind === 'end')?.start ?? total;
   const addText = () => {
     const id = uid(), from = Math.max(0, Math.min(Math.round(headRef.current * 2) / 2, textEnd() - 1));
-    setTexts((l) => [...l, { id, text: 'Your text here', x: 0.5, y: 0.3 + 0.12 * (l.length % 4), style: 'darkbox', fxIn: 'pop', fxLoop: 'none', fxOut: 'fade', from, till: 4 }]);
+    const card = headRef.current >= textEnd() && segs.some((g) => g.kind === 'end'); // the playhead is on the contact card: a text for the card only
+    setTexts((l) => [...l, { id, text: 'Your text here', x: 0.5, y: 0.3 + 0.12 * (l.length % 4), style: 'darkbox', fxIn: 'pop', fxLoop: 'none', fxOut: 'fade', from, till: 4, ...(card ? { onCard: true, offVideo: true, cardX: 0.5, cardY: 0.72 + 0.08 * (l.filter((x) => x.onCard).length % 3) } : {}) }]);
     setSelText(id);
   };
   const [offerFrom, setOfferFrom] = useState(0);
@@ -1679,6 +1682,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const cardLogoAt = (x: number, y: number) => [...endCardPlan(W, H, overlay).spots].reverse().find((sp) => { const b = logoBox({ img: sp.img, size: sp.size, x: sp.x / W, y: sp.y / H }, W, H); const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g; });
   const phoneAt = (x: number, y: number) => { const b = cardPillBox; if (!b || b.W !== W || b.H !== H || !phone.trim()) return null; const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g ? b : null; };
   const cardTextAt = (x: number, y: number) => { const b = cardTextBox; if (!b || b.W !== W || b.H !== H || !cardText.trim()) return null; const g = Math.min(W, H) * 0.02; return x >= b.x - g && x <= b.x + b.w + g && y >= b.y - g && y <= b.y + b.h + g ? b : null; };
+  // a text item on the contact card under the pointer
+  const cardItemAt = (x: number, y: number) => {
+    const ctx = canvasRef.current?.getContext('2d'); if (!ctx) return null;
+    const g = Math.min(W, H) * 0.02;
+    for (const it of [...texts].reverse()) {
+      if (!it.onCard || !it.text.trim()) continue;
+      const r = offerRect(ctx, W, H, cardTextOverlay(overlay, it));
+      if (r && x >= r.x - g && x <= r.x + r.L.w + g && y >= r.y - g && y <= r.y + r.L.h + g) return { it, r };
+    }
+    return null;
+  };
   // the text item under the pointer (one on screen at the playhead), for dragging it
   const textAt = (x: number, y: number) => {
     const ctx = canvasRef.current?.getContext('2d'); if (!ctx) return null;
@@ -1694,6 +1708,13 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (playing || exporting) return;
     const p = canvasPoint(e);
     if (onCardNow()) {
+      const ci = cardItemAt(p.x, p.y);
+      if (ci) {
+        const c = { x: ci.r.x + ci.r.L.w / 2, y: ci.r.y + ci.r.L.h / 2 };
+        patchText(ci.it.id, { cardX: c.x / W, cardY: c.y / H }); setSelText(ci.it.id);
+        dragRef.current = { kind: 'cardItem', id: ci.it.id, dx: p.x - c.x, dy: p.y - c.y, card: true };
+        e.currentTarget.setPointerCapture(e.pointerId); return;
+      }
       const sp = cardLogoAt(p.x, p.y);
       const pb = sp ? null : phoneAt(p.x, p.y);
       const tb = sp || pb ? null : cardTextAt(p.x, p.y);
@@ -1722,13 +1743,14 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const p = canvasPoint(e);
     const d = dragRef.current;
-    if (d?.kind === 'cardText') setCardTextXY({ x: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), y: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) });
+    if (d?.kind === 'cardItem' && d.id) patchText(d.id, { cardX: Math.min(1, Math.max(0, (p.x - d.dx) / W)), cardY: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
+    else if (d?.kind === 'cardText') setCardTextXY({ x: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), y: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) });
     else if (d?.kind === 'phone') setPhoneXY({ x: Math.min(0.9, Math.max(0.1, (p.x - d.dx) / W)), y: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) });
     else if (d?.card && d.kind !== 'offer') { const k = d.kind; setLogos((list) => list.map((l) => (l.kind === k ? { ...l, cardX: Math.min(0.95, Math.max(0.05, (p.x - d.dx) / W)), cardY: Math.min(0.95, Math.max(0.05, (p.y - d.dy) / H)) } : l))); }
     else if (d?.kind === 'text' && d.id) patchText(d.id, { x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
     else if (d && d.kind === 'offer') setOfferXY({ x: Math.min(1, Math.max(0, (p.x - d.dx) / W)), y: Math.min(1, Math.max(0, (p.y - d.dy) / H)) });
     else if (d) updateLogo(d.kind, { x: (p.x - d.dx) / W, y: (p.y - d.dy) / H });
-    else setHoverLogo(!playing && !exporting && Boolean(onCardNow() ? cardLogoAt(p.x, p.y) || phoneAt(p.x, p.y) || cardTextAt(p.x, p.y) : logoAt(p.x, p.y) || textAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
+    else setHoverLogo(!playing && !exporting && Boolean(onCardNow() ? cardItemAt(p.x, p.y) || cardLogoAt(p.x, p.y) || phoneAt(p.x, p.y) || cardTextAt(p.x, p.y) : logoAt(p.x, p.y) || textAt(p.x, p.y) || offerBoxAt(p.x, p.y)));
   };
   const onPointerUp = () => { dragRef.current = null; };
 
@@ -2497,7 +2519,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       else if (tr === 'blur') { ctx.globalAlpha = trQ; ctx.filter = `blur(${Math.round((1 - trQ) * cw * 0.02)}px)`; }
       else if (tr === 'glitch') { ctx.globalAlpha = trQ < 0.25 ? 0 : Math.floor(trQ * 14) % 3 === 1 ? 0.35 : 1; ctx.translate(Math.sin(trQ * 83) * cw * 0.05 * (1 - trQ), 0); }
       else if (tr) ctx.globalAlpha = trQ;
-      if (s.kind === 'end') { drawEndCard(ctx, cw, ch, o); endShown = true; }
+      if (s.kind === 'end') { drawEndCard(ctx, cw, ch, o); endShown = true; (o.texts || []).forEach((it) => { if (it.onCard && it.text.trim()) drawOfferFx(ctx, cw, ch, cardTextOverlay(o, it), Math.max(0, local), s.duration, !live); }); }
       else if (s.clip) {
         const p = local / s.duration;
         if (s.kind === 'image') drawPhoto(ctx, s.clip, cw, ch, camAt(s.clip.move || 'auto', p, s.index, camSpeed), p, o.pal.c1);
@@ -2831,11 +2853,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 <div key={it.id} className={`space-y-1.5 rounded-md border bg-white p-2 ${selText === it.id ? 'border-orange-400' : 'border-slate-200'}`} onFocus={() => setSelText(it.id)}>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-700">Text {k + 1}</span>
-                    <span className="text-[11px] text-slate-500">{fmtTime(Math.min(it.from, textEnd()))} - {it.till > 0 ? fmtTime(Math.min(textEnd(), it.from + it.till)) : 'the end'}</span>
-                    <button type="button" onClick={() => goTo(Math.min(total, it.from + 0.6))} className="text-[11px] font-semibold text-teal-700 underline">Show it</button>
+                    <span className="text-[11px] text-slate-500">{it.offVideo ? 'contact card only' : <>{fmtTime(Math.min(it.from, textEnd()))} - {it.till > 0 ? fmtTime(Math.min(textEnd(), it.from + it.till)) : 'the end'}{it.onCard ? ' + contact card' : ''}</>}</span>
+                    <button type="button" onClick={() => goTo(it.offVideo ? Math.min(total, textEnd() + 0.6) : Math.min(total, it.from + 0.6))} className="text-[11px] font-semibold text-teal-700 underline">Show it</button>
+                    {it.onCard && !it.offVideo && endCard && <button type="button" onClick={() => goTo(Math.min(total, textEnd() + 0.6))} className="text-[11px] font-semibold text-teal-700 underline">Show on card</button>}
                     <button type="button" onClick={() => { setTexts((l) => l.filter((x) => x.id !== it.id)); if (selText === it.id) setSelText(''); }} aria-label={`Delete text ${k + 1}`} className="ml-auto text-xs font-semibold text-red-600">Delete</button>
                   </div>
                   <textarea value={it.text} onChange={(e) => patchText(it.id, { text: e.target.value.slice(0, 80) })} rows={2} className={input} aria-label={`Words of text ${k + 1}`} />
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+                    <label className="flex items-center gap-1.5"><input type="checkbox" checked={!it.offVideo} onChange={(e) => patchText(it.id, e.target.checked ? { offVideo: false } : { offVideo: true, onCard: true })} className="accent-orange-500" /> On the video</label>
+                    {endCard && <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!it.onCard} onChange={(e) => patchText(it.id, e.target.checked ? { onCard: true } : { onCard: false, offVideo: false })} className="accent-orange-500" /> On the contact card (end of the video)</label>}
+                  </div>
+                  {it.onCard && endCard && <p className="text-[11px] text-slate-500">On the contact card it has its own place: press "Show on card" (or put the playhead on the card) and drag the text there.</p>}
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-semibold text-slate-600">
                     {([['Design', OFFER_STYLES, 'style'], ['Comes in with', FX_IN, 'fxIn'], ['While on screen', FX_LOOP, 'fxLoop'], ['Goes out with', FX_OUT, 'fxOut']] as const).map(([name, list, key]) => (
                       <label key={key} className="block">{name}
@@ -3451,10 +3479,16 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               const from = Math.min(it.from, vidEnd), end = it.till > 0 ? Math.min(vidEnd, it.from + it.till) : vidEnd;
               return (
                 <div key={it.id} className="absolute inset-x-0" style={{ top: 72 + k * 28, height: 28 }}>
-                  <button type="button" onClick={() => { setSelText(it.id); openTool('text'); }} aria-label={`Text track ${k + 1}: ${it.text}`}
-                    className={`absolute inset-y-0.5 truncate rounded-md px-2 text-left text-[11px] font-semibold text-orange-900 ${selText === it.id ? 'bg-orange-200 ring-2 ring-orange-400' : 'bg-orange-100'}`}
-                    style={{ left: at(from), width: Math.max(30, (end - from) * pps) }}>T {it.text.trim() || '(empty)'}</button>
-                  {edges(from, end, (f2, t2) => patchText(it.id, { from: f2, till: t2 }), `Text ${k + 1}`)}
+                  {it.offVideo ? (
+                    <button type="button" onClick={() => patchText(it.id, { offVideo: false })} aria-label={`Show text ${k + 1} on the video too`} title="Only on the contact card - click to show it on the video too"
+                      className="absolute inset-y-0.5 truncate rounded-md border border-dashed border-orange-300 bg-white px-2 text-left text-[11px] font-semibold text-orange-400" style={{ left: at(0) + 2, width: Math.max(30, vidEnd * pps - 4) }}>+ On the video too · T {it.text.trim() || '(empty)'}</button>
+                  ) : <>
+                    <button type="button" onClick={() => { setSelText(it.id); openTool('text'); }} aria-label={`Text track ${k + 1}: ${it.text}`}
+                      className={`absolute inset-y-0.5 truncate rounded-md px-2 text-left text-[11px] font-semibold text-orange-900 ${selText === it.id ? 'bg-orange-200 ring-2 ring-orange-400' : 'bg-orange-100'}`}
+                      style={{ left: at(from), width: Math.max(30, (end - from) * pps) }}>T {it.text.trim() || '(empty)'}</button>
+                    {edges(from, end, (f2, t2) => patchText(it.id, { from: f2, till: t2 }), `Text ${k + 1}`)}
+                  </>}
+                  {cardChip(!!it.onCard, () => patchText(it.id, it.onCard ? { onCard: false, offVideo: false } : { onCard: true }), `Text ${k + 1}`)}
                 </div>
               );
             })}
