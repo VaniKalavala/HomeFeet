@@ -1758,7 +1758,12 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   // ---- voice-over ----
   // A new voice recording / AI voice / file: replaces the voice piece being edited,
   // or is added as a new piece starting at the playhead.
-  const nextVoiceAt = () => (headRef.current > 0.05 && headRef.current < total - 0.3 ? Math.round(headRef.current * 10) / 10 : voices.length ? Math.round((Math.max(...voices.map((v) => v.start + v.buf.duration)) + 0.3) * 10) / 10 : 0.5);
+  // a new voice piece: at the playhead, else after the last piece - but never past the end of the video (it would not be heard)
+  const nextVoiceAt = () => {
+    if (headRef.current > 0.05 && headRef.current < total - 0.3) return Math.round(headRef.current * 10) / 10;
+    const after = voices.length ? Math.round((Math.max(...voices.map((v) => v.start + v.buf.duration)) + 0.3) * 10) / 10 : 0.5;
+    return after < total - 0.5 ? after : 0.5;
+  };
   const decodeVoice = async (blob: Blob, label = 'Voice-over') => {
     try {
       const buf = await ac().decodeAudioData(await blob.arrayBuffer());
@@ -3128,7 +3133,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             {voiceBuf && (
               <>
                 <audio src={voiceUrl} controls className="w-full" />
-                <p className="text-xs text-slate-500">Voice-over {fmtTime(voiceBuf.duration)} · video {fmtTime(total)}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-slate-500">Voice-over {fmtTime(voiceBuf.duration)} · video {fmtTime(total)}</p>
+                  {curVoice && <button type="button" onClick={() => saveVoiceToLib(curVoice)} disabled={!!libBusy} className="ml-auto inline-flex items-center gap-1 rounded-md border border-violet-300 bg-white px-2 py-1 text-xs font-bold text-violet-700 hover:bg-violet-50 disabled:opacity-50"><BookmarkPlus className="h-3.5 w-3.5" /> {libBusy === curVoice.id ? 'Saving…' : 'Save to my voices'}</button>}
+                </div>
+                {curVoice && curVoice.start >= total - 0.1 && <p className="text-xs font-semibold text-amber-700">This voice starts after the end of the video, so it is not heard. Move "Starts at" back.</p>}
                 <label className="flex items-center gap-2 text-sm text-slate-600">Starts at <input type="range" min={0} max={Math.max(5, Math.floor((total - 0.5) * 10) / 10)} step={0.1} value={voiceStart} onChange={(e) => setVoiceStart(Number(e.target.value))} className="flex-1 accent-teal-600" /> <b className="tabular-nums">{fmtT(voiceStart)}</b></label>
                 <label className="flex items-center gap-2 text-sm text-slate-600">Volume <input type="range" min={0.3} max={2} step={0.1} value={voiceVol} onChange={(e) => setVoiceVol(Number(e.target.value))} className="flex-1 accent-teal-600" /></label>
               </>
