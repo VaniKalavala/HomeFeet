@@ -273,6 +273,10 @@ const toWav = (buf: AudioBuffer, maxSec: number) => {
 const SIZE_LABELS: Record<Format, [string, string]> = { square: ['Square 1:1', 'Feed'], portrait: ['Vertical 9:16', 'Reels, Stories, Status'], landscape: ['Wide 16:9', 'YouTube'] };
 const XFADE = 0.6;
 const MAX_CLIPS = 20;
+// Longest a single video clip may run on the track (lets a clip use its original length, up to this safety ceiling).
+const VIDEO_MAX = 120;
+// Default length for a newly added silent video clip (it can be dragged out to the original length afterwards).
+const VIDEO_ADD_DEFAULT = 30;
 
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -1452,10 +1456,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
           await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('bad video')); });
           const d = Number.isFinite(v.duration) ? v.duration : 5;
-          const id = uid(), maxDuration = Math.min(30, Math.max(1, d));
-          // use the clip's own length (up to 30s) so the video gets longer by the full clip, not a trimmed default
+          const id = uid(), maxDuration = Math.min(VIDEO_MAX, Math.max(1, d));
+          // a talking video keeps its full length; a silent one starts at a sensible default and can be dragged out to its original length
           const sound = await videoSound(f, maxDuration);
-          const duration = sound ? Math.max(1, Math.floor(sound.duration * 10) / 10) : Math.max(1, Math.floor(maxDuration * 10) / 10);
+          const duration = sound ? Math.max(1, Math.floor(sound.duration * 10) / 10) : Math.min(VIDEO_ADD_DEFAULT, Math.max(1, Math.floor(maxDuration * 10) / 10));
           added.push({ id, kind: 'video', name: f.name, url, el: v, duration, maxDuration, trimStart: 0, srcDur: d, thumb: thumbOf(v) });
           if (sound) sounds.push({ clipId: id, buf: sound, name: f.name });
         }
@@ -1469,7 +1473,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (sounds.length) {
       // keep each video's own voice as a voice-over piece at the clip's place (user can delete and add a new one)
       const at = buildTimeline(next, false, endDur).segs;
-      setVoices((l) => [...l, ...sounds.map((x) => ({ id: uid(), buf: x.buf, url: URL.createObjectURL(toWav(x.buf, 31)), start: Math.round((at.find((sg) => sg.clip?.id === x.clipId)?.start || 0) * 10) / 10, vol: 1, label: `Video sound · ${x.name.replace(/\.[^.]+$/, '').slice(0, 24)}`, wave: waveOf(x.buf) }))]);
+      setVoices((l) => [...l, ...sounds.map((x) => ({ id: uid(), buf: x.buf, url: URL.createObjectURL(toWav(x.buf, Math.ceil(x.buf.duration) + 1)), start: Math.round((at.find((sg) => sg.clip?.id === x.clipId)?.start || 0) * 10) / 10, vol: 1, label: `Video sound · ${x.name.replace(/\.[^.]+$/, '').slice(0, 24)}`, wave: waveOf(x.buf) }))]);
       setSelVoice('new');
       // the video talks for itself: drop the default music and the default contact card
       const dropMusic = musicId === 'corporate-uplift';
@@ -1508,7 +1512,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const setTrim = (i: number, ts: number) => setClips((c) => c.map((x, k) => {
     if (k !== i || x.kind !== 'video') return x;
     const src = x.srcDur || x.maxDuration, t = Math.max(0, Math.min(src - 1, ts));
-    const maxDuration = Math.min(30, Math.max(1, src - t));
+    const maxDuration = Math.min(VIDEO_MAX, Math.max(1, src - t));
     return { ...x, trimStart: t, maxDuration, duration: Math.min(x.duration, Math.floor(maxDuration * 10) / 10) };
   }));
   // Cut the clip under the playhead in two (to remove a part, split twice and delete the middle).
@@ -1526,7 +1530,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     }
     const a: Clip = { ...c, duration: local };
     const b: Clip = { ...c, id: uid(), el, duration: Math.round((c.duration - local + XFADE) * 10) / 10, trimStart: c.kind === 'video' ? (c.trimStart || 0) + local - XFADE : undefined };
-    if (b.kind === 'video') b.maxDuration = Math.min(30, Math.max(1, (b.srcDur || c.maxDuration) - (b.trimStart || 0)));
+    if (b.kind === 'video') b.maxDuration = Math.min(VIDEO_MAX, Math.max(1, (b.srcDur || c.maxDuration) - (b.trimStart || 0)));
     setClips((list) => list.flatMap((x) => (x.id === c.id ? [a, b] : [x])));
     return b.id;
   };
@@ -1553,12 +1557,20 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   // Ctrl+Z = undo, Ctrl+Y / Ctrl+Shift+Z = redo (not while typing in a box)
   const undoKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   undoKeys.current = (e) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const el = e.target as HTMLElement | null;
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
-    const k = e.key.toLowerCase();
-    if (k === 'z' && !e.shiftKey) { if (undoStack.current.length) { e.preventDefault(); undo(); } }
-    else if (k === 'y' || (k === 'z' && e.shiftKey)) { if (redoStack.current.length) { e.preventDefault(); redo(); } }
+    if (e.ctrlKey || e.metaKey) {
+      if (e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { if (undoStack.current.length) { e.preventDefault(); undo(); } }
+      else if (k === 'y' || (k === 'z' && e.shiftKey)) { if (redoStack.current.length) { e.preventDefault(); redo(); } }
+      return;
+    }
+    // Delete / Backspace removes the selected clip or voice-over piece, like the Delete button.
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel) {
+      if (sel.kind === 'clip' && selClip) { e.preventDefault(); delClip(selClipIdx); }
+      else if (sel.kind === 'voice' && selVoiceClip) { e.preventDefault(); delVoice(selVoiceClip.id); }
+    }
   };
   useEffect(() => { const h = (e: KeyboardEvent) => undoKeys.current(e); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, []);
   // the clip under the playhead, if it is the selected one
@@ -1580,7 +1592,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       const dur = Math.max(0.5, Math.round((x.duration - local) * 10) / 10);
       if (x.kind !== 'video') return { ...x, duration: dur };
       const trimStart = (x.trimStart || 0) + local;
-      return { ...x, trimStart, duration: dur, maxDuration: Math.min(30, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
+      return { ...x, trimStart, duration: dur, maxDuration: Math.min(VIDEO_MAX, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
     }));
     if (side === 'before') setHead(segs.find((x) => x.clip?.id === id)?.start || 0);
   };
@@ -1632,7 +1644,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         const duration = Math.round((x.duration - t.d) * 10) / 10;
         if (x.kind !== 'video') return { ...x, duration };
         const trimStart = Math.max(0, (x.trimStart || 0) + t.d);
-        return { ...x, trimStart, duration, maxDuration: Math.min(30, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
+        return { ...x, trimStart, duration, maxDuration: Math.min(VIDEO_MAX, Math.max(1, (x.srcDur || x.maxDuration) - trimStart)) };
       }));
     } else {
       const v = voices.find((x) => x.id === t.id); if (!v) return;
@@ -3749,6 +3761,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <label className="block"><span className={label}>Skip the first</span><span className="flex items-center gap-2"><input type="range" min={0} max={Math.max(0, Math.floor(((selClip.srcDur || 1) - 1) * 10) / 10)} step={0.1} value={selClip.trimStart || 0} onChange={(e) => setTrim(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{(selClip.trimStart || 0).toFixed(1)}s</b></span></label>
       )}
       <label className="block"><span className={label}>{selClip.kind === 'image' ? 'Show for' : 'Use'}</span><span className="flex items-center gap-2"><input type="range" min={1} max={selClip.kind === 'image' ? 20 : Math.max(1, Math.floor(selClip.maxDuration * 2) / 2)} step={0.5} value={selClip.duration} onChange={(e) => setDur(selClipIdx, Number(e.target.value))} className="flex-1 accent-teal-600" /><b className="w-12 text-right tabular-nums">{selClip.duration.toFixed(1)}s</b></span></label>
+      {selClip.kind === 'video' && (() => {
+        const src = Math.min(VIDEO_MAX, Math.max(1, Math.floor((selClip.srcDur || selClip.maxDuration) * 10) / 10));
+        const whole = (selClip.trimStart || 0) < 0.05 && selClip.duration >= src - 0.05;
+        return (
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" disabled={whole} onClick={() => { snap(); setClips((list) => list.map((c) => (c.id === selClip.id ? { ...c, trimStart: 0, duration: src, maxDuration: src } : c))); }}
+              className="rounded-lg border border-teal-300 px-2.5 py-1 text-xs font-bold text-teal-700 hover:bg-teal-50 disabled:opacity-40">Use the whole video</button>
+            <span className="text-[11px] text-slate-500">{whole ? `Using the full length (${src.toFixed(1)}s).` : `Original length: ${src.toFixed(1)}s. Or drag the clip's edge on the track.`}</span>
+          </div>
+        );
+      })()}
       {selClip.kind === 'image' && (
         <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
           {(selClip.parts?.length || 0) > 0 && (<>
