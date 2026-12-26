@@ -1453,9 +1453,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
           await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('bad video')); });
           const d = Number.isFinite(v.duration) ? v.duration : 5;
           const id = uid(), maxDuration = Math.min(30, Math.max(1, d));
-          // a video with its own voice keeps its full length (up to 30s) so the talk is not cut
+          // use the clip's own length (up to 30s) so the video gets longer by the full clip, not a trimmed default
           const sound = await videoSound(f, maxDuration);
-          const duration = sound ? Math.max(1, Math.floor(sound.duration * 10) / 10) : Math.min(8, Math.max(1, Math.floor(d * 10) / 10));
+          const duration = sound ? Math.max(1, Math.floor(sound.duration * 10) / 10) : Math.max(1, Math.floor(maxDuration * 10) / 10);
           added.push({ id, kind: 'video', name: f.name, url, el: v, duration, maxDuration, trimStart: 0, srcDur: d, thumb: thumbOf(v) });
           if (sound) sounds.push({ clipId: id, buf: sound, name: f.name });
         }
@@ -2035,6 +2035,22 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     }
     setClips((list) => list.map((c, k) => (durs[k] === undefined ? c : { ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) })));
     setMsg(extra > 0.3 ? `The video is now longer, but still ${Math.ceil(extra)}s shorter than the voice-over. Press "Repeat my clips", add more photos, or use a shorter script.` : '');
+  };
+  // Make the whole video longer: spread the added seconds across the clips (photos up to 20s each, videos up to the file's length).
+  const lengthen = (delta: number) => {
+    if (!clips.length) { setMsg('Add photos or clips first, then make the video longer.'); return; }
+    snap();
+    let extra = delta;
+    const cap = (c: Clip) => (c.kind === 'image' ? 20 : c.maxDuration);
+    const durs = clips.map((c) => c.duration);
+    for (let round = 0; round < 40 && extra > 0.05; round++) {
+      const open = clips.map((_, k) => k).filter((k) => durs[k] < cap(clips[k]) - 0.05);
+      if (!open.length) break;
+      const per = extra / open.length;
+      for (const k of open) { const add = Math.min(per, cap(clips[k]) - durs[k]); durs[k] += add; extra -= add; }
+    }
+    setClips((list) => list.map((c, k) => ({ ...c, duration: Math.round(durs[k] * 10) / 10, maxDuration: Math.max(c.maxDuration, Math.round(durs[k] * 10) / 10) })));
+    setMsg(extra > 0.3 ? 'The clips are already at their longest. Add more photos or video clips to make the video longer.' : '');
   };
   // play the clips again after the last one until the voice-over fits
   const repeatClips = async () => {
@@ -3514,7 +3530,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   };
   const controlsRow = (
     <div className="flex items-center gap-1 border-t border-slate-200 bg-white px-2 py-1">
-      <span ref={timeRef} className="w-[92px] shrink-0 text-xs font-semibold tabular-nums text-slate-700">{fmtT(head)} / {fmtT(total)}</span>
+      <span ref={timeRef} className="w-[86px] shrink-0 text-xs font-semibold tabular-nums text-slate-700">{fmtT(head)} / {fmtT(total)}</span>
+      <button type="button" onClick={() => lengthen(5)} disabled={busy || !clips.length} title="Make the video 5 seconds longer (stretches the clips)" aria-label="Make the video 5 seconds longer" className="shrink-0 rounded-md border border-teal-300 px-1.5 py-0.5 text-[11px] font-bold text-teal-700 hover:bg-teal-50 disabled:opacity-40">+5s</button>
       <div className="flex flex-1 items-center justify-center gap-1">
         <button type="button" onClick={() => goTo(0)} disabled={busy} aria-label="Go to start" className="rounded-full p-2 text-slate-700 disabled:opacity-40"><SkipBack className="h-5 w-5" /></button>
         {!playing
