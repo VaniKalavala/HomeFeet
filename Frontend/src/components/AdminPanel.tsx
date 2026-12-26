@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Bot, Building2, Check, ClipboardCheck, CreditCard, Eye, FileText, Film, Filter, Globe, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { BadgeCheck, Bot, Building2, Check, ChevronDown, ChevronUp, ClipboardCheck, CreditCard, Eye, FileText, Film, Filter, Globe, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { getPropertyNumber, normalizePropertyNumber } from '../lib/propertyNumber';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
@@ -1229,6 +1229,13 @@ const AdminPanel: React.FC = () => {
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [giveLoginFor, setGiveLoginFor] = useState<Property | null>(null);
+  // Property cards start minimized; ids here are the ones expanded ("Show").
+  const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
+  const toggleCard = (id: string) => setExpandedCards((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   const [users, setUsers] = useState<any[]>([]);
   const [inquiries, setInquiries] = useState<any[]>([]);
   const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
@@ -4847,9 +4854,30 @@ const AdminPanel: React.FC = () => {
                             Delete
                           </button>
                           {getStatusBadge(property.status)}
+                          <button
+                            type="button"
+                            onClick={() => toggleCard(property._id)}
+                            title={expandedCards.has(property._id) ? 'Minimize' : 'Show'}
+                            className="flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            {expandedCards.has(property._id)
+                              ? <><ChevronUp className="h-3.5 w-3.5" /> Minimize</>
+                              : <><ChevronDown className="h-3.5 w-3.5" /> Show</>}
+                          </button>
                         </div>
                       </div>
 
+                      {!expandedCards.has(property._id) && (
+                        <p className="mt-2 text-sm text-gray-600">
+                          <span className="font-semibold">{getPropertyCategory(property)}</span>
+                          {' · '}<span className="capitalize">{property.developmentType}</span>
+                          {' · '}{property.totalArea} {property.areaUnit}
+                          {' · '}Phone {property.phone}
+                          {' · '}Posted {new Date(property.createdAt).toLocaleDateString()}
+                        </p>
+                      )}
+                      {expandedCards.has(property._id) && (
+                      <>
                       <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm md:grid-cols-3 lg:grid-cols-6">
                         <div>
                           <span className="text-gray-600">Category:</span>
@@ -4955,6 +4983,8 @@ const AdminPanel: React.FC = () => {
                           />
                         )}
                       </div>
+                      </>
+                      )}
                     </div>
                   </div>
                 </div>

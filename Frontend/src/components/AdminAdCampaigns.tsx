@@ -68,7 +68,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
   });
   const [showManual, setShowManual] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [min, setMin] = useState(false);
+  const [min, setMin] = useState(true);
   const [results, setResults] = useState<Record<string, Record<string, string>>>({});
   const run = async (key: string, fn: () => Promise<any>) => {
     setBusy(key); setMsg('');
