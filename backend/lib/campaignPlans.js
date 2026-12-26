@@ -15,12 +15,17 @@ const AppSetting = require('../models/AppSetting');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRIAL_DAYS = 30;
 const TRIAL_PROJECTS = 1;
+const CYCLE_DAYS = 30; // one monthly auto-debit covers one month of the plan
 // Plan prices are before GST; 18% GST is added on top (since 17 Dec 2026).
 const PLAN_GST_PERCENT = 18;
-const chargeOf = (tier) => Math.round((PLANS[tier]?.price || 0) * (1 + PLAN_GST_PERCENT / 100));
+// Every paid plan is auto-debited monthly: the term price is split into `months`
+// equal monthly charges. chargeOf is that single month's charge (incl. GST).
+const perMonthOf = (tier) => Math.round((PLANS[tier]?.price || 0) / (PLANS[tier]?.months || 1));
+const chargeOf = (tier) => Math.round(perMonthOf(tier) * (1 + PLAN_GST_PERCENT / 100));
 const PLANS = {
-  // recurring: Monthly auto-renews until cancelled. Quarterly and Half-Yearly
-  // are one payment for one cycle; to continue, the user subscribes again.
+  // All plans auto-debit monthly. Monthly renews for up to 12 months unless
+  // cancelled; Quarterly and Half-Yearly auto-debit for exactly `months`
+  // monthly charges (the term price divided across them) and then end.
   monthly: { label: 'Monthly', price: 15000, days: 30, months: 1, projects: 1, recurring: true },
   quarterly: { label: 'Quarterly', price: 30000, days: 90, months: 3, projects: 2, recurring: false },
   halfYearly: { label: 'Half-Yearly', price: 60000, days: 180, months: 6, projects: 3, recurring: false }
@@ -180,14 +185,15 @@ const cancel = async (user) => {
 // ---------- Paid plans: Razorpay Subscriptions (auto-debit) ----------
 // One Razorpay plan per tier, created on first use and remembered.
 const razorpayPlanId = async (tier) => {
-  const key = `smm_razorpay_plan_gst${PLAN_GST_PERCENT}_${tier}_${keyId || 'nokey'}`; // new Razorpay plans with GST
+  // Monthly auto-debit plans (the term price split into equal monthly charges).
+  const key = `smm_razorpay_plan_monthly_gst${PLAN_GST_PERCENT}_${tier}_${keyId || 'nokey'}`;
   const saved = await AppSetting.findOne({ key }).lean().catch(() => null);
   if (saved?.value) return saved.value;
   const plan = PLANS[tier];
   const res = await razorpayApi.post('/plans', {
     period: 'monthly',
-    interval: plan.months,
-    item: { name: `HomeFeet Social Media Marketing - ${plan.label}`, amount: chargeOf(tier) * 100, currency: 'INR', description: `${projectWord(plan.projects)}, ${plan.days} days · ₹${plan.price.toLocaleString('en-IN')} + ${PLAN_GST_PERCENT}% GST` }
+    interval: 1,
+    item: { name: `HomeFeet Social Media Marketing - ${plan.label}`, amount: chargeOf(tier) * 100, currency: 'INR', description: `${projectWord(plan.projects)} · ₹${perMonthOf(tier).toLocaleString('en-IN')} + ${PLAN_GST_PERCENT}% GST / month${plan.months > 1 ? ` × ${plan.months} months (₹${plan.price.toLocaleString('en-IN')} total)` : ''}` }
   });
   await AppSetting.findOneAndUpdate({ key }, { value: res.data.id }, { upsert: true });
   return res.data.id;
@@ -212,7 +218,7 @@ const startSubscription = async (user, tier) => {
   try {
     const body = {
       plan_id: await razorpayPlanId(tier),
-      total_count: plan.recurring ? 12 : 1, // Monthly: 12 months unless cancelled; others: one cycle
+      total_count: plan.recurring ? 12 : plan.months, // Monthly: up to 12 months; others: one charge per month of the term
       quantity: 1,
       customer_notify: 1,
       notes: { userId: String(user._id), phone: user.phone || '', campaignPlan: tier }
@@ -243,8 +249,9 @@ const verifySubscription = async (user, { razorpay_payment_id: paymentId, razorp
     ...p,
     subscriptionId: subId,
     subscriptionStatus: deferred ? 'authenticated' : 'active',
-    // A one-cycle plan charged now has nothing more to debit.
-    autoRenew: deferred || plan.recurring,
+    // Every plan auto-debits monthly, so the mandate stays active (more charges
+    // are scheduled) until it is cancelled or the term completes.
+    autoRenew: deferred || plan.recurring || plan.months > 1,
     pendingSubscriptionId: '',
     pendingTier: '',
     pendingStartAt: null,
@@ -261,7 +268,9 @@ const verifySubscription = async (user, { razorpay_payment_id: paymentId, razorp
       tier,
       status: 'active',
       startedAt: now,
-      expiresAt: new Date(now.getTime() + plan.days * DAY_MS),
+      // One month of access per charge; the webhook extends it to the
+      // subscription's period end and each later auto-debit extends it again.
+      expiresAt: new Date(now.getTime() + CYCLE_DAYS * DAY_MS),
       projectIds: (current ? current.projectIds || [] : []).slice(0, plan.projects),
       awaitingFirstCharge: false,
       nextTier: '',
@@ -291,7 +300,7 @@ const cancelAutoDebit = async (user) => {
 const applyCharge = (p, sub, payment) => {
   const tier = p.nextTier || p.tier;
   const plan = PLANS[tier] || PLANS.monthly;
-  const end = sub?.current_end ? new Date(sub.current_end * 1000) : new Date(Date.now() + plan.days * DAY_MS);
+  const end = sub?.current_end ? new Date(sub.current_end * 1000) : new Date(Date.now() + CYCLE_DAYS * DAY_MS);
   const wasTrial = p.status === 'trial' || p.awaitingFirstCharge;
   return {
     ...p,
@@ -304,7 +313,9 @@ const applyCharge = (p, sub, payment) => {
     nextTier: '',
     nextStartsAt: null,
     subscriptionStatus: 'active',
-    autoRenew: plan.recurring ? p.autoRenew !== false : false,
+    // Stay on between monthly charges; the webhook's completed/halted/cancelled
+    // events turn it off when the term ends or a charge fails.
+    autoRenew: p.autoRenew !== false,
     payments: [...(p.payments || []), { tier, amount: (payment?.amount || chargeOf(tier) * 100) / 100, paymentId: payment?.id || '', orderId: sub?.id || '', paidAt: new Date(), by: 'auto-debit' }]
   };
 };

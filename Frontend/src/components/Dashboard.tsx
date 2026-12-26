@@ -753,8 +753,8 @@ const Dashboard: React.FC = () => {
         subscription_id: data.subscriptionId,
         name: razorpayConfig.businessName,
         description: data.startsAt
-          ? `${plan.label} plan - auto-debit of Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (incl. GST) from ${fmtDate(data.startsAt)}`
-          : `${plan.label} plan - Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} incl. GST, renews automatically`,
+          ? `${plan.label} plan - Rs. ${Number(data.amount).toLocaleString('en-IN')}/month incl. GST${plan.months > 1 ? ` for ${plan.months} months` : ''}, from ${fmtDate(data.startsAt)}`
+          : `${plan.label} plan - Rs. ${Number(data.amount).toLocaleString('en-IN')}/month incl. GST${plan.months > 1 ? ` for ${plan.months} months` : ', renews monthly'}`,
         image: `${window.location.origin}${razorpayConfig.logoPath}`,
         prefill: {
           name: localStorage.getItem('name') || 'HomeFeet User',
@@ -768,8 +768,8 @@ const Dashboard: React.FC = () => {
             const v = await planCall('/subscribe/verify', response);
             setCampaignPlan(v.plan);
             setCampaignPlanMessage(data.startsAt
-              ? `Auto-debit is set up. Your ${plan.label} plan starts when your trial ends on ${fmtDate(data.startsAt)}, and Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (incl. 18% GST) is debited then.`
-              : `Your ${plan.label} plan is active and renews automatically. You can cancel auto-debit anytime here.`);
+              ? `Auto-debit is set up. Your ${plan.label} plan starts when your trial ends on ${fmtDate(data.startsAt)}, then Rs. ${Number(data.amount).toLocaleString('en-IN')} (incl. 18% GST) is debited each month${plan.months > 1 ? ` for ${plan.months} months` : ''}.`
+              : `Your ${plan.label} plan is active. Rs. ${Number(data.amount).toLocaleString('en-IN')} (incl. GST) auto-debits each month${plan.months > 1 ? ` for ${plan.months} months` : ''}. You can cancel auto-debit anytime here.`);
           } catch (e) {
             setCampaignPlanMessage(e instanceof Error ? e.message : 'Payment verification failed');
           } finally {
@@ -2229,7 +2229,17 @@ const Dashboard: React.FC = () => {
                     </div>
                   ))}
 
-                  {CAMPAIGN_FEATURE_ROWS.map((row) => (
+                  <button
+                    type="button"
+                    onClick={() => togglePlanCard('sm-table')}
+                    aria-expanded={Boolean(openPlanCards['sm-table'])}
+                    className="col-span-4 flex items-center justify-center gap-2 bg-white p-3 text-[12.6px] font-bold text-teal-700 hover:bg-teal-50"
+                  >
+                    {openPlanCards['sm-table'] ? 'Hide plan details' : 'Show plan details'}
+                    <ChevronDown className={`h-4 w-4 transition-transform ${openPlanCards['sm-table'] ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {openPlanCards['sm-table'] && CAMPAIGN_FEATURE_ROWS.map((row) => (
                     <React.Fragment key={row.label}>
                       <div className="bg-white p-4 text-[12.6px] font-semibold text-slate-700">{row.label}</div>
                       {CAMPAIGN_PLANS.map((plan) => (
@@ -2260,6 +2270,7 @@ const Dashboard: React.FC = () => {
         const plan = planDisclaimer;
         const later = campaignPlan.active && !campaignPlan.admin && campaignPlan.expiresAt ? fmtDate(campaignPlan.expiresAt) : '';
         const price = `Rs. ${withPlanGst(plan.price).toLocaleString('en-IN')} (Rs. ${plan.price.toLocaleString('en-IN')} + 18% GST)`;
+        const perMonth = `Rs. ${withPlanGst(Math.round(plan.price / plan.months)).toLocaleString('en-IN')}`;
         const span = plan.months === 1 ? 'month' : `${plan.months} months`;
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="plan-disclaimer-title">
@@ -2271,12 +2282,12 @@ const Dashboard: React.FC = () => {
                 {plan.value === 'monthly' ? (
                   <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>Auto-debit every month for 12 months</strong> by UPI Autopay, card or bank mandate. You can cancel anytime on this page; the month already paid runs to its end. After 12 months, subscribe again to continue.</span></li>
                 ) : (
-                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>One payment, no auto-renewal.</strong> The plan ends after {plan.months} months. To continue, subscribe again.</span></li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>Auto-debit every month for {plan.months} months</strong> by UPI Autopay, card or bank mandate — <strong>{perMonth}/month</strong> (the {price} plan price split across {plan.months} months). You can cancel anytime on this page; the month already paid runs to its end. After {plan.months} months it ends — subscribe again to continue.</span></li>
                 )}
                 {later ? (
-                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>Razorpay charges a <strong>refundable Rs. 5</strong> now to set up the mandate. <strong>{price}</strong> is debited on <strong>{later}</strong>, when your {campaignPlan.status === 'trial' ? 'free trial' : 'current plan'} ends, and the {plan.label} plan starts then.</span></li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>Razorpay charges a <strong>refundable Rs. 5</strong> now to set up the mandate. <strong>{perMonth}</strong> is then debited each month{plan.months > 1 ? ` for ${plan.months} months` : ''}, starting <strong>{later}</strong> when your {campaignPlan.status === 'trial' ? 'free trial' : 'current plan'} ends, and the {plan.label} plan starts then.</span></li>
                 ) : (
-                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>{price}</strong> is charged now and the plan starts at once.</span></li>
+                  <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span><strong>{perMonth}</strong> is charged now for the first month and the plan starts at once{plan.months > 1 ? `; the same is auto-debited each month for ${plan.months} months in all` : ''}.</span></li>
                 )}
                 <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>The <strong>ad budget is extra</strong>, paid separately for each campaign.</span></li>
                 <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" /><span>Ad results (views, clicks and leads) depend on Facebook, Instagram and Google and are <strong>not guaranteed</strong>.</span></li>
