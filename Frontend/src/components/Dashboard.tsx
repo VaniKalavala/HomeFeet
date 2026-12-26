@@ -17,6 +17,10 @@ import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, 
 
 const COMMERCIAL_TYPES = ['office-space', 'retail', 'hospitality', 'industrial', 'commercial-plot'];
 
+// Social Media Marketing comparison: rows kept visible when the table is
+// collapsed (the rest sit behind "Show all plan details").
+const SMM_SUMMARY_ROWS = ['Plan validity', 'Price with GST', 'Works out to', 'Projects you can advertise'];
+
 const SUB_CATEGORY_LABELS: Record<string, string> = {
   development: 'Development',
   sell: 'Sell',
@@ -2229,17 +2233,28 @@ const Dashboard: React.FC = () => {
                     </div>
                   ))}
 
+                  {CAMPAIGN_FEATURE_ROWS.filter((row) => SMM_SUMMARY_ROWS.includes(row.label)).map((row) => (
+                    <React.Fragment key={row.label}>
+                      <div className="bg-white p-4 text-[12.6px] font-semibold text-slate-700">{row.label}</div>
+                      {CAMPAIGN_PLANS.map((plan) => (
+                        <div key={`${row.label}-${plan.value}`} className="bg-white p-4 text-center text-[12.6px] text-slate-700">
+                          {row.render(plan)}
+                        </div>
+                      ))}
+                    </React.Fragment>
+                  ))}
+
                   <button
                     type="button"
                     onClick={() => togglePlanCard('sm-table')}
                     aria-expanded={Boolean(openPlanCards['sm-table'])}
                     className="col-span-4 flex items-center justify-center gap-2 bg-white p-3 text-[12.6px] font-bold text-teal-700 hover:bg-teal-50"
                   >
-                    {openPlanCards['sm-table'] ? 'Hide plan details' : 'Show plan details'}
+                    {openPlanCards['sm-table'] ? 'Hide plan details' : 'Show all plan details'}
                     <ChevronDown className={`h-4 w-4 transition-transform ${openPlanCards['sm-table'] ? 'rotate-180' : ''}`} />
                   </button>
 
-                  {openPlanCards['sm-table'] && CAMPAIGN_FEATURE_ROWS.map((row) => (
+                  {openPlanCards['sm-table'] && CAMPAIGN_FEATURE_ROWS.filter((row) => !SMM_SUMMARY_ROWS.includes(row.label)).map((row) => (
                     <React.Fragment key={row.label}>
                       <div className="bg-white p-4 text-[12.6px] font-semibold text-slate-700">{row.label}</div>
                       {CAMPAIGN_PLANS.map((plan) => (
