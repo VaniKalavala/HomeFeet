@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Megaphone, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, ExternalLink, Megaphone, RefreshCw } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 import { EditCampaignModal } from './AdCampaigns';
 import LinkText from './LinkText';
@@ -68,6 +68,7 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
   });
   const [showManual, setShowManual] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [min, setMin] = useState(false);
   const [results, setResults] = useState<Record<string, Record<string, string>>>({});
   const run = async (key: string, fn: () => Promise<any>) => {
     setBusy(key); setMsg('');
@@ -97,7 +98,17 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
           </span>
         )}
         <span className="ml-auto text-xs text-slate-500">requested {day(c.createdAt)} · {owner}</span>
+        <button type="button" onClick={() => setMin((v) => !v)} title={min ? 'Show' : 'Minimize'} className="flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-0.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+          {min ? <><ChevronDown className="h-3.5 w-3.5" /> Show</> : <><ChevronUp className="h-3.5 w-3.5" /> Minimize</>}
+        </button>
       </div>
+      {min ? (
+        <p className="mt-1 text-xs text-slate-500">
+          {rupees(c.dailyBudget)}/day × {c.days} days ({day(c.startDate)} – {day(c.endDate)}) · {c.leadCount} leads in HomeFeet · spend {rupees(c.platforms.reduce((t, p) => t + (c[p].spend || 0), 0))}
+          {c.statusNote ? ' · ⚠ see note (Show)' : ''}
+        </p>
+      ) : (
+      <>
       <p className="mt-1 text-xs text-slate-600">
         {rupees(c.dailyBudget)}/day × {c.days} days ({day(c.startDate)} – {day(c.endDate)}) · {c.radiusKm} km ·
         {' '}paid {rupees(c.pricing.total)} ({c.payment.status || 'not paid'}{c.payment.paymentId === 'offline' ? ', offline' : ''}) · {c.leadCount} leads in HomeFeet
@@ -278,6 +289,8 @@ Reason (for the record):`,
         </div>
       )}
       {msg && <p className="mt-2 text-xs font-semibold text-slate-800"><LinkText text={msg} /></p>}
+      </>
+      )}
     </div>
   );
 };
