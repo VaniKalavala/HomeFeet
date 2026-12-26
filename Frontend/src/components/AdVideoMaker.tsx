@@ -1450,7 +1450,10 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       try {
         if (f.type.startsWith('image/')) {
           const img = new Image(); img.src = url; await img.decode();
-          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10, move: allMove === 'mixed' ? 'auto' : allMove, ...(/ - (Floor|Site|Master) plan · /i.test(f.name) ? { fit: 'whole' as const } : {}) });
+          // floor / site / unit plans (uploaded or picked from the project library) show the whole picture, never cropped
+          const mediaLabel = f.name.replace(/\.[^.]+$/, '').split(' - ').slice(1).join(' - ');
+          const isPlan = /\bplan\b/i.test(mediaLabel);
+          added.push({ id: uid(), kind: 'image', name: f.name, url, el: img, duration: 3, maxDuration: 10, move: allMove === 'mixed' ? 'auto' : allMove, ...(isPlan ? { fit: 'whole' as const } : {}) });
         } else if (f.type.startsWith('video/')) {
           const v = document.createElement('video');
           v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
