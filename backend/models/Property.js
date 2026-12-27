@@ -424,7 +424,15 @@ const propertySchema = new mongoose.Schema({
   marketingSheetTabs: {
     type: [{ _id: false, gid: String, name: String, leadCount: Number, skipped: String }],
     default: []
-  }
+  },
+  // Automated lead delivery: HomeFeet's own Google Sheet for this project's
+  // ad leads (one spreadsheet, a tab per month). Created in the connected
+  // Google account (lib/leadsSheetExport.js) the first time a lead arrives.
+  leadsExportSheetId: { type: String, default: '' },
+  leadsExportSheetUrl: { type: String, default: '' },
+  leadsExportLastAt: { type: Date, default: null },
+  leadsExportStatus: { type: String, default: '' },
+  leadsExportMessage: { type: String, default: '' }
 }, {
   timestamps: true 
 });

@@ -1,6 +1,8 @@
 // Leads arriving straight from ads (Meta Lead Ads webhook, Google lead form
 // webhook) become Marketing Leads of the campaign's project within seconds,
-// and get the WhatsApp welcome right away. No Google Sheet involved.
+// and get the WhatsApp welcome right away. They are also mirrored into the
+// project's own Google Sheet when a Google account is connected (best-effort,
+// lib/leadsSheetExport.js) - the Marketing Lead is the source of truth.
 const AdCampaign = require('../models/AdCampaign');
 const AdConnection = require('../models/AdConnection');
 const MarketingLead = require('../models/MarketingLead');
@@ -55,6 +57,10 @@ const saveAdLead = async (campaign, { rowKey, leadAt, name, phone, email, answer
   // And tell the builder/owner on WhatsApp.
   require('./marketingLeadWhatsApp').alertBuilderNewLead(lead._id)
     .catch((err) => console.error('[ad lead builder alert]', err.message));
+  // Automated lead delivery: append the lead to the project's Google Sheet
+  // (one spreadsheet per project, a tab per month). Best-effort, never blocks.
+  require('./leadsSheetExport').exportLead(lead, campaign.propertyId)
+    .catch((err) => console.error('[ad lead sheet export]', err.message));
   return lead;
 };
 

@@ -63,6 +63,10 @@ interface Property {
   marketingSheetWriteBackStatus?: string;
   marketingSheetWriteBackMessage?: string;
   marketingSheetGoogleEmail?: string;
+  leadsExportSheetUrl?: string;
+  leadsExportStatus?: string;
+  leadsExportMessage?: string;
+  leadsExportLastAt?: string | null;
 }
 
 // Google Sheet write-back config (the script to copy, the server service
@@ -213,6 +217,23 @@ const SheetWriteBack: React.FC<{ property: Property; config: WriteBackConfig; bu
             <RefreshCw className={`h-3.5 w-3.5 ${busy === 'writeback' ? 'animate-spin' : ''}`} />
             {busy === 'writeback' ? 'Writing to sheet...' : 'Write all to sheet'}
           </button>
+        )}
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-bold text-slate-700">Automated lead delivery:</span>
+        {property.leadsExportSheetUrl ? (
+          <>
+            <a href={property.leadsExportSheetUrl} target="_blank" rel="noreferrer" className={link}>Open leads sheet ↗</a>
+            <span className="text-slate-500">One tab per month, in {own || def || 'the connected account'}.</span>
+            {property.leadsExportStatus && property.leadsExportStatus !== 'ok' && (
+              <span title={property.leadsExportMessage} className="font-semibold text-amber-700">{property.leadsExportMessage}</span>
+            )}
+          </>
+        ) : own || def ? (
+          <span className="text-slate-500">A Google Sheet (project name, a tab per month) is created automatically when the first ad lead arrives.</span>
+        ) : (
+          <span className="text-slate-500">Connect a Google account below to auto-deliver ad leads to a Google Sheet.</span>
         )}
       </div>
 
