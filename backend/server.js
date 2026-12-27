@@ -270,9 +270,12 @@ app.get('/share/property/:id', async (req, res) => {
     const frontendOrigin = (process.env.FRONTEND_ORIGIN || 'https://www.homefeet.in').replace(/\/$/, '');
     const propertyUrl = `${frontendOrigin}/property/${property._id}`;
     // Uploaded photos: the small preview copy (WhatsApp drops large images).
-    const mainImage = property.imageUrl || property.plotDiagramUrl;
-    const fileMatch = /^\/api\/files\/([a-f0-9]{24})$/i.exec(String(mainImage || ''));
-    if (fileMatch) require('./lib/sharePreview').warmPreview(mainImage); // ready before WhatsApp asks for it
+    // Fall back across every image field so a share is never image-less.
+    const unitImg = (property.floorPlanUnits || []).map((u) => u.imageUrl || (u.imageUrls || [])[0]).find(Boolean);
+    const mainImage = property.imageUrl || (property.images || []).find(Boolean) || property.plotDiagramUrl || unitImg || property.floorPlanUrl || '';
+    // Accept a file id whether the image is stored as a relative path (/api/files/<id>) or a full URL.
+    const fileMatch = /\/api\/files\/([a-f0-9]{24})/i.exec(String(mainImage || ''));
+    if (fileMatch) require('./lib/sharePreview').warmPreview(`/api/files/${fileMatch[1]}`); // ready before WhatsApp asks for it
     const imageUrl = fileMatch ? `${apiOrigin}/api/files/${fileMatch[1]}/preview` : absoluteUrl(apiOrigin, mainImage, frontendOrigin);
     const type = cleanType(property.developmentType);
     const location = require('./lib/placeName').placeName(property.locality, property.city, property.state);
