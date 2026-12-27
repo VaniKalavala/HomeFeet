@@ -28,7 +28,7 @@ const readState = (state, platform) => {
 const connectUrl = (userId, platform) => {
   if (platform === 'meta') {
     if (!env('META_APP_ID') || !env('META_APP_SECRET')) throw httpError('Facebook sign-in is not set up on the server (META_APP_ID, META_APP_SECRET).', 503);
-    const u = new URL(`https://www.facebook.com/${env('META_GRAPH_VERSION', 'v20.0')}/dialog/oauth`);
+    const u = new URL(`https://www.facebook.com/${env('META_GRAPH_VERSION', 'v27.0')}/dialog/oauth`);
     u.searchParams.set('client_id', env('META_APP_ID'));
     u.searchParams.set('redirect_uri', callbackUrl('meta'));
     u.searchParams.set('state', makeState(userId, 'meta'));

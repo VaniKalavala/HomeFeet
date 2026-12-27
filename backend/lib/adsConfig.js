@@ -82,7 +82,7 @@ const readiness = () => {
   };
 };
 
-const META_API = () => `https://graph.facebook.com/${env('META_GRAPH_VERSION', 'v20.0')}`;
+const META_API = () => `https://graph.facebook.com/${env('META_GRAPH_VERSION', 'v27.0')}`;
 const GOOGLE_ADS_API = () => `https://googleads.googleapis.com/${env('GOOGLE_ADS_API_VERSION', 'v25')}`;
 
 module.exports = {

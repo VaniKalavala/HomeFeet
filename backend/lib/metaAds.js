@@ -104,7 +104,7 @@ const leadFormQuestions = (property, campaign = {}) => {
 const createLeadForm = async (pageId, token, campaign, property) => {
   const pToken = await pageToken(pageId, token);
   const project = campaign.projectName || property.projectName || 'this project';
-  const form = await call('POST', `${pageId}/leadgen_forms`, {
+  const params = {
     // Form names must be unique per Page; a retried launch gets a new one.
     name: `HomeFeet - ${campaign.projectName} - ${String(campaign._id).slice(-6)} - ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
     // Headline above the contact fields (replaces Meta's generic default text).
@@ -124,8 +124,28 @@ const createLeadForm = async (pageId, token, campaign, property) => {
       website_url: campaign.landingUrl || SITE()
     },
     follow_up_action_url: campaign.landingUrl || SITE(),
+    // "Higher intent": adds a review step so people confirm their details - fewer
+    // junk leads than the default "More volume" form.
+    is_optimized_for_quality: true,
+    // Require leads to verify their phone with a one-time passcode (Graph v27+;
+    // needs a PHONE question, which leadFormQuestions always adds). Dropped
+    // automatically below if this account/version rejects it.
+    phone_otp_verification_type: 'OTP_REQUIRED',
     locale: 'en_US'
-  }, pToken);
+  };
+  let form;
+  try {
+    form = await call('POST', `${pageId}/leadgen_forms`, params, pToken);
+  } catch (err) {
+    // Phone verification isn't available on every account / Graph version - keep
+    // the form (and Higher intent); just drop the OTP requirement.
+    if (/otp|verif|sms/i.test(err.message)) {
+      delete params.phone_otp_verification_type;
+      form = await call('POST', `${pageId}/leadgen_forms`, params, pToken);
+    } else {
+      throw err;
+    }
+  }
   return form.id;
 };
 
@@ -331,7 +351,8 @@ const launchOnMetaClean = async (creds, campaign, property, budgetShare) => {
 // both opening the instant form.
 async function createCreative(creds, campaign, formId, imageHash, name) {
   const { token, adAccountId, pageId, instagramId } = creds;
-  const cta = { type: 'SIGN_UP', value: { lead_gen_form_id: formId, link: campaign.landingUrl || SITE() } };
+  // "Learn more" button (admin-chosen) - still opens the lead form.
+  const cta = { type: 'LEARN_MORE', value: { lead_gen_form_id: formId, link: campaign.landingUrl || SITE() } };
   let story;
   let videoId = '';
   if (campaign.mediaType === 'video' && campaign.videoUrl) {
@@ -351,7 +372,7 @@ async function createCreative(creds, campaign, formId, imageHash, name) {
       message: campaign.primaryText,
       name: campaign.headline,
       description: campaign.description,
-      call_to_action: { type: 'SIGN_UP', value: { lead_gen_form_id: formId } }
+      call_to_action: { type: 'LEARN_MORE', value: { lead_gen_form_id: formId } }
     } };
   }
   const id = (await call('POST', `act_${adAccountId}/adcreatives`, {
