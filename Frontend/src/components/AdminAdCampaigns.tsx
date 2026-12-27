@@ -64,7 +64,7 @@ const SETUP_ROWS: [string, string][] = [
 // targeting; Google Search gets the same interests as observation (keywords still
 // drive delivery). Locked once the ad is launched. Ignored under Meta's HOUSING category.
 type Interest = { id: string; name: string };
-const CURATED_PREVIEW = 'Real estate, Property, First-time buyer, Property investing, Investment, Mortgage, Interior design, Luxury goods…';
+const CURATED_PREVIEW = 'property & construction interests (House, Apartment, Property development/investing, Real property…), business/investment interests, small-business-owner behaviour, job titles (Builder, Contractors, Doctors/Surgeons, Dentists, CEOs/Founders/Directors, IT managers…), employers (Real Estate Developer, Dentist), dental fields of study, and industries (Construction, Healthcare, IT, Legal, Finance…)';
 const TargetingControl: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onChanged }) => {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'off' | 'curated' | 'custom'>(c.detailedTargeting?.mode || 'off');

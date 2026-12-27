@@ -158,28 +158,84 @@ const geoTargets = async (campaign, property, housing, token) => {
   return { countries: ['IN'] };
 };
 
-// HomeFeet's built-in real-estate interest set (the "curated" preset, broad: any
-// of these = a match). Resolved to live Meta interest ids by name at launch, so
-// no ids are hard-coded (they change). Top-level flexible_spec is capped at 25.
-const CURATED_INTERESTS = [
-  'Real estate', 'Real property', 'Property management', 'Apartment',
-  'Affordable housing', 'First-time buyer', 'Property investing',
-  'Investment', 'Mortgage loans', 'Interior design', 'Luxury goods'
-];
-const interestCache = new Map(); // interest name -> { id, name } | null
-const searchInterest = async (name, token) => {
-  if (interestCache.has(name)) return interestCache.get(name);
-  let val = null;
-  try {
-    const data = await call('GET', 'search', { type: 'adinterest', q: name, limit: 1 }, token);
-    const hit = (data.data || [])[0];
-    if (hit && hit.id) val = { id: String(hit.id), name: hit.name || name };
-  } catch { /* leave null; targeting stays broad for this one */ }
-  interestCache.set(name, val);
-  return val;
+// HomeFeet's built-in targeting set (the "curated" preset, broad: any of these =
+// a match). Interests, behaviours, job titles (work_positions), employers
+// (work_employers), fields of study (education_majors) and industries. Resolved
+// to live Meta ids by name at launch, so no ids are hard-coded (they change).
+// Each entry: [flexible_spec field, Meta /search type, optional search class].
+const CURATED = {
+  interests: [
+    'House', 'Commercial property', 'Apartment', 'Lead generation', 'Property development',
+    'Construction', 'Business', 'Property investing', 'Home construction', 'Property',
+    'Property listings and web portals', 'Property developers', 'Investment',
+    'Small and medium enterprises', 'Entrepreneurship', 'Investor', 'IT Manager',
+    'Real property', 'Home business', 'Start-up company', 'Sole proprietorship', 'Sales'
+  ],
+  behaviors: ['Small business owners'],
+  work_positions: [
+    'Commercial Property Manager', 'Building Construction Contractor', 'Builder',
+    'Building Contractor', 'Construction Project Manager', 'Portfolio manager', 'Doctor',
+    'Orthopaedic Doctor', 'Orthopedic Surgeon', 'Plastic Surgeon', 'Cardiothoracic Surgeon',
+    'Medical Doctor (MD)', 'Doctor (Dr)', 'Politician', 'Medical Doctor MD/Medical Director',
+    'Pediatric Cardiologist', 'Cardiology', 'Dermatologist', 'Neurosurgery', 'Dentist',
+    'Pediatrics', 'Dentist/Orthodontist', 'Revenue Officer', 'Consultant',
+    'Information Technology Manager (IT Manager)', 'Business Owner', 'Head of IT Department',
+    'Owner and CEO', 'Owner/Manager/CEO', 'Founder', 'Director', 'CEO', 'Owner/Managing Director',
+    'Director general', 'Dental Surgery Doctor (DDS)', 'Owner and Founder', 'Managing Director'
+  ],
+  work_employers: ['Real Estate Developer', 'Dentist'],
+  education_majors: [
+    'Dentistry', 'Dentist', 'Cosmetic dentistry', 'Doctor of dental surgery (DDS)',
+    'Doctor of Dental Surgery.', 'Dentistry/Medicine', 'Bachelor of Dental Surgery (BDS)',
+    'BDS Dentistry', 'Bachelor of dental surgery', 'B.D.S (bachelor of dental surgery)',
+    'DDS', 'B.D.S in Dentistry'
+  ],
+  industries: [
+    'Business and finance', 'Architecture and engineering', 'Construction and extraction',
+    'IT and technical services', 'Sales', 'Healthcare and medical services', 'Legal service'
+  ]
 };
-// The ad set's detailed (interest) targeting, or null for broad. Never applied
-// under the HOUSING special ad category (Meta forbids interest targeting there).
+// The Meta /search type (and class, where the generic adTargetingCategory is used)
+// for each flexible_spec field above.
+const SEARCH_TYPE = {
+  interests: { type: 'adinterest' },
+  behaviors: { type: 'adTargetingCategory', cls: 'behaviors' },
+  work_positions: { type: 'adworkposition' },
+  work_employers: { type: 'adworkemployer' },
+  education_majors: { type: 'adeducationmajor' },
+  industries: { type: 'adTargetingCategory', cls: 'industries' }
+};
+const targetCache = new Map(); // `${type}:${cls}:${name}` -> { id, name } | null
+// Resolve one targeting term to a live Meta id for the given field. A term Meta
+// can't match is skipped (null); a transient error is not cached, so it retries
+// on the next launch rather than being dropped for the life of the process.
+const searchTargeting = async (field, name, token) => {
+  const { type, cls } = SEARCH_TYPE[field];
+  const key = `${type}:${cls || ''}:${name}`;
+  if (targetCache.has(key)) return targetCache.get(key);
+  try {
+    const params = { type, q: name, limit: 1 };
+    if (cls) params.class = cls;
+    const data = await call('GET', 'search', params, token);
+    const hit = (data.data || [])[0];
+    const val = hit && hit.id ? { id: String(hit.id), name: hit.name || name } : null;
+    targetCache.set(key, val); // cache a found or genuinely-not-found term
+    return val;
+  } catch {
+    return null; // transient (rate limit / network): leave uncached to retry later
+  }
+};
+// Resolve a list with limited concurrency so a big curated set doesn't fire dozens
+// of Meta search calls at once (which can rate-limit).
+const resolveField = async (field, names, token) => {
+  const out = [];
+  for (let i = 0; i < names.length; i += 6) {
+    out.push(...await Promise.all(names.slice(i, i + 6).map((n) => searchTargeting(field, n, token))));
+  }
+  return out.filter(Boolean);
+};
+// The ad set's detailed targeting, or null for broad. Never applied under the
+// HOUSING special ad category (Meta forbids interest/demographic targeting there).
 const interestSpec = async (campaign, housing, token) => {
   if (housing) return null;
   const dt = campaign.detailedTargeting || {};
@@ -188,8 +244,13 @@ const interestSpec = async (campaign, housing, token) => {
     return ints.length ? [{ interests: ints }] : null;
   }
   if (dt.mode === 'curated') {
-    const resolved = (await Promise.all(CURATED_INTERESTS.map((n) => searchInterest(n, token)))).filter(Boolean);
-    return resolved.length ? [{ interests: resolved }] : null;
+    // One flexible_spec group: every field inside it is OR'd (any match = a match).
+    const group = {};
+    for (const field of Object.keys(CURATED)) {
+      const resolved = await resolveField(field, CURATED[field], token);
+      if (resolved.length) group[field] = resolved;
+    }
+    return Object.keys(group).length ? [group] : null;
   }
   return null;
 };
