@@ -1044,6 +1044,23 @@ const Dashboard: React.FC = () => {
     ...(showAiPlan ? [['aiPlan', '🤖 AI Calling Plan']] : [])] as [typeof activeTab, string][]);
   const inPlans = !isTeamMember && ['subscription', 'socialMedia', 'aiPlan'].includes(activeTab);
 
+  // Ad Campaigns, AD Video Maker, Team and AI Calling tabs stay visible to everyone, but their
+  // contents unlock only once the owner/builder has a property approved (gone live after review).
+  // Admins and agents (team members, who work under an already-approved builder) are never gated.
+  const hasApprovedProperty = properties.some((p) => p?.status === 'approved');
+  const growthUnlocked = isAdmin || isTeamMember || hasApprovedProperty;
+  const lockedNotice = (title: string, blurb: string) => (
+    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+      <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-amber-50 text-amber-600"><Lock className="h-7 w-7" /></div>
+      <h1 className="text-2xl font-black text-slate-950">{title}</h1>
+      <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">{blurb}</p>
+      <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">It unlocks automatically once you post a property and our team approves it.</p>
+      <button type="button" onClick={() => navigate('/post-property')} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0AA6A6] px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-700">
+        Post a property
+      </button>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-8 pt-3">
@@ -1748,8 +1765,10 @@ const Dashboard: React.FC = () => {
           )}
 
           {activeTab === 'campaignReport' && isAdmin && <AdminCampaignReport />}
-          {activeTab === 'adVideo' && accountType !== 'buyer' && <AdVideoMaker isAdmin={isAdmin} />}
-          {activeTab === 'adCampaigns' && accountType !== 'buyer' && (
+          {activeTab === 'adVideo' && accountType !== 'buyer' && (growthUnlocked
+            ? <AdVideoMaker isAdmin={isAdmin} />
+            : lockedNotice('AD Video Maker', 'Make an ad video for your project from your photos and clips.'))}
+          {activeTab === 'adCampaigns' && accountType !== 'buyer' && (growthUnlocked ? (
             <div>
               <h1 className="text-2xl font-black text-slate-950">Ad Campaigns</h1>
               <p className="mb-4 mt-1 text-sm text-slate-600">
@@ -1757,7 +1776,7 @@ const Dashboard: React.FC = () => {
               </p>
               <AdCampaignsPanel refreshKey={adCampaignsKey} onOpenLeads={(id) => openMarketingLeads(id)} />
             </div>
-          )}
+          ) : lockedNotice('Ad Campaigns', 'Run lead ads for your projects on Facebook, Instagram and Google.'))}
 
           {promotePropertyId && (
             <PromoteProjectModal
@@ -1792,11 +1811,13 @@ const Dashboard: React.FC = () => {
             />
           )}
 
-          {activeTab === 'team' && (accountType === 'builder' || workspace?.seesAll) && (
-            <TeamPanel onChanged={fetchMarketingLeads} />
-          )}
+          {activeTab === 'team' && (accountType === 'builder' || workspace?.seesAll) && (growthUnlocked
+            ? <TeamPanel onChanged={fetchMarketingLeads} />
+            : lockedNotice('Team', 'Add agents and teammates, and share leads with them.'))}
 
-          {activeTab === 'aiCalling' && (['builder', 'owner'].includes(accountType) || workspace?.seesAll || aiCalling?.enabled || aiCalling?.hasCalls) && <AiCallingPanel />}
+          {activeTab === 'aiCalling' && (['builder', 'owner'].includes(accountType) || workspace?.seesAll || aiCalling?.enabled || aiCalling?.hasCalls) && (growthUnlocked
+            ? <AiCallingPanel />
+            : lockedNotice('AI Calling', 'An AI voice agent calls every new lead within minutes, in their language.'))}
 
           {activeTab === 'aiPlan' && showAiPlan && <AiCallingPlan onOpenCalls={() => { setActiveTab('aiCalling'); navigate('/dashboard'); }} />}
 
