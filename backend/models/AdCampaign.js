@@ -37,6 +37,17 @@ const adCampaignSchema = new mongoose.Schema({
   startDate: { type: Date, default: null },
   endDate: { type: Date, default: null },
   radiusKm: { type: Number, default: 15 },
+  // Admin-chosen detailed (interest) targeting. 'off' = broad (geo + age only),
+  // 'curated' = HomeFeet's built-in real-estate interest set, 'custom' = the
+  // interests picked below. Not applied under the Meta HOUSING special ad category.
+  detailedTargeting: {
+    _id: false,
+    mode: { type: String, enum: ['off', 'curated', 'custom'], default: 'off' },
+    interests: {
+      type: [{ _id: false, id: { type: String, default: '' }, name: { type: String, default: '' } }],
+      default: []
+    }
+  },
   location: {
     _id: false,
     lat: { type: Number, default: null },

@@ -140,8 +140,35 @@ const launchOnGoogle = async (creds, campaign, property, budgetShare) => {
     formId: find('assetResult').split('/').pop(),
     extra: { customerId: cid }
   };
+  await addObservationAudiences(creds, ids.adSetId, campaign); // best-effort, never throws
   await setGoogleStatus(creds, ids.campaignId, true);
   return ids;
+};
+
+// Curated real-estate audiences for Google (names resolved to ids at launch).
+const CURATED_GOOGLE_INTERESTS = ['Real Estate', 'Residential Properties', 'Home Financing', 'Property Investment', 'Home Improvement'];
+// Best-effort: attach interest audiences to the Search ad group as OBSERVATION
+// (reporting/segmentation only - on Search, keywords drive delivery). Never throws,
+// so a targeting problem can never stop a campaign from launching.
+const addObservationAudiences = async (creds, adGroupId, campaign) => {
+  try {
+    const dt = campaign.detailedTargeting || {};
+    if (!dt.mode || dt.mode === 'off' || !adGroupId) return;
+    const names = (dt.mode === 'custom' ? (dt.interests || []).map((i) => i.name) : CURATED_GOOGLE_INTERESTS).filter(Boolean);
+    if (!names.length) return;
+    const likes = names.slice(0, 8).map((n) => `user_interest.name LIKE '%${String(n).replace(/[%'\\]/g, '')}%'`).join(' OR ');
+    const data = await gads(creds, 'googleAds:search', { query: `SELECT user_interest.user_interest_id, user_interest.name FROM user_interest WHERE (${likes}) LIMIT 20` });
+    const ids = [...new Set((data.results || []).map((r) => r.userInterest?.userInterestId).filter(Boolean))].slice(0, 10);
+    if (!ids.length) return;
+    const ag = `customers/${creds.customerId}/adGroups/${adGroupId}`;
+    await gads(creds, 'googleAds:mutate', { mutateOperations: [
+      // target_all: true keeps audiences as OBSERVATION (does not restrict delivery).
+      { adGroupOperation: { update: { resourceName: ag, targetingSetting: { targetRestrictions: [{ targetingDimension: 'AUDIENCE', targetAll: true }] } }, updateMask: 'targeting_setting.target_restrictions' } },
+      ...ids.map((id) => ({ adGroupCriterionOperation: { create: { adGroup: ag, status: 'ENABLED', userInterest: { userInterestCategory: `userInterests/${id}` } } } }))
+    ] });
+  } catch (err) {
+    console.error('[google] observation audiences skipped:', err.message);
+  }
 };
 
 const setGoogleStatus = (creds, campaignId, active) => gads(creds, 'googleAds:mutate', {

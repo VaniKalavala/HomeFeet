@@ -21,6 +21,16 @@ const httpError = (message, status = 400) => Object.assign(new Error(message), {
 // Only https links (uploads are served from HomeFeet's /api/files).
 const mediaUrl = (v) => (/^https:\/\/\S+$/i.test(String(v || '').trim()) ? String(v).trim() : '');
 
+// Validate admin-chosen detailed (interest) targeting. 'custom' keeps the picked
+// interests; 'curated'/'off' carry no interest list (curated is resolved at launch).
+const cleanTargeting = (dt) => {
+  const mode = dt && ['off', 'curated', 'custom'].includes(dt.mode) ? dt.mode : 'off';
+  const interests = mode === 'custom' && Array.isArray(dt.interests)
+    ? dt.interests.filter((i) => i && i.id).slice(0, 25).map((i) => ({ id: String(i.id).slice(0, 40), name: String(i.name || '').slice(0, 100) }))
+    : [];
+  return { mode, interests };
+};
+
 // ---------- Prefill the ad from the listing ----------
 const { locationOf } = require('./geo');
 
@@ -142,6 +152,7 @@ const createCampaign = async ({ userId, propertyId, input }) => {
     startDate,
     endDate: new Date(startDate.getTime() + days * 86400000),
     radiusKm: Math.min(80, Math.max(2, Number(input.radiusKm) || 15)),
+    detailedTargeting: cleanTargeting(input.detailedTargeting),
     location: draft.location,
     headline: String(input.headline || draft.headline).slice(0, 80),
     primaryText: String(input.primaryText || draft.primaryText).slice(0, 600),
@@ -563,6 +574,15 @@ const editCampaign = async (campaign, input = {}) => {
       if (launched) throw httpError('The area cannot change after the ad has started.');
       campaign.radiusKm = r;
       changed.push('area');
+    }
+  }
+  if (has('detailedTargeting')) {
+    const t = cleanTargeting(input.detailedTargeting);
+    const cur = campaign.detailedTargeting || { mode: 'off', interests: [] };
+    if (JSON.stringify(t) !== JSON.stringify({ mode: cur.mode, interests: (cur.interests || []).map((i) => ({ id: i.id, name: i.name })) })) {
+      if (launched) throw httpError('Targeting cannot change after the ad has started. Pause it, or start a new campaign.');
+      campaign.detailedTargeting = t;
+      changed.push('targeting');
     }
   }
 

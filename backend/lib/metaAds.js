@@ -158,6 +158,42 @@ const geoTargets = async (campaign, property, housing, token) => {
   return { countries: ['IN'] };
 };
 
+// HomeFeet's built-in real-estate interest set (the "curated" preset, broad: any
+// of these = a match). Resolved to live Meta interest ids by name at launch, so
+// no ids are hard-coded (they change). Top-level flexible_spec is capped at 25.
+const CURATED_INTERESTS = [
+  'Real estate', 'Real property', 'Property management', 'Apartment',
+  'Affordable housing', 'First-time buyer', 'Property investing',
+  'Investment', 'Mortgage loans', 'Interior design', 'Luxury goods'
+];
+const interestCache = new Map(); // interest name -> { id, name } | null
+const searchInterest = async (name, token) => {
+  if (interestCache.has(name)) return interestCache.get(name);
+  let val = null;
+  try {
+    const data = await call('GET', 'search', { type: 'adinterest', q: name, limit: 1 }, token);
+    const hit = (data.data || [])[0];
+    if (hit && hit.id) val = { id: String(hit.id), name: hit.name || name };
+  } catch { /* leave null; targeting stays broad for this one */ }
+  interestCache.set(name, val);
+  return val;
+};
+// The ad set's detailed (interest) targeting, or null for broad. Never applied
+// under the HOUSING special ad category (Meta forbids interest targeting there).
+const interestSpec = async (campaign, housing, token) => {
+  if (housing) return null;
+  const dt = campaign.detailedTargeting || {};
+  if (dt.mode === 'custom') {
+    const ints = (dt.interests || []).filter((i) => i && i.id).slice(0, 25).map((i) => ({ id: String(i.id), name: String(i.name || '') }));
+    return ints.length ? [{ interests: ints }] : null;
+  }
+  if (dt.mode === 'curated') {
+    const resolved = (await Promise.all(CURATED_INTERESTS.map((n) => searchInterest(n, token)))).filter(Boolean);
+    return resolved.length ? [{ interests: resolved }] : null;
+  }
+  return null;
+};
+
 // Create and start the whole campaign. budgetShare: INR per day for Meta.
 const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) => {
   const { token, adAccountId, pageId } = creds;
@@ -193,6 +229,7 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
 
   const start = campaign.startDate ? new Date(campaign.startDate) : new Date();
   const end = campaign.endDate ? new Date(campaign.endDate) : new Date(start.getTime() + campaign.days * 86400000);
+  const flex = await interestSpec(campaign, housing, token); // interest targeting (null = broad; never under HOUSING)
   ids.adSetId = (await call('POST', `${act}/adsets`, {
     name,
     campaign_id: ids.campaignId,
@@ -202,7 +239,7 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
     bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
     destination_type: 'ON_AD',
     promoted_object: { page_id: pageId },
-    targeting: { geo_locations: geo, age_min: housing ? 18 : 23, publisher_platforms: ['facebook', 'instagram'] },
+    targeting: { geo_locations: geo, age_min: housing ? 18 : 23, ...(flex ? { flexible_spec: flex } : {}), publisher_platforms: ['facebook', 'instagram'] },
     start_time: start.toISOString(),
     end_time: end.toISOString(),
     status: 'PAUSED'

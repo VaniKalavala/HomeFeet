@@ -1392,6 +1392,21 @@ router.get('/ad-campaigns/meta-check', isAdmin, async (_req, res) => {
   }
 });
 
+// Search Meta's detailed-targeting interests (for the admin's custom targeting picker).
+router.get('/ad-campaigns/meta-interests', isAdmin, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ interests: [] });
+    const { metaManaged } = require('../lib/adsConfig');
+    const { token } = metaManaged();
+    if (!token) return res.status(503).json({ error: 'Meta is not connected (no ads access token).' });
+    const data = await require('../lib/metaAds').call('GET', 'search', { type: 'adinterest', q, limit: 25 }, token);
+    res.json({ interests: (data.data || []).map((i) => ({ id: String(i.id), name: i.name, topic: i.topic || '', audience: i.audience_size_lower_bound || i.audience_size || 0 })) });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Interest search failed' });
+  }
+});
+
 router.get('/ad-campaigns', isAdmin, async (req, res) => {
   try {
     const q = req.query.status && req.query.status !== 'all' ? { status: String(req.query.status) } : {};

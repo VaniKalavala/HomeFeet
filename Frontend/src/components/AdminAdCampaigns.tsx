@@ -13,6 +13,7 @@ type PlatformResult = { campaignId?: string; formId?: string; adId?: string; sta
 type Campaign = {
   _id: string; projectName: string; propertyId: string; ownerUserId: string; platforms: ('meta' | 'google')[]; mode: string;
   dailyBudget: number; days: number; startDate?: string; endDate?: string; radiusKm: number;
+  detailedTargeting?: { mode: 'off' | 'curated' | 'custom'; interests: { id: string; name: string }[] };
   headline: string; primaryText: string; description: string; imageUrl: string; offer?: string; mediaType?: string; videoUrl?: string;
   pricing: { adBudget: number; serviceFee: number; gst: number; total: number };
   payment: { status: string; paymentId?: string };
@@ -58,6 +59,97 @@ const SETUP_ROWS: [string, string][] = [
   ['metaConnect', 'Phase 3 · Builders connect Facebook'],
   ['googleConnect', 'Phase 3 · Builders connect Google Ads']
 ];
+
+// Admin-only detailed (interest) targeting for a campaign. Meta gets true interest
+// targeting; Google Search gets the same interests as observation (keywords still
+// drive delivery). Locked once the ad is launched. Ignored under Meta's HOUSING category.
+type Interest = { id: string; name: string };
+const CURATED_PREVIEW = 'Real estate, Property, First-time buyer, Property investing, Investment, Mortgage, Interior design, Luxury goods…';
+const TargetingControl: React.FC<{ c: Campaign; onChanged: () => void }> = ({ c, onChanged }) => {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'off' | 'curated' | 'custom'>(c.detailedTargeting?.mode || 'off');
+  const [interests, setInterests] = useState<Interest[]>(c.detailedTargeting?.interests || []);
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<(Interest & { audience?: number })[]>([]);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const locked = Boolean(c.launchMethod) || c.platforms.some((p) => c[p]?.campaignId) || !['awaiting_payment', 'in_review'].includes(c.status);
+  const search = async () => {
+    if (q.trim().length < 2) return;
+    setBusy('search'); setMsg('');
+    try {
+      const d = await call(`/meta-interests?q=${encodeURIComponent(q.trim())}`);
+      setHits(d.interests || []);
+    } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
+  };
+  const add = (i: Interest) => { if (!interests.some((x) => x.id === i.id)) setInterests((l) => [...l, { id: i.id, name: i.name }]); };
+  const remove = (id: string) => setInterests((l) => l.filter((x) => x.id !== id));
+  const save = async () => {
+    setBusy('save'); setMsg('');
+    try {
+      await call(`/${c._id}/edit`, 'POST', { detailedTargeting: { mode, interests: mode === 'custom' ? interests : [] } });
+      setMsg('Saved.'); onChanged();
+    } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
+  };
+  const current = c.detailedTargeting?.mode || 'off';
+  const summary = current === 'off' ? 'Broad (location + age only)' : current === 'curated' ? 'Curated real-estate interests' : `${(c.detailedTargeting?.interests || []).length} custom interest(s)`;
+  const pill = (m: 'off' | 'curated' | 'custom', label: string) => (
+    <button type="button" disabled={locked} onClick={() => setMode(m)} className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === m ? 'bg-indigo-600 text-white' : 'border border-slate-300 text-slate-600'} disabled:opacity-50`}>{label}</button>
+  );
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-1 font-bold text-slate-700">
+        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />} Detailed targeting
+        <span className="ml-1 font-normal text-slate-500">· {summary}{locked ? ' · locked (launched)' : ''}</span>
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {pill('off', 'Off (broad)')}
+            {pill('curated', 'Curated real-estate')}
+            {pill('custom', 'Custom interests')}
+          </div>
+          {mode === 'curated' && <p className="text-slate-500">Targets people interested in: {CURATED_PREVIEW}</p>}
+          {mode === 'custom' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {interests.map((i) => (
+                  <span key={i.id} className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 font-semibold text-indigo-800">
+                    {i.name}{!locked && <button type="button" onClick={() => remove(i.id)} className="text-indigo-500 hover:text-indigo-900">×</button>}
+                  </span>
+                ))}
+                {!interests.length && <span className="text-slate-400">No interests added yet.</span>}
+              </div>
+              {!locked && (
+                <>
+                  <div className="flex gap-1.5">
+                    <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } }} placeholder="Search interests (e.g. Real estate)" className="flex-1 rounded border border-slate-300 px-2 py-1" />
+                    <button type="button" disabled={busy === 'search'} onClick={search} className="rounded bg-slate-700 px-3 py-1 font-semibold text-white disabled:opacity-50">{busy === 'search' ? '…' : 'Search'}</button>
+                  </div>
+                  {hits.length > 0 && (
+                    <div className="max-h-40 overflow-auto rounded border border-slate-200 bg-white">
+                      {hits.map((h) => (
+                        <button type="button" key={h.id} onClick={() => add(h)} disabled={interests.some((x) => x.id === h.id)} className="flex w-full items-center justify-between px-2 py-1 text-left hover:bg-indigo-50 disabled:opacity-40">
+                          <span>{h.name}</span>
+                          <span className="text-slate-400">{h.audience ? `${(h.audience / 1e6).toFixed(1)}M` : ''}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          <p className="text-[11px] text-slate-500">Meta uses these to narrow who sees the ad. Google (Search) adds them as observation only — keywords still drive delivery. Ignored under Meta's Housing special ad category.</p>
+          {!locked && (
+            <button type="button" disabled={Boolean(busy)} onClick={save} className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white disabled:opacity-50">{busy === 'save' ? 'Saving…' : 'Save targeting'}</button>
+          )}
+          {msg && <span className="ml-2 text-slate-600">{msg}</span>}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Record<string, number>; page?: BuilderPageRow; pages: PageActions }> = ({ c, onChanged, pricing, page, pages }) => {
   const [busy, setBusy] = useState('');
@@ -158,6 +250,8 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
           ))}
         </div>
       </div>
+
+      <TargetingControl c={c} onChanged={onChanged} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {c.status === 'awaiting_payment' && (
