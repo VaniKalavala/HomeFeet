@@ -986,7 +986,6 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
           </div>
           <LeadWhatsAppSettings property={property} busy={busy} call={call} />
           <div className="mt-2 border-t border-slate-200 pt-2"><WhatsAppConversations path={`/admin/properties/${property._id}/whatsapp-conversations`} /></div>
-          {writeBack && <SheetWriteBack property={property} config={writeBack} busy={busy} call={call} />}
           {property.marketingAutoWhatsApp && missingConfig.length > 0 && (
             <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">
               Not sending yet: WhatsApp is not set up on the server ({missingConfig.join(', ')}).
@@ -994,6 +993,10 @@ const MarketingSheetControl: React.FC<{ property: Property; onUpdated: (p: Prope
           )}
         </>
       )}
+
+      {/* Shown for every project (even before a leads sheet is linked): connecting
+          the Google account is global, and ad-lead auto-export needs no import sheet. */}
+      {writeBack && <SheetWriteBack property={property} config={writeBack} busy={busy} call={call} />}
 
       {!linked && (
         <div className="mb-3 border-b border-slate-200 pb-3">
