@@ -49,6 +49,9 @@ const cut = (s, n) => {
   return t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, '');
 };
 const ymd = (d) => new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+// Campaign start_date_time / end_date_time want "yyyy-MM-dd HH:mm:ss" in the
+// customer's time zone (Google Ads API v23+ replaced the old date-only fields).
+const ymdTime = (d, time) => `${ymd(d)} ${time}`;
 
 const adText = (campaign, property) => {
   const locality = property.locality || property.city || 'Hyderabad';
@@ -99,7 +102,7 @@ const launchOnGoogle = async (creds, campaign, property, budgetShare) => {
       resourceName: campRN, name, status: 'PAUSED', advertisingChannelType: 'SEARCH', campaignBudget: budgetRN,
       targetSpend: {},
       networkSettings: { targetGoogleSearch: true, targetSearchNetwork: true, targetContentNetwork: false, targetPartnerSearchNetwork: false },
-      startDate: ymd(start), endDate: ymd(end),
+      startDateTime: ymdTime(start, '00:00:00'), endDateTime: ymdTime(end, '23:59:59'),
       containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING'
     } } },
     loc.lat && loc.lng
@@ -181,8 +184,8 @@ const setGoogleStatus = (creds, campaignId, active) => gads(creds, 'googleAds:mu
 // Continue the same campaign to a new end date and switch it back on.
 const extendGoogleCampaign = (creds, campaignId, endDate) => gads(creds, 'googleAds:mutate', {
   mutateOperations: [{ campaignOperation: {
-    update: { resourceName: `customers/${creds.customerId}/campaigns/${campaignId}`, endDate: ymd(endDate), status: 'ENABLED' },
-    updateMask: 'endDate,status'
+    update: { resourceName: `customers/${creds.customerId}/campaigns/${campaignId}`, endDateTime: ymdTime(endDate, '23:59:59'), status: 'ENABLED' },
+    updateMask: 'end_date_time,status'
   } }]
 });
 
