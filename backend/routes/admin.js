@@ -835,6 +835,52 @@ router.delete('/ad-references/:id', isAdmin, async (req, res) => {
   }
 });
 
+// Banner & Brochure Studio: template library the admin builds (used by the
+// user-facing studio). Layout is plain JSON; background images go to GridFS.
+router.get('/creative-templates', isAdmin, async (_req, res) => {
+  try {
+    const list = await require('../models/CreativeTemplate').find({}).sort({ order: 1, createdAt: -1 }).lean();
+    res.json({ templates: list.map((t) => ({ ...t, id: String(t._id) })) });
+  } catch (e) { res.status(500).json({ error: 'Could not load templates.' }); }
+});
+router.post('/creative-templates', isAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!['banner', 'brochure'].includes(b.kind)) return res.status(400).json({ error: 'Pick banner or brochure.' });
+    if (!Array.isArray(b.pages) || !b.pages.length || b.pages.length > 12) return res.status(400).json({ error: 'A template needs 1–12 pages.' });
+    const CreativeTemplate = require('../models/CreativeTemplate');
+    const doc = {
+      kind: b.kind, name: String(b.name || 'Template').slice(0, 80), category: String(b.category || '').slice(0, 40),
+      theme: String(b.theme || 'teal').slice(0, 30), pages: b.pages, active: b.active !== false,
+      order: Number(b.order) || 0, uploadedBy: req.user?.phone || req.user?.email || ''
+    };
+    const saved = b.id ? await CreativeTemplate.findByIdAndUpdate(b.id, doc, { new: true }) : await CreativeTemplate.create(doc);
+    if (!saved) return res.status(404).json({ error: 'Template not found.' });
+    res.json({ template: { ...saved.toObject(), id: String(saved._id) } });
+  } catch (e) { console.error('creative-template save', e); res.status(500).json({ error: 'Could not save the template.' }); }
+});
+router.delete('/creative-templates/:id', isAdmin, async (req, res) => {
+  try { await require('../models/CreativeTemplate').findByIdAndDelete(req.params.id).catch(() => {}); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: 'Could not delete the template.' }); }
+});
+const tmplBgUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } }).single('file');
+router.post('/creative-templates/bg', isAdmin, (req, res) => {
+  tmplBgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The image is too large (max 12 MB).' });
+      const file = req.file;
+      if (!file || !/^image\//.test(file.mimetype)) return res.status(400).json({ error: 'Upload an image file.' });
+      const mongoose = require('mongoose');
+      const { API_ORIGIN } = require('../lib/adsConfig');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      const up = bucket.openUploadStream(file.originalname || 'template-bg', { contentType: file.mimetype });
+      up.end(file.buffer);
+      up.on('finish', () => res.json({ url: `${API_ORIGIN()}/api/files/${up.id}`, fileId: String(up.id) }));
+      up.on('error', () => res.status(500).json({ error: 'Upload failed.' }));
+    } catch (e) { console.error('template bg upload', e); res.status(500).json({ error: 'Upload failed.' }); }
+  });
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

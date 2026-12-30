@@ -1,36 +1,92 @@
-// Banner & Brochure Maker — client-side creative compositing.
-// Draws project banners (several sizes) and brochure pages onto a canvas from a
-// listing's own data, and assembles the brochure pages into a PDF. No server, no
-// AI, no external dependency (the PDF is written by hand from JPEG pages).
+// Banner & Brochure design engine — a layer-based renderer.
+// A *template* is a list of pages; each page is a background + ordered layers
+// positioned in fractions (0..1) of the page, so one layout scales to every
+// banner size and to A4. Layers bind to a project's data (name/price/…), hold
+// static text, draw the logo/photos, a unit table, a gallery grid, or a shape
+// (scrim / pill). The same engine renders live previews, drag editing, exported
+// PNGs and brochure PDF pages. No server, no AI, no external dependency.
 
-export type CreativeTheme = 'teal' | 'dark' | 'light';
+// ---------- themes ----------
+export type ThemeColors = { bg: string; accent: string; onAccent: string; text: string; sub: string; chip: string; chipText: string };
 
+export const THEMES: Record<string, ThemeColors> = {
+  teal:        { bg: '#0f172a', accent: '#0AA6A6', onAccent: '#ffffff', text: '#ffffff', sub: '#d8e3e3', chip: '#0AA6A6', chipText: '#ffffff' },
+  darkGold:    { bg: '#0b0b0f', accent: '#e2b857', onAccent: '#1a1a1a', text: '#ffffff', sub: '#d6d6da', chip: '#e2b857', chipText: '#1a1a1a' },
+  royalBlue:   { bg: '#0b1f3a', accent: '#2f6df6', onAccent: '#ffffff', text: '#ffffff', sub: '#cfe0ff', chip: '#2f6df6', chipText: '#ffffff' },
+  emerald:     { bg: '#06281f', accent: '#10b981', onAccent: '#04221a', text: '#ffffff', sub: '#c8f3e3', chip: '#10b981', chipText: '#04221a' },
+  sunset:      { bg: '#2a0f1f', accent: '#f97316', onAccent: '#1a1206', text: '#ffffff', sub: '#ffd9c2', chip: '#f97316', chipText: '#1a1206' },
+  magenta:     { bg: '#1b0b1f', accent: '#db2777', onAccent: '#ffffff', text: '#ffffff', sub: '#ffd2e7', chip: '#db2777', chipText: '#ffffff' },
+  crimson:     { bg: '#1f0a0a', accent: '#dc2626', onAccent: '#ffffff', text: '#ffffff', sub: '#ffd4d4', chip: '#dc2626', chipText: '#ffffff' },
+  indigo:      { bg: '#140f2e', accent: '#6366f1', onAccent: '#ffffff', text: '#ffffff', sub: '#d7d9ff', chip: '#6366f1', chipText: '#ffffff' },
+  forest:      { bg: '#0c1f14', accent: '#16a34a', onAccent: '#ffffff', text: '#ffffff', sub: '#c9eccf', chip: '#16a34a', chipText: '#ffffff' },
+  ocean:       { bg: '#07202a', accent: '#0891b2', onAccent: '#ffffff', text: '#ffffff', sub: '#c4ecf6', chip: '#0891b2', chipText: '#ffffff' },
+  plum:        { bg: '#1a1028', accent: '#9333ea', onAccent: '#ffffff', text: '#ffffff', sub: '#e6d2ff', chip: '#9333ea', chipText: '#ffffff' },
+  charcoal:    { bg: '#141414', accent: '#caa14a', onAccent: '#141414', text: '#ffffff', sub: '#d4d4d4', chip: '#caa14a', chipText: '#141414' },
+  slate:       { bg: '#0f172a', accent: '#64748b', onAccent: '#ffffff', text: '#ffffff', sub: '#cbd5e1', chip: '#334155', chipText: '#ffffff' },
+  light:       { bg: '#f1f5f9', accent: '#0AA6A6', onAccent: '#ffffff', text: '#0f172a', sub: '#475569', chip: '#0AA6A6', chipText: '#ffffff' },
+  mint:        { bg: '#ecfdf5', accent: '#059669', onAccent: '#ffffff', text: '#064e3b', sub: '#047857', chip: '#059669', chipText: '#ffffff' },
+  cream:       { bg: '#faf7f0', accent: '#b45309', onAccent: '#ffffff', text: '#1c1917', sub: '#57534e', chip: '#b45309', chipText: '#ffffff' }
+};
+export type ThemeKey = keyof typeof THEMES;
+export const DEFAULT_THEME: ThemeKey = 'teal';
+
+// A layer colour is a hex (#...), an rgba(...) string, or a theme token.
+const THEME_TOKENS = ['bg', 'accent', 'onAccent', 'text', 'sub', 'chip', 'chipText'] as const;
+export type ColorRef = string;
+const resolveColor = (ref: ColorRef | undefined, theme: ThemeColors, fallback = ''): string => {
+  if (!ref) return fallback;
+  if ((THEME_TOKENS as readonly string[]).includes(ref)) return (theme as any)[ref];
+  return ref;
+};
+
+// ---------- template model ----------
+export type TemplateKind = 'banner' | 'brochure';
+export type LayerType = 'field' | 'text' | 'shape' | 'logo' | 'photo' | 'unitsTable' | 'photoGrid';
+export type FieldBind = 'projectName' | 'locality' | 'city' | 'price' | 'bhk' | 'highlights' | 'offer' | 'contact';
+
+export type Layer = {
+  id: string;
+  type: LayerType;
+  label?: string;          // shown in the editor layer list
+  bind?: FieldBind;        // for type 'field'
+  text?: string;           // for type 'text' (static)
+  photoIndex?: number;     // for type 'photo'
+  x: number; y: number; w: number; h: number; // fractions 0..1 of the page
+  align?: 'left' | 'center' | 'right';
+  color?: ColorRef;        // text colour / shape fill (type 'shape')
+  fill?: ColorRef;         // pill/scrim behind text (optional)
+  fillOpacity?: number;    // 0..1 (shape fill or text pill)
+  fontScale?: number;      // font px = fontScale * (min(W,H)/100)
+  bold?: boolean;
+  radius?: number;         // corner radius in page-units (min(W,H)/100)
+  gradient?: boolean;      // shape: top-transparent -> colour gradient (scrim)
+  hidden?: boolean;
+  z?: number;
+};
+
+export type PageBackground = { type: 'photo' | 'image' | 'solid' | 'gradient'; fileId?: string; url?: string; colors?: string[] };
+export type TemplatePage = { w: number; h: number; background: PageBackground; layers: Layer[] };
+export type CreativeTemplate = {
+  id: string;
+  kind: TemplateKind;
+  name: string;
+  category?: string;
+  theme: string;
+  pages: TemplatePage[];
+  source?: 'builtin' | 'admin';
+};
+
+// Resolved project data a template binds to.
 export type CreativeData = {
-  projectName: string;
-  locality: string;
-  city: string;
-  priceText: string;
-  bhkText: string;
-  highlights: string[];
-  localityHighlights: string[];
+  projectName: string; locality: string; city: string; priceText: string; bhkText: string;
+  highlights: string[]; localityHighlights: string[];
   units: { bhk: string; size: string; price: string; facing: string }[];
-  offer: string;
-  contactName: string;
-  contactPhone: string;
-  siteUrl: string;
-  theme: CreativeTheme;
-  logo: HTMLImageElement | null;
-  photos: HTMLImageElement[];
+  offer: string; contactName: string; contactPhone: string; siteUrl: string;
 };
+// Images the renderer needs (loaded by the caller, revoked by the caller).
+export type CreativeImages = { logo: HTMLImageElement | null; photos: HTMLImageElement[]; background: HTMLImageElement | null };
 
-type ThemeColors = { bg: string; accent: string; onAccent: string; text: string; sub: string; chipBg: string; chipText: string };
-
-const THEMES: Record<CreativeTheme, ThemeColors> = {
-  teal: { bg: '#0f172a', accent: '#0AA6A6', onAccent: '#ffffff', text: '#ffffff', sub: '#d8e3e3', chipBg: '#0AA6A6', chipText: '#ffffff' },
-  dark: { bg: '#0b0b0f', accent: '#e2b857', onAccent: '#1a1a1a', text: '#ffffff', sub: '#d6d6da', chipBg: '#e2b857', chipText: '#1a1a1a' },
-  light: { bg: '#f1f5f9', accent: '#0AA6A6', onAccent: '#ffffff', text: '#0f172a', sub: '#475569', chipBg: '#0AA6A6', chipText: '#ffffff' }
-};
-
+// ---------- banner sizes ----------
 export const BANNER_SIZES = [
   { key: 'square', label: 'Instagram / FB Square', w: 1080, h: 1080 },
   { key: 'story', label: 'Story / Reel / Status', w: 1080, h: 1920 },
@@ -38,10 +94,10 @@ export const BANNER_SIZES = [
   { key: 'poster', label: 'A4 Poster / Print', w: 1240, h: 1754 }
 ] as const;
 export type BannerSizeKey = typeof BANNER_SIZES[number]['key'];
+export const BROCHURE_PAGE = { w: 1240, h: 1754 };
 
 // ---------- image loading (no CORS taint: fetch -> blob -> object URL) ----------
 export type LoadedImage = { img: HTMLImageElement; revoke: () => void };
-
 export const loadImage = async (url: string, auth?: string): Promise<LoadedImage> => {
   try {
     const res = await fetch(url, auth ? { headers: { Authorization: `Bearer ${auth}` } } : {});
@@ -53,7 +109,6 @@ export const loadImage = async (url: string, auth?: string): Promise<LoadedImage
     await img.decode();
     return { img, revoke: () => URL.revokeObjectURL(objUrl) };
   } catch {
-    // Fallback: anonymous cross-origin (may taint the canvas, but lets a preview show).
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.src = url;
@@ -64,7 +119,7 @@ export const loadImage = async (url: string, auth?: string): Promise<LoadedImage
 
 // ---------- drawing helpers ----------
 const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
-  const rr = Math.min(r, w / 2, h / 2);
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
   ctx.arcTo(x + w, y, x + w, y + h, rr);
@@ -74,8 +129,7 @@ const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 };
 
-// Draw an image covering the box (center-crop), like CSS object-fit: cover.
-const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, w: number, h: number) => {
+const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, x: number, y: number, w: number, h: number) => {
   if (!img || !img.naturalWidth) { ctx.fillStyle = '#1f2937'; ctx.fillRect(x, y, w, h); return; }
   const ir = img.naturalWidth / img.naturalHeight;
   const br = w / h;
@@ -85,30 +139,21 @@ const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: numb
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 };
 
-// Shrink the font until the text fits maxWidth (down to minPx). Returns the size used.
-const fitFont = (ctx: CanvasRenderingContext2D, text: string, family: string, startPx: number, minPx: number, maxWidth: number) => {
-  let px = startPx;
-  while (px > minPx) {
-    ctx.font = `${family} ${px}px Arial, sans-serif`;
-    if (ctx.measureText(text).width <= maxWidth) break;
-    px -= 2;
-  }
-  ctx.font = `${family} ${px}px Arial, sans-serif`;
-  return px;
+const setFont = (ctx: CanvasRenderingContext2D, px: number, bold?: boolean) => {
+  ctx.font = `${bold ? 'bold ' : ''}${Math.max(6, Math.round(px))}px Arial, sans-serif`;
 };
 
-// Word-wrap into up to maxLines lines (last line ellipsised). Does not draw.
 const wrapLines = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] => {
   const words = String(text || '').split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
     const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width <= maxWidth || !line) { line = test; }
+    if (ctx.measureText(test).width <= maxWidth || !line) line = test;
     else { lines.push(line); line = word; if (lines.length === maxLines) break; }
   }
   if (lines.length < maxLines && line) lines.push(line);
-  if (lines.length === maxLines && line && !lines.includes(line)) {
+  if (lines.length === maxLines && line && lines[lines.length - 1] !== line && !lines.includes(line)) {
     let last = lines[maxLines - 1];
     while (ctx.measureText(`${last}…`).width > maxWidth && last.length > 1) last = last.slice(0, -1);
     lines[maxLines - 1] = `${last}…`;
@@ -116,254 +161,175 @@ const wrapLines = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return lines;
 };
 
-// ---------- banner ----------
-export const drawBanner = (ctx: CanvasRenderingContext2D, W: number, H: number, data: CreativeData) => {
-  const t = THEMES[data.theme] || THEMES.teal;
-  const unit = Math.min(W, H) / 100; // responsive unit
-  const wide = W / H > 1.4; // landscape
-  ctx.clearRect(0, 0, W, H);
-
-  // Background photo (cover) or solid theme bg.
-  const photo = data.photos[0];
-  if (photo) drawCover(ctx, photo, 0, 0, W, H);
-  else { ctx.fillStyle = t.bg; ctx.fillRect(0, 0, W, H); }
-
-  // Scrim for text legibility (stronger at the bottom).
-  const grad = ctx.createLinearGradient(0, H * 0.35, 0, H);
-  grad.addColorStop(0, 'rgba(0,0,0,0)');
-  grad.addColorStop(1, 'rgba(0,0,0,0.82)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
-  if (!photo) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, W, H); }
-
-  const pad = unit * 6;
-  // Logo (top-left).
-  if (data.logo && data.logo.naturalWidth) {
-    const lh = unit * 12;
-    const lw = Math.min(unit * 30, lh * (data.logo.naturalWidth / data.logo.naturalHeight));
+// Text block inside a box, wrapped + aligned, with an optional pill behind it.
+const drawTextBlock = (
+  ctx: CanvasRenderingContext2D, text: string, bx: number, by: number, bw: number, bh: number,
+  o: { px: number; bold?: boolean; color: string; align: 'left' | 'center' | 'right'; fill?: string; fillOpacity?: number; radius: number; unit: number }
+) => {
+  if (!text) return;
+  const padX = o.fill ? o.unit * 2.5 : 0;
+  const maxLines = Math.max(1, Math.floor(bh / (o.px * 1.18)));
+  setFont(ctx, o.px, o.bold);
+  const lines = wrapLines(ctx, text, bw - padX * 2, maxLines);
+  const lineH = o.px * 1.18;
+  const totalH = lines.length * lineH;
+  if (o.fill) {
+    const widest = Math.min(bw, Math.max(...lines.map((l) => ctx.measureText(l).width)) + padX * 2);
+    const fx = o.align === 'center' ? bx + (bw - widest) / 2 : o.align === 'right' ? bx + bw - widest : bx;
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    roundRect(ctx, pad, pad, lw + unit * 3, lh + unit * 3, unit * 2); ctx.fill();
-    ctx.drawImage(data.logo, pad + unit * 1.5, pad + unit * 1.5, lw, lh);
+    ctx.globalAlpha = o.fillOpacity ?? 1;
+    ctx.fillStyle = o.fill;
+    roundRect(ctx, fx, by + (bh - totalH) / 2 - o.unit, widest, totalH + o.unit * 2, o.radius);
+    ctx.fill();
     ctx.restore();
   }
+  ctx.fillStyle = o.color;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = o.align;
+  const ax = o.align === 'center' ? bx + bw / 2 : o.align === 'right' ? bx + bw - padX : bx + padX;
+  let y = by + (bh - totalH) / 2 + lineH / 2;
+  for (const l of lines) { ctx.fillText(l, ax, y); y += lineH; }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+};
 
-  // Offer badge (top-right).
-  if (data.offer) {
-    ctx.font = `bold ${unit * 5}px Arial, sans-serif`;
-    const ow = ctx.measureText(data.offer).width + unit * 8;
-    ctx.fillStyle = t.chipBg;
-    roundRect(ctx, W - pad - ow, pad, ow, unit * 11, unit * 2); ctx.fill();
-    ctx.fillStyle = t.chipText; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(data.offer, W - pad - ow / 2, pad + unit * 5.5);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+// Bulleted list inside a box (for highlights).
+const drawBullets = (
+  ctx: CanvasRenderingContext2D, items: string[], bx: number, by: number, bw: number, bh: number,
+  o: { px: number; color: string; accent: string; unit: number }
+) => {
+  if (!items.length) return;
+  setFont(ctx, o.px);
+  const lineH = o.px * 1.5;
+  const max = Math.max(1, Math.floor(bh / lineH));
+  let y = by + lineH / 2;
+  for (const it of items.slice(0, max)) {
+    ctx.fillStyle = o.accent;
+    ctx.beginPath(); ctx.arc(bx + o.unit * 1.2, y, o.unit * 1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = o.color; ctx.textBaseline = 'middle';
+    const line = wrapLines(ctx, it, bw - o.unit * 4, 1)[0] || it;
+    ctx.fillText(line, bx + o.unit * 3.5, y);
+    y += lineH;
   }
+  ctx.textBaseline = 'alphabetic';
+};
 
-  // Bottom content block.
-  const blockW = wide ? W * 0.62 : W - pad * 2;
-  let y = H - pad;
-
-  // Contact strip.
-  if (data.contactPhone) {
-    ctx.font = `bold ${unit * 5}px Arial, sans-serif`;
-    const label = `📞 ${data.contactPhone}${data.contactName ? `  ·  ${data.contactName}` : ''}`;
-    ctx.fillStyle = t.accent;
-    roundRect(ctx, pad, y - unit * 9, Math.min(blockW, ctx.measureText(label).width + unit * 8), unit * 9, unit * 1.8); ctx.fill();
-    ctx.fillStyle = t.onAccent; ctx.textBaseline = 'middle';
-    ctx.fillText(label, pad + unit * 4, y - unit * 4.5);
-    ctx.textBaseline = 'alphabetic';
-    y -= unit * 12;
-  }
-
-  // Highlights (fewer on wide/short formats).
-  const maxH = wide ? 2 : (H / W > 1.5 ? 4 : 3);
-  const hl = data.highlights.slice(0, maxH);
-  ctx.font = `${unit * 4.2}px Arial, sans-serif`;
-  for (let i = hl.length - 1; i >= 0; i--) {
-    const text = hl[i];
-    ctx.fillStyle = t.accent; ctx.beginPath(); ctx.arc(pad + unit * 1.6, y - unit * 2.2, unit * 1.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = t.text;
-    const line = wrapLines(ctx, text, blockW - unit * 6, 1)[0] || text;
-    ctx.fillText(line, pad + unit * 5, y - unit * 1);
-    y -= unit * 7;
-  }
-  y -= unit * 1;
-
-  // Price / BHK chip.
-  const chipText = [data.bhkText, data.priceText].filter(Boolean).join('  ·  ');
-  if (chipText) {
-    const cpx = fitFont(ctx, chipText, 'bold', unit * 6, unit * 4, blockW - unit * 6);
-    const cw = ctx.measureText(chipText).width + unit * 7;
-    ctx.fillStyle = t.chipBg;
-    roundRect(ctx, pad, y - unit * (cpx / unit + 4), cw, unit * (cpx / unit + 4), unit * 2); ctx.fill();
-    ctx.fillStyle = t.chipText; ctx.textBaseline = 'middle';
-    ctx.fillText(chipText, pad + unit * 3.5, y - unit * ((cpx / unit + 4) / 2));
-    ctx.textBaseline = 'alphabetic';
-    y -= unit * (cpx / unit + 7);
-  }
-
-  // Locality.
-  if (data.locality || data.city) {
-    const loc = [data.locality, data.city].filter(Boolean).join(', ');
-    fitFont(ctx, loc, '', unit * 5, unit * 3.5, blockW);
-    ctx.fillStyle = t.sub;
-    ctx.fillText(loc, pad, y - unit * 1.5);
-    y -= unit * 7;
-  }
-
-  // Project name (biggest).
-  const namePx = fitFont(ctx, data.projectName, 'bold', wide ? unit * 10 : unit * 11, unit * 6, blockW);
-  const nameLines = wrapLines(ctx, data.projectName, blockW, 2);
-  ctx.fillStyle = t.text;
-  for (let i = nameLines.length - 1; i >= 0; i--) {
-    ctx.fillText(nameLines[i], pad, y);
-    y -= namePx * 1.12;
+// ---------- field resolution ----------
+const fieldText = (bind: FieldBind, d: CreativeData): string => {
+  switch (bind) {
+    case 'projectName': return d.projectName;
+    case 'locality': return [d.locality, d.city].filter(Boolean).join(', ');
+    case 'city': return d.city;
+    case 'price': return d.priceText;
+    case 'bhk': return d.bhkText;
+    case 'offer': return d.offer;
+    case 'contact': return [d.contactPhone ? `📞 ${d.contactPhone}` : '', d.contactName].filter(Boolean).join('  ·  ');
+    default: return '';
   }
 };
 
-// ---------- brochure pages (A4 portrait) ----------
-export type BrochurePageKind = 'cover' | 'highlights' | 'units' | 'gallery' | 'contact';
+// ---------- page renderer ----------
+export const drawPage = (
+  ctx: CanvasRenderingContext2D, W: number, H: number,
+  page: TemplatePage, data: CreativeData, theme: ThemeColors, images: CreativeImages
+) => {
+  const unit = Math.min(W, H) / 100;
+  ctx.clearRect(0, 0, W, H);
 
-// Which pages have enough data to be worth rendering.
-export const brochurePageList = (data: CreativeData): BrochurePageKind[] => {
-  const pages: BrochurePageKind[] = ['cover'];
-  if (data.highlights.length || data.localityHighlights.length) pages.push('highlights');
-  if (data.units.length) pages.push('units');
-  if (data.photos.length > 1) pages.push('gallery');
-  pages.push('contact');
-  return pages;
-};
+  // Background.
+  const bg = page.background || { type: 'solid' };
+  if (bg.type === 'photo') drawCover(ctx, images.photos[0] || images.background, 0, 0, W, H);
+  else if (bg.type === 'image') drawCover(ctx, images.background, 0, 0, W, H);
+  else if (bg.type === 'gradient') {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    const c = bg.colors && bg.colors.length ? bg.colors : [theme.bg, theme.accent];
+    g.addColorStop(0, c[0]); g.addColorStop(1, c[1] || c[0]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  } else { ctx.fillStyle = (bg.colors && bg.colors[0]) || theme.bg; ctx.fillRect(0, 0, W, H); }
 
-export const drawBrochurePage = (ctx: CanvasRenderingContext2D, W: number, H: number, kind: BrochurePageKind, data: CreativeData) => {
-  const t = THEMES[data.theme] || THEMES.teal;
-  const u = W / 100;
-  const pad = u * 7;
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  const layers = [...(page.layers || [])].filter((l) => !l.hidden).sort((a, b) => (a.z || 0) - (b.z || 0));
+  for (const l of layers) {
+    const x = l.x * W, y = l.y * H, w = l.w * W, h = l.h * H;
+    const radius = (l.radius ?? 2) * unit;
 
-  const footer = () => {
-    ctx.fillStyle = t.accent; ctx.fillRect(0, H - u * 6, W, u * 6);
-    ctx.fillStyle = t.onAccent; ctx.font = `bold ${u * 2.6}px Arial, sans-serif`; ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left'; ctx.fillText(data.projectName || 'Project', pad, H - u * 3);
-    ctx.textAlign = 'right';
-    ctx.fillText([data.contactPhone, data.siteUrl].filter(Boolean).join('   ·   '), W - pad, H - u * 3);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  };
-  const heading = (text: string) => {
-    ctx.fillStyle = t.bg; ctx.font = `bold ${u * 6}px Arial, sans-serif`;
-    ctx.fillText(text, pad, pad + u * 6);
-    ctx.fillStyle = t.accent; ctx.fillRect(pad, pad + u * 8.5, u * 18, u * 1.2);
-  };
-
-  if (kind === 'cover') {
-    if (data.photos[0]) drawCover(ctx, data.photos[0], 0, 0, W, H * 0.62);
-    else { ctx.fillStyle = t.bg; ctx.fillRect(0, 0, W, H * 0.62); }
-    // bottom panel
-    ctx.fillStyle = t.bg; ctx.fillRect(0, H * 0.62, W, H * 0.38);
-    if (data.logo && data.logo.naturalWidth) {
-      const lh = u * 12, lw = Math.min(u * 36, lh * (data.logo.naturalWidth / data.logo.naturalHeight));
-      ctx.fillStyle = 'rgba(255,255,255,0.95)'; roundRect(ctx, pad, H * 0.62 - lh - u * 5, lw + u * 4, lh + u * 4, u * 2); ctx.fill();
-      ctx.drawImage(data.logo, pad + u * 2, H * 0.62 - lh - u * 3, lw, lh);
+    if (l.type === 'shape') {
+      ctx.save();
+      ctx.globalAlpha = l.fillOpacity ?? 1;
+      if (l.gradient) {
+        const g = ctx.createLinearGradient(x, y, x, y + h);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, resolveColor(l.color, theme, 'rgba(0,0,0,0.82)'));
+        ctx.fillStyle = g;
+      } else ctx.fillStyle = resolveColor(l.color, theme, theme.accent);
+      roundRect(ctx, x, y, w, h, radius); ctx.fill();
+      ctx.restore();
+      continue;
     }
-    let y = H * 0.62 + u * 12;
-    const namePx = fitFont(ctx, data.projectName, 'bold', u * 11, u * 6, W - pad * 2);
-    for (const line of wrapLines(ctx, data.projectName, W - pad * 2, 2)) { ctx.fillStyle = t.text; ctx.fillText(line, pad, y); y += namePx * 1.1; }
-    if (data.locality || data.city) { ctx.font = `${u * 5}px Arial, sans-serif`; ctx.fillStyle = t.sub; ctx.fillText([data.locality, data.city].filter(Boolean).join(', '), pad, y); y += u * 7; }
-    const chip = [data.bhkText, data.priceText].filter(Boolean).join('   ·   ');
-    if (chip) { ctx.font = `bold ${u * 5.5}px Arial, sans-serif`; ctx.fillStyle = t.accent; ctx.fillText(chip, pad, y + u * 2); }
-    footer();
-    return;
-  }
-
-  if (kind === 'highlights') {
-    heading('Highlights');
-    let y = pad + u * 16;
-    const col = (title: string, items: string[]) => {
-      if (!items.length) return;
-      ctx.fillStyle = t.accent; ctx.font = `bold ${u * 4.2}px Arial, sans-serif`; ctx.fillText(title, pad, y); y += u * 7;
-      ctx.font = `${u * 4}px Arial, sans-serif`;
-      for (const it of items.slice(0, 12)) {
-        ctx.fillStyle = t.accent; ctx.beginPath(); ctx.arc(pad + u * 1.3, y - u * 1.3, u * 1, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#1f2937';
-        for (const line of wrapLines(ctx, it, W - pad * 2 - u * 5, 2)) { ctx.fillText(line, pad + u * 4, y); y += u * 5.4; }
-        y += u * 1.2;
+    if (l.type === 'logo') {
+      const logo = images.logo;
+      if (logo && logo.naturalWidth) {
+        const lw = Math.min(w, h * (logo.naturalWidth / logo.naturalHeight));
+        const lh = lw / (logo.naturalWidth / logo.naturalHeight);
+        if (l.fill) { ctx.save(); ctx.globalAlpha = l.fillOpacity ?? 0.92; ctx.fillStyle = resolveColor(l.fill, theme, '#ffffff'); roundRect(ctx, x - unit, y - unit, lw + unit * 2, lh + unit * 2, radius); ctx.fill(); ctx.restore(); }
+        ctx.drawImage(logo, x, y, lw, lh);
       }
-      y += u * 4;
-    };
-    col('Project highlights', data.highlights);
-    col('Locality & connectivity', data.localityHighlights);
-    footer();
-    return;
-  }
+      continue;
+    }
+    if (l.type === 'photo') { ctx.save(); roundRect(ctx, x, y, w, h, radius); ctx.clip(); drawCover(ctx, images.photos[l.photoIndex || 0], x, y, w, h); ctx.restore(); continue; }
+    if (l.type === 'photoGrid') {
+      const imgs = images.photos.slice(0, 6); const cols = 2; const rows = Math.ceil(imgs.length / cols) || 1;
+      const gap = unit * 2; const cw = (w - gap * (cols - 1)) / cols; const ch = (h - gap * (rows - 1)) / rows;
+      imgs.forEach((im, i) => { const gx = x + (i % cols) * (cw + gap); const gy = y + Math.floor(i / cols) * (ch + gap); ctx.save(); roundRect(ctx, gx, gy, cw, ch, unit * 1.2); ctx.clip(); drawCover(ctx, im, gx, gy, cw, ch); ctx.restore(); });
+      continue;
+    }
+    if (l.type === 'unitsTable') { drawUnitsTable(ctx, x, y, w, h, data.units, theme, unit); continue; }
 
-  if (kind === 'units') {
-    heading('Unit plans & pricing');
-    let y = pad + u * 16;
-    const cols = [{ k: 'bhk', label: 'Type', w: 0.24 }, { k: 'size', label: 'Size (Sq Ft)', w: 0.26 }, { k: 'price', label: 'Price', w: 0.3 }, { k: 'facing', label: 'Facing', w: 0.2 }] as const;
-    const rowH = u * 7;
-    // header row
-    ctx.fillStyle = t.bg; roundRect(ctx, pad, y, W - pad * 2, rowH, u); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.font = `bold ${u * 3.4}px Arial, sans-serif`; ctx.textBaseline = 'middle';
-    let cx = pad + u * 2;
-    for (const c of cols) { ctx.fillText(c.label, cx, y + rowH / 2); cx += (W - pad * 2) * c.w; }
-    y += rowH + u * 1;
-    ctx.font = `${u * 3.4}px Arial, sans-serif`;
-    data.units.slice(0, 14).forEach((row, i) => {
-      if (i % 2 === 1) { ctx.fillStyle = '#f1f5f9'; roundRect(ctx, pad, y, W - pad * 2, rowH, u * 0.6); ctx.fill(); }
-      ctx.fillStyle = '#1f2937'; cx = pad + u * 2;
-      const money = (v: string) => (v ? `₹${Number(v).toLocaleString('en-IN')}` : '—');
-      const vals = [row.bhk || '—', row.size ? `${row.size}` : '—', money(row.price), row.facing || '—'];
-      vals.forEach((v, ci) => { ctx.fillText(v, cx, y + rowH / 2); cx += (W - pad * 2) * cols[ci].w; });
-      y += rowH + u * 0.8;
-    });
-    ctx.textBaseline = 'alphabetic';
-    footer();
-    return;
+    // text / field
+    const color = resolveColor(l.color, theme, theme.text);
+    const fill = l.fill ? resolveColor(l.fill, theme, theme.chip) : undefined;
+    const align = l.align || 'left';
+    const px = (l.fontScale || 5) * unit;
+    if (l.type === 'field' && l.bind === 'highlights') {
+      drawBullets(ctx, data.highlights, x, y, w, h, { px, color, accent: theme.accent, unit });
+    } else {
+      const text = l.type === 'field' && l.bind ? fieldText(l.bind, data) : (l.text || '');
+      drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit });
+    }
   }
+};
 
-  if (kind === 'gallery') {
-    heading('Gallery');
-    const imgs = data.photos.slice(0, 6);
-    const top = pad + u * 16;
-    const gcols = 2, grows = Math.ceil(imgs.length / gcols) || 1;
-    const gap = u * 3;
-    const cw = (W - pad * 2 - gap * (gcols - 1)) / gcols;
-    const areaH = H - top - u * 10;
-    const chH = (areaH - gap * (grows - 1)) / grows;
-    imgs.forEach((im, i) => {
-      const gx = pad + (i % gcols) * (cw + gap);
-      const gy = top + Math.floor(i / gcols) * (chH + gap);
-      ctx.save(); roundRect(ctx, gx, gy, cw, chH, u * 1.5); ctx.clip();
-      drawCover(ctx, im, gx, gy, cw, chH); ctx.restore();
-    });
-    footer();
-    return;
-  }
+const drawUnitsTable = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, units: CreativeData['units'], theme: ThemeColors, unit: number) => {
+  const cols = [{ k: 'bhk', label: 'Type', w: 0.24 }, { k: 'size', label: 'Size (Sq Ft)', w: 0.26 }, { k: 'price', label: 'Price', w: 0.3 }, { k: 'facing', label: 'Facing', w: 0.2 }] as const;
+  const rows = Math.min(units.length, Math.max(1, Math.floor(h / (unit * 7)) - 1));
+  const rowH = unit * 7;
+  ctx.fillStyle = theme.bg; roundRect(ctx, x, y, w, rowH, unit); ctx.fill();
+  ctx.fillStyle = '#ffffff'; setFont(ctx, unit * 3.4, true); ctx.textBaseline = 'middle';
+  let cx = x + unit * 2;
+  for (const c of cols) { ctx.fillText(c.label, cx, y + rowH / 2); cx += w * c.w; }
+  let ry = y + rowH + unit;
+  setFont(ctx, unit * 3.4);
+  const money = (v: string) => (v ? `₹${Number(v).toLocaleString('en-IN')}` : '—');
+  units.slice(0, rows).forEach((row, i) => {
+    if (i % 2 === 1) { ctx.fillStyle = 'rgba(148,163,184,0.18)'; roundRect(ctx, x, ry, w, rowH, unit * 0.6); ctx.fill(); }
+    ctx.fillStyle = theme.text; cx = x + unit * 2;
+    const vals = [row.bhk || '—', row.size || '—', money(row.price), row.facing || '—'];
+    vals.forEach((v, ci) => { ctx.fillText(v, cx, ry + rowH / 2); cx += w * cols[ci].w; });
+    ry += rowH + unit * 0.8;
+  });
+  ctx.textBaseline = 'alphabetic';
+};
 
-  // contact
-  ctx.fillStyle = t.bg; ctx.fillRect(0, 0, W, H);
-  let y = H * 0.3;
-  if (data.logo && data.logo.naturalWidth) {
-    const lh = u * 16, lw = Math.min(u * 50, lh * (data.logo.naturalWidth / data.logo.naturalHeight));
-    ctx.fillStyle = 'rgba(255,255,255,0.95)'; roundRect(ctx, (W - lw - u * 4) / 2, y - lh - u * 6, lw + u * 4, lh + u * 4, u * 2); ctx.fill();
-    ctx.drawImage(data.logo, (W - lw) / 2, y - lh - u * 4, lw, lh);
-  }
-  ctx.textAlign = 'center';
-  ctx.fillStyle = t.text; ctx.font = `bold ${u * 7}px Arial, sans-serif`;
-  ctx.fillText('Book a site visit', W / 2, y); y += u * 10;
-  ctx.font = `bold ${u * 6}px Arial, sans-serif`; ctx.fillStyle = t.accent;
-  if (data.contactPhone) { ctx.fillText(`📞 ${data.contactPhone}`, W / 2, y); y += u * 9; }
-  ctx.font = `${u * 4.5}px Arial, sans-serif`; ctx.fillStyle = t.sub;
-  if (data.contactName) { ctx.fillText(data.contactName, W / 2, y); y += u * 7; }
-  if (data.siteUrl) { ctx.fillText(data.siteUrl, W / 2, y); }
-  ctx.textAlign = 'left';
+// ---------- hit testing (for the editor) ----------
+export const layerPixelBox = (layer: Layer, W: number, H: number) => ({ x: layer.x * W, y: layer.y * H, w: layer.w * W, h: layer.h * H });
+export const hitTestLayer = (page: TemplatePage, px: number, py: number, W: number, H: number): Layer | null => {
+  const layers = [...(page.layers || [])].filter((l) => !l.hidden && l.type !== 'shape').sort((a, b) => (b.z || 0) - (a.z || 0));
+  for (const l of layers) { const b = layerPixelBox(l, W, H); if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return l; }
+  return null;
 };
 
 // ---------- PDF assembly (no dependency) ----------
 type JpegPage = { bytes: Uint8Array; w: number; h: number };
-
-// Build a PDF (one full-A4 page per JPEG) as raw bytes. Pure — testable in Node.
 export const buildPdfFromJpegs = (pages: JpegPage[]): Uint8Array => {
-  const PW = 595, PH = 842; // A4 points
+  const PW = 595, PH = 842;
   const enc = (s: string) => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i) & 0xff; return a; };
   const chunks: Uint8Array[] = [];
   let len = 0;
@@ -372,15 +338,12 @@ export const buildPdfFromJpegs = (pages: JpegPage[]): Uint8Array => {
   const str = (s: string) => push(enc(s));
   const startObj = (num: number) => { offsets[num] = len; str(`${num} 0 obj\n`); };
   const endObj = () => str('endobj\n');
-
   str('%PDF-1.3\n');
-  push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])); // binary marker
-
+  push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
   const n = pages.length;
   startObj(1); str('<< /Type /Catalog /Pages 2 0 R >>\n'); endObj();
   const kids = Array.from({ length: n }, (_, i) => `${3 + i * 3} 0 R`).join(' ');
   startObj(2); str(`<< /Type /Pages /Kids [${kids}] /Count ${n} >>\n`); endObj();
-
   for (let i = 0; i < n; i++) {
     const pageNum = 3 + i * 3, contentNum = 4 + i * 3, imgNum = 5 + i * 3;
     const { bytes, w, h } = pages[i];
@@ -394,13 +357,11 @@ export const buildPdfFromJpegs = (pages: JpegPage[]): Uint8Array => {
     str(`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`);
     push(bytes); str('\nendstream\n'); endObj();
   }
-
   const totalObjs = 2 + n * 3;
   const xrefOffset = len;
   str(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
   for (let num = 1; num <= totalObjs; num++) str(`${String(offsets[num] || 0).padStart(10, '0')} 00000 n \n`);
   str(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
-
   const out = new Uint8Array(len);
   let p = 0;
   for (const c of chunks) { out.set(c, p); p += c.length; }
@@ -417,9 +378,7 @@ export const jpegPagesToPdf = async (canvases: HTMLCanvasElement[], quality = 0.
   return new Blob([buildPdfFromJpegs(pages) as BlobPart], { type: 'application/pdf' });
 };
 
-export const canvasToPngBlob = (c: HTMLCanvasElement): Promise<Blob | null> =>
-  new Promise((res) => c.toBlob(res, 'image/png'));
-
+export const canvasToPngBlob = (c: HTMLCanvasElement): Promise<Blob | null> => new Promise((res) => c.toBlob(res, 'image/png'));
 export const downloadBlob = (blob: Blob, filename: string) => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -429,9 +388,7 @@ export const downloadBlob = (blob: Blob, filename: string) => {
 };
 
 // ---------- derive CreativeData from a listing ----------
-const splitList = (v: string): string[] =>
-  String(v || '').split(/[\n,;•]+/).map((s) => s.trim()).filter(Boolean);
-
+const splitList = (v: string): string[] => String(v || '').split(/[\n,;•]+/).map((s) => s.trim()).filter(Boolean);
 const formatPrice = (price: unknown): string => {
   const num = parseInt(String(price ?? '').replace(/[^\d]/g, ''), 10);
   if (!num) return '';
@@ -442,8 +399,8 @@ const formatPrice = (price: unknown): string => {
 
 export const buildCreativeData = (
   property: any,
-  opts: { theme?: CreativeTheme; contactName?: string; contactPhone?: string; siteUrl?: string } = {}
-): Omit<CreativeData, 'logo' | 'photos'> => {
+  opts: { contactName?: string; contactPhone?: string; siteUrl?: string } = {}
+): CreativeData => {
   const units = (property.floorPlanUnits || []).map((u: any) => ({
     bhk: String(u.bedrooms || '').trim(),
     size: String(u.size || '').replace(/[^\d]/g, ''),
@@ -451,7 +408,7 @@ export const buildCreativeData = (
     facing: String(u.unitFacing || '').trim()
   }));
   const bhks = [...new Set(units.map((u: any) => u.bhk).filter(Boolean))];
-  const priceText = formatPrice(property.totalBudget) || formatPrice(property.squareFeetPrice && `${property.squareFeetPrice}`) || '';
+  const priceText = formatPrice(property.totalBudget) || (property.squareFeetPrice ? formatPrice(`${property.squareFeetPrice}`) : '');
   return {
     projectName: String(property.projectName || property.societyName || 'New Project').trim(),
     locality: String(property.locality || '').trim(),
@@ -464,7 +421,19 @@ export const buildCreativeData = (
     offer: '',
     contactName: opts.contactName || '',
     contactPhone: opts.contactPhone || '',
-    siteUrl: opts.siteUrl || 'www.homefeet.in',
-    theme: opts.theme || 'teal'
+    siteUrl: opts.siteUrl || 'www.homefeet.in'
   };
+};
+
+// Sample data so the admin builder (and empty previews) show something real.
+export const SAMPLE_DATA: CreativeData = {
+  projectName: 'Skyline Residences', locality: 'Gachibowli', city: 'Hyderabad',
+  priceText: '₹1.25 Cr*', bhkText: '2, 3 BHK',
+  highlights: ['Clubhouse & gym', 'Kids play area', '24×7 security', 'Rooftop infinity pool'],
+  localityHighlights: ['5 min to ORR', 'Close to IT parks', 'Top schools nearby'],
+  units: [
+    { bhk: '2 BHK', size: '1180', price: '9500000', facing: 'East' },
+    { bhk: '3 BHK', size: '1650', price: '13500000', facing: 'West' }
+  ],
+  offer: 'Pre-launch offer', contactName: 'Sales Team', contactPhone: '90140 11885', siteUrl: 'www.homefeet.in'
 };

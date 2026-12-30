@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Bot, Building2, Check, ChevronDown, ChevronUp, ClipboardCheck, CreditCard, Eye, FileText, Film, Filter, Globe, History, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { BadgeCheck, Bot, Building2, Check, ChevronDown, ChevronUp, ClipboardCheck, CreditCard, Eye, FileText, Film, Filter, Globe, History, Image as ImageIcon, KeyRound, Mail, MapPin, Megaphone, MessageCircle, Pencil, Phone, Receipt, RefreshCw, Search, Star, Trash2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { getPropertyNumber, normalizePropertyNumber } from '../lib/propertyNumber';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser } from '../lib/admin';
@@ -9,6 +9,7 @@ import AdminAdCampaigns, { MetaFundsPanel } from './AdminAdCampaigns';
 import AdminBalances from './AdminBalances';
 import AdminSiteVisits from './AdminSiteVisits';
 import AdVideoMaker from './AdVideoMaker';
+import AdminCreativeTemplates from './AdminCreativeTemplates';
 import BuilderSourceContacts from './BuilderSourceContacts';
 import { AdminAiCallingPanel } from './AiCalling';
 import { AdminAiOutreachPanel, AiIntroBadge, AiIntroCallButton, AiIntroCallCityButton, AiIntroSummary, type AiIntro } from './AdminAiOutreach';
@@ -1361,9 +1362,9 @@ const AdminPanel: React.FC = () => {
     }
   };
   const [aiAdminView, setAiAdminView] = useState<'leads' | 'intro'>('leads');
-  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling' | 'siteVisits' | 'adVideo'>(() => {
+  const [activeAdminPage, setActiveAdminPage] = useState<'properties' | 'builders' | 'builderContacts' | 'membership' | 'inquiries' | 'whatsapp' | 'testimonials' | 'loginHistory' | 'ownerContactAccess' | 'plans' | 'adCampaigns' | 'metaFunds' | 'balances' | 'aiCalling' | 'siteVisits' | 'adVideo' | 'creatives'>(() => {
     // Page refreshed: open the section that was open (kept for this browser tab only)
-    try { const p = sessionStorage.getItem('adminPage') || ''; if (['properties', 'builders', 'builderContacts', 'membership', 'inquiries', 'whatsapp', 'testimonials', 'loginHistory', 'ownerContactAccess', 'plans', 'adCampaigns', 'metaFunds', 'balances', 'aiCalling', 'siteVisits', 'adVideo'].includes(p)) return p as 'properties'; } catch { /* ignore */ }
+    try { const p = sessionStorage.getItem('adminPage') || ''; if (['properties', 'builders', 'builderContacts', 'membership', 'inquiries', 'whatsapp', 'testimonials', 'loginHistory', 'ownerContactAccess', 'plans', 'adCampaigns', 'metaFunds', 'balances', 'aiCalling', 'siteVisits', 'adVideo', 'creatives'].includes(p)) return p as 'properties'; } catch { /* ignore */ }
     return 'properties';
   });
   useEffect(() => { try { sessionStorage.setItem('adminPage', activeAdminPage); } catch { /* ignore */ } }, [activeAdminPage]);
@@ -2575,6 +2576,7 @@ const AdminPanel: React.FC = () => {
             { key: 'plans', label: 'Plans', icon: CreditCard, count: 0 },
             { key: 'adCampaigns', label: 'Ad Campaigns', icon: Megaphone, count: adReviewCount },
             { key: 'adVideo', label: 'AD Video Maker', icon: Film, count: 0 },
+            { key: 'creatives', label: 'Banner Templates', icon: ImageIcon, count: 0 },
             { key: 'metaFunds', label: 'Meta Fund Info', icon: Wallet, count: 0 },
             { key: 'balances', label: 'Balances & Refunds', icon: Receipt, count: 0 },
             { key: 'aiCalling', label: 'AI Calling', icon: Bot, count: 0 }
@@ -4776,6 +4778,7 @@ const AdminPanel: React.FC = () => {
 
         {activeAdminPage === 'siteVisits' && <AdminSiteVisits />}
         {activeAdminPage === 'adVideo' && <div className="mb-6"><AdVideoMaker isAdmin /></div>}
+        {activeAdminPage === 'creatives' && <div className="mb-6"><AdminCreativeTemplates /></div>}
 
         {activeAdminPage === 'aiCalling' && (
           <div className="mb-6">
