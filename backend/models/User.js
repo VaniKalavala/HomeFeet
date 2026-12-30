@@ -141,6 +141,8 @@ const userSchema = new mongoose.Schema({
     expiresAt: { type: Date, default: null },
     projectIds: { type: [String], default: [] },
     trialUsedAt: { type: Date, default: null },
+    // Banner & Brochure / Video Maker: one free download per plan period.
+    freeCreativeUsedAt: { type: Date, default: null },
     // Razorpay auto-debit subscription
     subscriptionId: { type: String, default: '' },
     subscriptionStatus: { type: String, default: '' },

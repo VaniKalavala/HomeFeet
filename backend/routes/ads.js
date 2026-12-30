@@ -259,6 +259,19 @@ router.post('/brochure-images', requireUser, async (req, res) => {
 router.post('/brochure-extract', requireUser, async (req, res) => {
   try { res.json(await require('../lib/brochureExtract').extractFromBrochure(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });
+// Pay-to-download for self-made creatives (Banner & Brochure Maker, Video Maker).
+// Free to make & preview; a download is free once per plan period for subscribers,
+// then charged to their HomeFeet balance; builders with no plan pay upfront.
+router.get('/creative/prices', (req, res) => { res.json(require('../lib/adsConfig').creativePrices()); });
+router.post('/creative/plan', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adCreativePay').creativePlan(req.user._id, (req.body || {}).kind)); } catch (e) { send(res, e); }
+});
+router.post('/creative/order', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adCreativePay').createCreativeOrder(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
+router.post('/creative/claim', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/adCreativePay').claimCreative(req.user._id, req.body || {})); } catch (e) { send(res, e); }
+});
 router.post('/find-logos', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adLogos').findLogos(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });

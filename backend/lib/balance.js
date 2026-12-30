@@ -32,7 +32,7 @@ const AI_GST = 0.18;
 const TOPUP_MIN = 100;
 const TOPUP_MAX = 200000;
 const DAY = 24 * 3600 * 1000;
-const SERVICES = { design: 'Design service', voiceover: 'Voice-over service', other: 'Other service' };
+const SERVICES = { design: 'Design service', voiceover: 'Voice-over service', creative: 'Banner / brochure / video', other: 'Other service' };
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;

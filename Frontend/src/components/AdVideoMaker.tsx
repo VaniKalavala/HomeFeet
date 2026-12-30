@@ -9,6 +9,7 @@ import { archiveDraft, clearDraft, deleteHistory, draftGen, listHistory, loadDra
 import { deleteSaved, downloadSaved, getSaved, onSaveStatus, saveStatus, uploadSaved, type SavedVideo } from '../lib/adSaved';
 import { compressAdVideo } from '../lib/compressVideo';
 import { uploadAdFile } from './AdCampaigns';
+import { authorizeCreativeDownload } from '../lib/creativePay';
 
 type Clip = { id: string; kind: 'image' | 'video'; name: string; url: string; el: HTMLImageElement | HTMLVideoElement; duration: number; maxDuration: number; move?: string; trans?: string; // trans: how the video changes into this clip
   trimStart?: number; srcDur?: number; thumb?: string; // video: skip the first trimStart seconds of a srcDur-long file
@@ -2536,6 +2537,24 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save the video. Please try again.'); }
     setAdSave(null);
   };
+  // Download the finished video to the device — charged like banners/brochures:
+  // free once per plan period for subscribers, else to the HomeFeet balance, or
+  // paid upfront for builders with no plan. Saving to Ad Campaigns stays free.
+  const [vidBusy, setVidBusy] = useState(false);
+  const downloadVideo = async () => {
+    if (!result || vidBusy) return;
+    setMsg(''); setVidBusy(true);
+    try {
+      const ok = await authorizeCreativeDownload('video', { onNote: setMsg });
+      if (ok) {
+        const name = (title.trim() || 'AD video').replace(/[^\w\s-]+/g, '').trim().slice(0, 50) || 'homefeet-ad';
+        const a = document.createElement('a');
+        a.href = result.url; a.download = `${name}.${result.ext}`;
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not start the download. Please try again.'); }
+    finally { setVidBusy(false); }
+  };
   // ---- drawing ----
   const drawAt = (t: number, live: boolean) => {
     const cv = canvasRef.current; if (!cv) return;
@@ -3267,7 +3286,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             {result && (
               <div className="mt-3 w-full rounded-lg border border-green-200 bg-green-50 p-3 text-sm">
                 <p className="font-bold text-green-800">Your video is ready ({(result.size / 1024 / 1024).toFixed(1)} MB, {result.ext.toUpperCase()})</p>
-                <a href={result.url} download={`homefeet-ad-${Date.now()}.${result.ext}`} className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-4 py-2 font-bold text-white hover:bg-green-700"><Download className="h-4 w-4" /> Download video</a>
+                <button type="button" onClick={downloadVideo} disabled={vidBusy} className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-4 py-2 font-bold text-white hover:bg-green-700 disabled:opacity-60"><Download className="h-4 w-4" /> {vidBusy ? 'Working…' : 'Download video'}</button>
                 {result.ext === 'mp4' && (resultSaved
                   ? <p className="mt-2 text-xs font-bold text-green-800">✓ Saved to Ad Campaigns - pick it under "My AD videos" when you promote your project.</p>
                   : <button type="button" onClick={saveToCampaigns} disabled={!!adSave} className="ml-2 mt-2 inline-flex items-center gap-1.5 rounded-lg border border-green-600 bg-white px-4 py-2 font-bold text-green-700 hover:bg-green-100 disabled:opacity-60">{adSave ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> {adSave.stage}… {adSave.pct}%</> : <><Upload className="h-4 w-4" /> Save to Ad Campaigns</>}</button>)}

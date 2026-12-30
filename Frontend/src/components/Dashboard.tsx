@@ -12,6 +12,7 @@ import { API_BASE, API_ORIGIN } from '../lib/api';
 import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config';
 import { isAdminUser } from '../lib/admin';
 import AdVideoMaker from './AdVideoMaker';
+import BannerMaker from './BannerMaker';
 import DirectLeadAdd, { AddableProject } from './DirectLeadAdd';
 import { PlanTier, PLAN_TIERS, FEATURE_ROWS, BUYER_CONTACT_PACKS, CampaignPlan, CAMPAIGN_PLANS, CAMPAIGN_FEATURE_ROWS, withPlanGst } from '../lib/plans';
 
@@ -108,7 +109,7 @@ const formatDate = (value?: string | null) => {
 const savedDashboardTab = () => {
   try {
     const t = sessionStorage.getItem(`dashboardTab:${localStorage.getItem('phone') || ''}`) || '';
-    return ['posted', 'shortlisted', 'contacted', 'prospectBuyers', 'myLeads', 'marketingLeads', 'adCampaigns', 'adVideo', 'team', 'aiCalling', 'campaignReport'].includes(t) ? t : '';
+    return ['posted', 'shortlisted', 'contacted', 'prospectBuyers', 'myLeads', 'marketingLeads', 'adCampaigns', 'adVideo', 'bannerMaker', 'team', 'aiCalling', 'campaignReport'].includes(t) ? t : '';
   } catch { return ''; }
 };
 
@@ -166,7 +167,7 @@ const Dashboard: React.FC = () => {
   const pauseTabs = () => { tabsNextMoveAt.current = Math.max(tabsNextMoveAt.current, Date.now() + 4000); };
   const isAdmin = isAdminUser(localStorage.getItem('phone'), localStorage.getItem('accountType'), localStorage.getItem('email'));
 
-  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'adVideo' | 'team' | 'aiCalling' | 'aiPlan' | 'campaignReport'>(
+  const [activeTab, setActiveTab] = useState<'posted' | 'subscription' | 'socialMedia' | 'shortlisted' | 'contacted' | 'prospectBuyers' | 'myLeads' | 'marketingLeads' | 'adCampaigns' | 'adVideo' | 'bannerMaker' | 'team' | 'aiCalling' | 'aiPlan' | 'campaignReport'>(
     // Back from Facebook / Google sign-in for ads: open the Ad Campaigns tab.
     () => {
       if (new URLSearchParams(window.location.search).get('adsConnect')) return 'adCampaigns';
@@ -1205,6 +1206,17 @@ const Dashboard: React.FC = () => {
                 AD Video Maker
               </button>
             )}
+            {accountType !== 'buyer' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('bannerMaker')}
+                className={`px-4 py-2 text-sm font-bold transition ${
+                  activeTab === 'bannerMaker' ? 'border-b-2 border-[#0AA6A6] text-[#0AA6A6]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Banner & Brochure
+              </button>
+            )}
             {accountType === 'builder' && (
               <button
                 type="button"
@@ -1768,6 +1780,7 @@ const Dashboard: React.FC = () => {
           {activeTab === 'adVideo' && accountType !== 'buyer' && (growthUnlocked
             ? <AdVideoMaker isAdmin={isAdmin} />
             : lockedNotice('AD Video Maker', 'Make an ad video for your project from your photos and clips.'))}
+          {activeTab === 'bannerMaker' && accountType !== 'buyer' && <BannerMaker properties={properties} />}
           {activeTab === 'adCampaigns' && accountType !== 'buyer' && (growthUnlocked ? (
             <div>
               <h1 className="text-2xl font-black text-slate-950">Ad Campaigns</h1>

@@ -85,7 +85,20 @@ const readiness = () => {
 const META_API = () => `https://graph.facebook.com/${env('META_GRAPH_VERSION', 'v27.0')}`;
 const GOOGLE_ADS_API = () => `https://googleads.googleapis.com/${env('GOOGLE_ADS_API_VERSION', 'v25')}`;
 
+// Price (INR, GST-inclusive) to download a self-made creative: one price per
+// banner, one per brochure PDF, one per AD Video Maker video. Making and
+// previewing them is free. A builder with an active Social Media Marketing plan
+// gets one free download per plan period; after that it is charged to their
+// HomeFeet balance. A builder with no plan pays this upfront (Razorpay).
+const creativePrices = () => ({
+  banner: num('CREATIVE_BANNER_PRICE', 99),
+  brochure: num('CREATIVE_BROCHURE_PRICE', 299),
+  video: num('CREATIVE_VIDEO_PRICE', 199),
+  currency: 'INR'
+});
+
 module.exports = {
   env, SITE, API_ORIGIN, pricing, quote, metaManaged, portalManaged, portalSeparate, googleManaged, readiness, META_API, GOOGLE_ADS_API,
+  creativePrices,
   privacyUrl: () => env('PRIVACY_POLICY_URL', `${SITE()}/privacy-policy`)
 };
