@@ -1747,7 +1747,7 @@ const PostProperty = () => {
             next.push({
               bedrooms: u.bhk || '',
               size: u.sizeSqft || '',
-              price: u.priceInr || '',
+              price: u.priceInr || unitPriceFromSize(u.sizeSqft),
               plotSizeSqYd: u.plotSqyd || '',
               dimension: u.dimension || '',
               unitFacing: u.facing || '',
@@ -2073,6 +2073,55 @@ const PostProperty = () => {
   const updateFloorPlanUnit = (unitIndex: number, patch: Partial<FloorPlanUnit>) => {
     setFloorPlanUnits(prev => prev.map((unit, i) => (i === unitIndex ? { ...unit, ...patch } : unit)));
   };
+
+  // A unit's price from its size × the per-Sq-Ft price (Commercial Terms). '' if either is missing.
+  const unitPriceFromSize = (size: string | number, rate: string | number = formData.squareFeetPrice) => {
+    const s = Number(size), r = Number(rate);
+    return s > 0 && r > 0 ? String(Math.round(s * r)) : '';
+  };
+
+  // When a unit's Flat Size changes, auto-fill its price from the per-Sq-Ft price — but never
+  // overwrite a price the builder typed in by hand (one that isn't the auto value for the old size).
+  const handleUnitSizeChange = (unitIndex: number, newSize: string) => {
+    setFloorPlanUnits(prev => prev.map((unit, i) => {
+      if (i !== unitIndex) return unit;
+      const next = unitPriceFromSize(newSize);
+      const wasAuto = unit.price === '' || unit.price === unitPriceFromSize(unit.size);
+      return { ...unit, size: newSize, price: wasAuto && next ? next : unit.price };
+    }));
+  };
+
+  // When the per-Sq-Ft price changes, refresh every unit price that is still auto (empty, or the
+  // auto value for the old rate); leave hand-entered prices alone.
+  const handleSqFtPriceChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const oldRate = formData.squareFeetPrice;
+    handleChange(e);
+    const newRate = e.target.value;
+    if (!(Number(newRate) > 0)) return;
+    setFloorPlanUnits(prev => prev.map((unit) => {
+      const next = unitPriceFromSize(unit.size, newRate);
+      const wasAuto = unit.price === '' || unit.price === unitPriceFromSize(unit.size, oldRate);
+      return wasAuto && next ? { ...unit, price: next } : unit;
+    }));
+  };
+
+  // Fill any blank unit price from size × per-Sq-Ft price (covers units loaded in edit mode and
+  // units added by brochure extraction). Only touches empty prices — never a hand-entered one.
+  useEffect(() => {
+    if (!(Number(formData.squareFeetPrice) > 0)) return;
+    setFloorPlanUnits(prev => {
+      let changed = false;
+      const next = prev.map(unit => {
+        if (unit.price !== '') return unit;
+        const price = unitPriceFromSize(unit.size);
+        if (!price) return unit;
+        changed = true;
+        return { ...unit, price };
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.squareFeetPrice, floorPlanUnits.length]);
 
   const handleUnitFloorPlanFileChange = async (unitIndex: number, e: ChangeEvent<HTMLInputElement>) => {
     const incoming = Array.from(e.target.files || []);
@@ -3800,7 +3849,7 @@ const PostProperty = () => {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <input
             name="squareFeetPrice"
-            onChange={handleChange}
+            onChange={handleSqFtPriceChange}
             value={formData.squareFeetPrice}
             placeholder={formData.listingIntent === 'buy' ? 'Budget per Sq Ft (Rs) *' : 'Square Feet Price (Rs) *'}
             className="w-full min-w-0 rounded-lg border border-slate-300 p-2.5 focus:ring-2 focus:ring-teal-500 sm:p-3"
@@ -4116,7 +4165,7 @@ const PostProperty = () => {
                     {isApartment ? 'Flat Size (Sq Ft, built-up)' : isVilla ? 'Villa Built-up Size (Sq Ft)' : 'Unit Size (Sq Ft)'}
                     <input
                       value={unit.size}
-                      onChange={(e) => updateFloorPlanUnit(unitIndex, { size: e.target.value })}
+                      onChange={(e) => handleUnitSizeChange(unitIndex, e.target.value)}
                       placeholder="e.g. 1550"
                       inputMode="decimal"
                       className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-base font-normal text-slate-900 focus:ring-2 focus:ring-teal-500"
