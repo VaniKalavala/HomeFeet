@@ -11,8 +11,8 @@ const pages = {
     title: 'Terms and Conditions',
     titleLines: ['Terms and', 'Conditions'],
     accentLineIndex: 1,
-    lastUpdated: '29 May, 2026',
-    intro: 'These Terms and Conditions govern access to and use of www.homefeet.in, including property listing, browsing, membership, communication, payment, and marketplace services offered through the platform.',
+    lastUpdated: '30 December, 2026',
+    intro: 'These Terms and Conditions govern access to and use of www.homefeet.in, operated by Inventor Heads Animation Studios Pvt. Ltd., including property listing, browsing, membership, communication, payment, and marketplace services offered through the platform. You can contact us at contact@homefeet.in.',
     sections: [
       ['1. Definitions', `Unless otherwise specified, capitalized terms shall have the meanings set out below.
 
@@ -119,7 +119,9 @@ www.homefeet.in may share User Information with employees, directors, officers, 
 
 Where a User interacts with a listing, requests contact, submits interest, or uses a marketplace communication tool, relevant contact and requirement details may be shared with the concerned owner, buyer, builder, mediator, or authorized service provider.
 
-Users consent to alerts, contact details, service messages, promotional messages, calls, SMS, email, WhatsApp, and other communications in relation to the Services, subject to opt-out rights under Applicable Law.`],
+Users consent to alerts, contact details, service messages, promotional messages, calls, SMS, email, WhatsApp, and other communications in relation to the Services, subject to opt-out rights under Applicable Law.
+
+Where a User signs in with a Google account, or connects a Google account (for example, for Google Ads or Google Sheets) to the Platform, that use is also governed by Google's own terms. The access, use, storage, and sharing of information obtained through Google APIs is described in the Privacy Policy and complies with the Google APIs Terms of Service and the Google API Services User Data Policy, including the Limited Use requirements.`],
       ['11. Third Party Services and Tailored Advertising', `www.homefeet.in may engage Third Party Service Providers directly or indirectly to provide payment processing, SMS, hosting, maps, verification, analytics, finance, and other related Services.
 
 Users agree that information may be shared with Third Party Service Providers where necessary for service delivery, support, verification, payment, analytics, security, or compliance.
