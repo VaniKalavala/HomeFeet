@@ -124,7 +124,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     let cancelled = false;
     const gallery: string[] = (Array.isArray(selected.images) && selected.images.length ? selected.images : (selected.imageUrl ? [selected.imageUrl] : []))
       .map((u: string) => absUrl(u)).filter(Boolean).slice(0, 8);
-    const logoUrl = absUrl(selected.companyLogoUrl || '');
+    const logoUrl = absUrl(selected.projectLogoUrl || selected.companyLogoUrl || '');
     loadedRef.current.forEach((l) => l.revoke()); loadedRef.current = [];
     setPhotos([]); setLogo(null);
     (async () => {

@@ -627,7 +627,8 @@ const propertyUpload = upload.fields([
   { name: 'floorPlan', maxCount: 30 },
   { name: 'propertyForm', maxCount: 1 },
   { name: 'costSheet', maxCount: 1 },
-  { name: 'companyLogo', maxCount: 1 }
+  { name: 'companyLogo', maxCount: 1 },
+  { name: 'projectLogo', maxCount: 1 }
 ]);
 const handlePropertyUpload = (req, res, next) => {
   propertyUpload(req, res, (err) => {
@@ -1061,6 +1062,7 @@ router.post('/add', handlePropertyUpload, async (req, res) => {
     const propertyFormUrl = await saveFileToGridFS(files.propertyForm?.[0], uploadNamingData);
     const costSheetUrl = await saveFileToGridFS(files.costSheet?.[0], uploadNamingData);
     const companyLogoUrl = await saveFileToGridFS(files.companyLogo?.[0], uploadNamingData);
+    const projectLogoUrl = await saveFileToGridFS(files.projectLogo?.[0], uploadNamingData);
     const floorPlanUnits = await buildFloorPlanUnits(req.body.floorPlanUnits, files.floorPlan || [], uploadNamingData);
     const floorPlanUrl = floorPlanUnits[0]?.imageUrl || '';
 
@@ -1069,6 +1071,7 @@ router.post('/add', handlePropertyUpload, async (req, res) => {
       projectName: projectName || '',
       companyName: companyName || '',
       companyLogoUrl,
+      projectLogoUrl,
       propertyShareOption: propertyShareOption || '',
       developmentType,
       totalArea: normalizedArea.totalArea,
@@ -2045,6 +2048,9 @@ router.put('/properties/:id', handlePropertyUpload, async (req, res) => {
     }
     if (files.companyLogo?.[0]) {
       updates.companyLogoUrl = await saveFileToGridFS(files.companyLogo[0], uploadNamingData);
+    }
+    if (files.projectLogo?.[0]) {
+      updates.projectLogoUrl = await saveFileToGridFS(files.projectLogo[0], uploadNamingData);
     }
 
     const updated = await Property.findOneAndUpdate(

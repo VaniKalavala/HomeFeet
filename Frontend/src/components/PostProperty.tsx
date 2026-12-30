@@ -365,6 +365,7 @@ const PostProperty = () => {
     propertyForm: null as File | null,
     costSheet: null as File | null,
     companyLogo: null as File | null,
+    projectLogo: null as File | null,
   });
   const [showParcelShapePicker, setShowParcelShapePicker] = useState(false);
   const step1Label = formData.developmentType.trim().toLowerCase() === 'villa' ? 'Villa Details' : 'Apartment Details';
@@ -398,7 +399,8 @@ const PostProperty = () => {
     propertyFormUrl: '',
     costSheetUrl: '',
     videoUrl: '',
-    companyLogoUrl: ''
+    companyLogoUrl: '',
+    projectLogoUrl: ''
   });
   type FloorPlanUnit = {
     bedrooms: string;
@@ -451,6 +453,7 @@ const PostProperty = () => {
       projectImages?: File[];
       unitPlanImages?: File[];
       companyLogo?: File | null;
+      projectLogo?: File | null;
     } | null;
     const storedPrefill = sessionStorage.getItem('propertySummaryPrefill');
     const prefill = routeState?.propertySummaryPrefill || (storedPrefill ? JSON.parse(storedPrefill) : null);
@@ -536,7 +539,8 @@ const PostProperty = () => {
       images: Array.isArray(routeState?.projectImages) && routeState.projectImages.length
         ? [...prev.images, ...routeState.projectImages].slice(0, MAX_GALLERY_IMAGES)
         : prev.images,
-      companyLogo: routeState?.companyLogo || prev.companyLogo
+      companyLogo: routeState?.companyLogo || prev.companyLogo,
+      projectLogo: routeState?.projectLogo || prev.projectLogo
     }));
 
     if (Array.isArray(prefill.floorPlanUnits) && prefill.floorPlanUnits.length) {
@@ -794,7 +798,8 @@ const PostProperty = () => {
           images: [],
           plotDiagram: null,
           video: null,
-          companyLogo: null
+          companyLogo: null,
+          projectLogo: null
         }));
         setMapLinkInput(mapLink);
         setExistingMedia({
@@ -807,7 +812,8 @@ const PostProperty = () => {
           propertyFormUrl: property.propertyFormUrl || '',
           costSheetUrl: property.costSheetUrl || '',
           videoUrl: property.videoUrl || '',
-          companyLogoUrl: property.companyLogoUrl || ''
+          companyLogoUrl: property.companyLogoUrl || '',
+          projectLogoUrl: property.projectLogoUrl || ''
         });
         if (Array.isArray(property.floorPlanUnits) && property.floorPlanUnits.length) {
           setFloorPlanUnits(property.floorPlanUnits.map((unit: any) => ({
@@ -1977,6 +1983,11 @@ const PostProperty = () => {
     setFormData(prev => ({ ...prev, companyLogo: file }));
   };
 
+  const handleProjectLogoChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    setFormData(prev => ({ ...prev, projectLogo: file }));
+  };
+
   const getDefaultCropArea = (target: CropTarget): CropArea =>
     target === 'image'
       ? { x: 10, y: 12, width: 80, height: 60 }
@@ -2844,6 +2855,9 @@ const PostProperty = () => {
     if (formData.companyLogo) {
       data.append('companyLogo', formData.companyLogo);
     }
+    if (formData.projectLogo) {
+      data.append('projectLogo', formData.projectLogo);
+    }
 
     try {
       const res = await fetch(isEditMode ? `${API_BASE}/properties/${id}` : `${API_BASE}/add`, {
@@ -3546,6 +3560,22 @@ const PostProperty = () => {
               )}
               <input type="file" onChange={handleCompanyLogoChange} className="w-full rounded bg-white p-2" accept="image/*" />
               {formData.companyLogo && <p className="mt-2 text-sm font-semibold text-teal-700">Selected: {formData.companyLogo.name}</p>}
+            </label>
+            <label className="block rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 col-span-2">
+              <span className="mb-1 flex items-center gap-2 font-semibold text-slate-800">
+                <Image className="h-5 w-5 text-teal-700" />Project Logo
+              </span>
+              <span className="mb-2 block text-xs text-slate-500">
+                Optional. A logo for this specific project (PNG/JPG, max 2MB). Used on banners & brochures. Leave empty to use the company logo.
+              </span>
+              {isEditMode && existingMedia.projectLogoUrl && !formData.projectLogo && (
+                <div className="mb-3 flex items-center gap-3 rounded-lg bg-white p-3">
+                  <img src={`${API_ORIGIN}${existingMedia.projectLogoUrl}`} alt="Current project logo" className="h-12 w-12 rounded-lg border border-slate-200 object-contain" />
+                  <p className="text-sm text-slate-600">Current project logo is saved. Upload a new one only if you want to replace it.</p>
+                </div>
+              )}
+              <input type="file" onChange={handleProjectLogoChange} className="w-full rounded bg-white p-2" accept="image/*" />
+              {formData.projectLogo && <p className="mt-2 text-sm font-semibold text-teal-700">Selected: {formData.projectLogo.name}</p>}
             </label>
             <input
               name="projectTotalUnits"

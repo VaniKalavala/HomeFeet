@@ -13,6 +13,10 @@ const propertySchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  projectLogoUrl: {  // Optional logo for this specific project (used in banners/brochures)
+    type: String,
+    default: ''
+  },
   propertyShareOption: {  // Who is listing this property: the builder, or the owner/landlord
     type: String,
     enum: ['', 'builder', 'owner'],
