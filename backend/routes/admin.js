@@ -881,6 +881,52 @@ router.post('/creative-templates/bg', isAdmin, (req, res) => {
   });
 });
 
+// Reference banners/brochures: plain images the admin uploads for inspiration
+// (no editor). Builders browse them and recreate the look with their own photos.
+router.get('/creative-references', isAdmin, async (_req, res) => {
+  try {
+    const list = await require('../models/CreativeReference').find({}).sort({ order: 1, createdAt: -1 }).lean();
+    res.json({ references: list.map((r) => ({ ...r, id: String(r._id) })) });
+  } catch (e) { res.status(500).json({ error: 'Could not load references.' }); }
+});
+const refImgUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } }).single('file');
+router.post('/creative-references', isAdmin, (req, res) => {
+  refImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The image is too large (max 12 MB).' });
+      const file = req.file;
+      if (!file || !/^image\//.test(file.mimetype)) return res.status(400).json({ error: 'Upload an image file.' });
+      const kind = ['banner', 'brochure'].includes(req.body?.kind) ? req.body.kind : 'banner';
+      const mongoose = require('mongoose');
+      const { API_ORIGIN } = require('../lib/adsConfig');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      const up = bucket.openUploadStream(file.originalname || 'reference', { contentType: file.mimetype });
+      up.end(file.buffer);
+      up.on('finish', async () => {
+        const doc = await require('../models/CreativeReference').create({
+          kind, title: String(req.body?.title || '').slice(0, 80), note: String(req.body?.note || '').slice(0, 200),
+          url: `${API_ORIGIN()}/api/files/${up.id}`, fileId: String(up.id), uploadedBy: req.user?.phone || req.user?.email || ''
+        });
+        res.json({ reference: { ...doc.toObject(), id: String(doc._id) } });
+      });
+      up.on('error', () => res.status(500).json({ error: 'Upload failed.' }));
+    } catch (e) { console.error('creative-reference upload', e); res.status(500).json({ error: 'Upload failed.' }); }
+  });
+});
+router.delete('/creative-references/:id', isAdmin, async (req, res) => {
+  try {
+    const Ref = require('../models/CreativeReference');
+    const doc = await Ref.findById(req.params.id).catch(() => null);
+    if (doc) {
+      const mongoose = require('mongoose');
+      const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+      if (/^[a-f0-9]{24}$/i.test(doc.fileId)) await bucket.delete(new mongoose.Types.ObjectId(doc.fileId)).catch(() => {});
+      await doc.deleteOne();
+    }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Could not delete the reference.' }); }
+});
+
 // GET recent login history for all users
 router.get('/login-history', isAdmin, async (req, res) => {
   try {

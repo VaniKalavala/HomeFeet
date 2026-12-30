@@ -64,6 +64,8 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
 
   const [kind, setKind] = useState<'banner' | 'brochure'>('banner');
   const [adminTemplates, setAdminTemplates] = useState<CreativeTemplate[]>([]);
+  const [references, setReferences] = useState<Array<{ id: string; kind: string; title?: string; note?: string; url: string }>>([]);
+  const [refView, setRefView] = useState<{ title?: string; note?: string; url: string } | null>(null);
   const [working, setWorking] = useState<CreativeTemplate | null>(null); // the template being edited (a clone)
   const [sizeKey, setSizeKey] = useState<BannerSizeKey>('square');
   const [pageIdx, setPageIdx] = useState(0);
@@ -84,7 +86,11 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     [kind, adminTemplates]
   );
 
-  useEffect(() => { fetchCreativePrices().then(setPrices).catch(() => {}); refreshPlan(); api('/creative-templates').then((d) => setAdminTemplates(Array.isArray(d.templates) ? d.templates : [])).catch(() => {}); }, []);
+  useEffect(() => {
+    fetchCreativePrices().then(setPrices).catch(() => {}); refreshPlan();
+    api('/creative-templates').then((d) => setAdminTemplates(Array.isArray(d.templates) ? d.templates : [])).catch(() => {});
+    api('/creative-references').then((d) => setReferences(Array.isArray(d.references) ? d.references : [])).catch(() => {});
+  }, []);
   const refreshPlan = async () => { try { setPlan(await fetchCreativePlan('banner')); } catch { setPlan(null); } };
 
   // Load the project's photos + logo when the project changes.
@@ -251,6 +257,23 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
               </button>
             ))}
           </div>
+
+          {/* Reference inspiration — admin-uploaded finished designs to copy with your own photos */}
+          {references.filter((r) => r.kind === kind).length > 0 && (
+            <div className="mt-5 border-t border-slate-200 pt-4">
+              <p className="text-sm font-black text-slate-900">Reference {kind}s for inspiration</p>
+              <p className="mb-2 text-xs text-slate-500">Open one to see the look, then pick a style above and recreate it with your own background and project photos.</p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {references.filter((r) => r.kind === kind).map((r) => (
+                  <button key={r.id} type="button" onClick={() => setRefView(r)}
+                    className="group overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-left transition hover:border-[#0AA6A6]">
+                    <img src={absUrl(r.url)} alt={r.title || 'Reference'} className="h-32 w-full object-cover" />
+                    {r.title && <p className="truncate px-2 py-1 text-[11px] font-semibold text-slate-700">{r.title}</p>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         // editor
@@ -319,6 +342,21 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
               </button>
             )}
             <span className="text-xs text-slate-500">{creativePriceLabel(plan, prices, dlKind)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Reference viewer / "browser" lightbox */}
+      {refView && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRefView(null)}>
+          <div className="max-h-full w-full max-w-3xl overflow-auto rounded-xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-center gap-2">
+              <p className="truncate text-sm font-bold text-slate-900">{refView.title || 'Reference'}</p>
+              <button type="button" onClick={() => setRefView(null)} className="ml-auto rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-600">Close</button>
+            </div>
+            <img src={absUrl(refView.url)} alt={refView.title || 'Reference'} className="mx-auto max-h-[70vh] w-auto rounded" />
+            {refView.note && <p className="mt-2 text-xs text-slate-500">{refView.note}</p>}
+            <p className="mt-2 text-xs text-slate-400">Pick a style above and use “Upload image” or “Project photo” as the background to recreate this look.</p>
           </div>
         </div>
       )}

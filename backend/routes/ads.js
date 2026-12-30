@@ -279,6 +279,13 @@ router.get('/creative-templates', requireUser, async (_req, res) => {
     res.json({ templates: list.map((t) => ({ id: String(t._id), kind: t.kind, name: t.name, category: t.category, theme: t.theme, pages: t.pages, source: 'admin' })) });
   } catch (e) { send(res, e); }
 });
+// Reference banners/brochures (admin-uploaded images) shown for inspiration.
+router.get('/creative-references', requireUser, async (_req, res) => {
+  try {
+    const list = await require('../models/CreativeReference').find({ active: true }).sort({ order: 1, createdAt: -1 }).lean();
+    res.json({ references: list.map((r) => ({ id: String(r._id), kind: r.kind, title: r.title, note: r.note, url: r.url })) });
+  } catch (e) { send(res, e); }
+});
 router.post('/find-logos', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adLogos').findLogos(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });

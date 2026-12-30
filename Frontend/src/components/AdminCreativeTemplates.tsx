@@ -38,8 +38,31 @@ export default function AdminCreativeTemplates() {
   const [bgImg, setBgImg] = useState<HTMLImageElement | null>(null);
   const [imgVersion, setImgVersion] = useState(0);
 
+  // Reference images (plain uploaded banners for inspiration — no editor).
+  const [refs, setRefs] = useState<any[]>([]);
+  const [refTitle, setRefTitle] = useState('');
+  const [uploadingRef, setUploadingRef] = useState(false);
+  const refFileRef = useRef<HTMLInputElement>(null);
+
   const loadList = () => api('/creative-templates').then((d) => setList(Array.isArray(d.templates) ? d.templates : [])).catch(() => {});
-  useEffect(() => { loadList(); }, []);
+  const loadRefs = () => api('/creative-references').then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => {});
+  useEffect(() => { loadList(); loadRefs(); }, []);
+
+  const uploadRef = async (file?: File) => {
+    if (!file) return;
+    setErr(''); setUploadingRef(true);
+    try {
+      const fd = new FormData(); fd.append('file', file); fd.append('kind', kind); fd.append('title', refTitle.trim());
+      const res = await fetch(`${API_BASE}/admin/creative-references`, { method: 'POST', headers: authHeader(), body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Upload failed.');
+      setRefTitle(''); await loadRefs();
+    } catch (e: any) { setErr(e?.message || 'Could not upload the reference.'); } finally { setUploadingRef(false); }
+  };
+  const deleteRef = async (id: string) => {
+    if (!window.confirm('Delete this reference image?')) return;
+    try { await api(`/creative-references/${id}`, 'DELETE'); await loadRefs(); } catch (e: any) { setErr(e?.message || 'Could not delete.'); }
+  };
   useEffect(() => () => { bgCache.current.forEach((l) => l.revoke()); }, []);
 
   const ensureBg = async (url?: string): Promise<HTMLImageElement | null> => {
@@ -192,6 +215,27 @@ export default function AdminCreativeTemplates() {
           </div>
         ))}
         {!list.filter((t) => t.kind === kind).length && <p className="text-sm text-slate-400">No {kind} templates yet — start one from a layout above.</p>}
+      </div>
+
+      {/* Reference images (inspiration only — no editor) */}
+      <div className="mt-6 border-t border-slate-200 pt-4">
+        <p className="text-sm font-black text-slate-900">Reference {kind}s (inspiration)</p>
+        <p className="mb-2 text-xs text-slate-500">Upload finished {kind} images for builders to browse. They recreate the look with their own photos/background — no need to build a template here.</p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <input value={refTitle} onChange={(e) => setRefTitle(e.target.value)} placeholder="Title (optional)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <input ref={refFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { uploadRef(e.target.files?.[0]); e.target.value = ''; }} />
+          <button type="button" disabled={uploadingRef} onClick={() => refFileRef.current?.click()} className="flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-60"><Plus size={14} /> {uploadingRef ? 'Uploading…' : 'Upload reference image'}</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+          {refs.filter((r) => r.kind === kind).map((r) => (
+            <div key={r.id} className="group relative overflow-hidden rounded-lg border border-slate-200">
+              <img src={r.url} alt={r.title || 'Reference'} className="h-28 w-full object-cover" />
+              {r.title && <p className="truncate px-1.5 py-1 text-[11px] font-semibold text-slate-700">{r.title}</p>}
+              <button type="button" onClick={() => deleteRef(r.id)} className="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-red-600 shadow"><Trash2 size={13} /></button>
+            </div>
+          ))}
+          {!refs.filter((r) => r.kind === kind).length && <p className="col-span-full text-sm text-slate-400">No reference {kind}s yet.</p>}
+        </div>
       </div>
     </div>
   );
