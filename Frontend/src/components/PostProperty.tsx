@@ -1586,7 +1586,7 @@ const PostProperty = () => {
   const [brochureStep, setBrochureStep] = useState('');
   const [brochureError, setBrochureError] = useState('');
   const [brochureMsg, setBrochureMsg] = useState('');
-  const [brochurePhotos, setBrochurePhotos] = useState<{ key: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[]>([]);
+  const [brochurePhotos, setBrochurePhotos] = useState<{ key: string; sig: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[]>([]);
   const [selectedBrochurePhotos, setSelectedBrochurePhotos] = useState<Set<string>>(new Set());
 
   const handleFetchLinkImages = async () => {
@@ -1726,16 +1726,20 @@ const PostProperty = () => {
 
       // Cut the photos out of the pages at higher resolution.
       setBrochureStep('Cutting out the pictures…');
-      const finds: { key: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[] = [];
+      const finds: { key: string; sig: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[] = [];
       for (const page of [...new Set(photoHits.map((h) => h.page))]) {
         const c = await bro.render(page, 2000);
         for (const h of photoHits.filter((p) => p.page === page)) {
           const file = await cropBoxToFile(c, h, `brochure-${h.kind}-${Date.now()}-${finds.length}.jpg`);
-          if (file) finds.push({ key: `${page}-${finds.length}`, label: h.label, url: URL.createObjectURL(file), file, kind: h.kind, sizeSqft: h.sizeSqft });
+          if (file) finds.push({ key: `${page}-${Date.now()}-${finds.length}`, sig: `${page}|${h.kind}|${h.sizeSqft}|${h.label}`, label: h.label, url: URL.createObjectURL(file), file, kind: h.kind, sizeSqft: h.sizeSqft });
         }
       }
-      setBrochurePhotos((old) => { old.forEach((x) => URL.revokeObjectURL(x.url)); return finds; });
-      setSelectedBrochurePhotos(new Set());
+      // Keep every picture extracted so far (the history stays until the form is
+      // submitted); add only the new ones, dropping exact repeats of an earlier run.
+      const existingSigs = new Set(brochurePhotos.map((x) => x.sig));
+      const fresh = finds.filter((f) => !existingSigs.has(f.sig));
+      finds.filter((f) => existingSigs.has(f.sig)).forEach((f) => URL.revokeObjectURL(f.url));
+      setBrochurePhotos((old) => [...old, ...fresh]);
 
       // Add the units as new cards (de-duped), keeping anything already entered.
       let addedUnits = 0;
@@ -1778,7 +1782,10 @@ const PostProperty = () => {
       });
 
       const parts: string[] = [];
-      parts.push(finds.length ? `Found ${finds.length} picture${finds.length === 1 ? '' : 's'} — tick the ones you want for the gallery.` : 'No gallery pictures were found in the brochure.');
+      const totalPics = brochurePhotos.length + fresh.length;
+      parts.push(fresh.length
+        ? `Found ${fresh.length} new picture${fresh.length === 1 ? '' : 's'}${brochurePhotos.length ? ` (${totalPics} in all — earlier ones are kept)` : ''} — tick the ones you want for the gallery.`
+        : (brochurePhotos.length ? 'No new pictures found — your earlier extracted pictures are still here.' : 'No gallery pictures were found in the brochure.'));
       if (addedUnits) parts.push(`Added ${addedUnits} unit${addedUnits === 1 ? '' : 's'} below — please review the details.`);
       else if (unitHits.length) parts.push('Unit details already match the cards below.');
       if (filledHighlights) parts.push('Filled the project / locality highlights.');
@@ -2187,13 +2194,21 @@ const PostProperty = () => {
   // Lets the builder drop the right unit plan from the brochure straight onto the unit card.
   const brochurePlansForUnit = (unitSize: string) => {
     const plans = brochurePhotos.filter(p => p.kind === 'plan');
-    if (!plans.length) return [];
+    // If nothing was recognised as a plan (or it wasn't extracted properly),
+    // offer every extracted picture so the builder can still pick the exact unit plan.
+    const pool = plans.length ? plans : brochurePhotos;
+    if (!pool.length) return [];
     const size = Number(unitSize);
     if (size > 0) {
-      const matched = plans.filter(p => Number(p.sizeSqft) === size);
+      const matched = pool.filter(p => Number(p.sizeSqft) === size);
       if (matched.length) return matched;
     }
-    return plans;
+    return pool;
+  };
+  // True only when a brochure plan's size exactly matches the unit (for the label).
+  const unitPlanSizeMatched = (unitSize: string) => {
+    const size = Number(unitSize);
+    return size > 0 && brochurePhotos.some(p => p.kind === 'plan' && Number(p.sizeSqft) === size);
   };
 
   // Add a brochure plan picture to a unit as a floor-plan image (runs the room auto-fill too).
@@ -2236,9 +2251,9 @@ const PostProperty = () => {
   const handlePropertyFormChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
     setFormData(prev => ({ ...prev, propertyForm: file }));
-    // A new brochure means the old extracted pictures no longer apply.
-    setBrochurePhotos(old => { old.forEach(x => URL.revokeObjectURL(x.url)); return []; });
-    setSelectedBrochurePhotos(new Set());
+    // Keep any pictures extracted earlier (the history stays until the form is
+    // submitted) — a re-extract of the new brochure adds to them, so a plan that
+    // wasn't picked up the first time isn't lost.
     setBrochureMsg(''); setBrochureError('');
   };
 
@@ -4303,7 +4318,7 @@ const PostProperty = () => {
                   {(unit.existingImageUrls.length + unit.files.length) < MAX_UNIT_IMAGES && brochurePlansForUnit(unit.size).length > 0 && (
                     <div className="mt-2 rounded-lg border border-teal-100 bg-teal-50/60 p-2">
                       <p className="mb-1.5 text-[11px] font-semibold text-teal-800">
-                        From the brochure{Number(unit.size) > 0 ? ` (matched to ${unit.size} Sq Ft)` : ''} — tap a plan to use it here:
+                        From the brochure{unitPlanSizeMatched(unit.size) ? ` (matched to ${unit.size} Sq Ft)` : ''} — tap the unit plan to use it here:
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {brochurePlansForUnit(unit.size).map((plan) => (
