@@ -256,6 +256,9 @@ router.get('/my-project-media', requireUser, async (req, res) => {
 router.post('/brochure-images', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adBrochureImages').findBrochureImages(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });
+router.post('/brochure-extract', requireUser, async (req, res) => {
+  try { res.json(await require('../lib/brochureExtract').extractFromBrochure(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
+});
 router.post('/find-logos', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adLogos').findLogos(req.body || {}, req.user._id)); } catch (e) { send(res, e); }
 });

@@ -57,6 +57,7 @@ import {
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { isAdminUser as checkIsAdminUser } from '../lib/admin';
 import { listingProblem } from '../lib/listingChecks';
+import { openBrochure, pageJpeg, cropBoxToFile } from '../lib/brochure';
 
 declare global {
   interface Window {
@@ -1580,6 +1581,14 @@ const PostProperty = () => {
   const [failedLinkImageUrls, setFailedLinkImageUrls] = useState<Set<string>>(new Set());
   const resolvedLinkImageUrlRef = useRef('');
 
+  // Pull listing photos + unit details out of the uploaded/saved brochure (AI).
+  const [brochureBusy, setBrochureBusy] = useState(false);
+  const [brochureStep, setBrochureStep] = useState('');
+  const [brochureError, setBrochureError] = useState('');
+  const [brochureMsg, setBrochureMsg] = useState('');
+  const [brochurePhotos, setBrochurePhotos] = useState<{ key: string; label: string; url: string; file: File }[]>([]);
+  const [selectedBrochurePhotos, setSelectedBrochurePhotos] = useState<Set<string>>(new Set());
+
   const handleFetchLinkImages = async () => {
     const url = linkImageUrl.trim();
     if (!url) {
@@ -1655,6 +1664,132 @@ const PostProperty = () => {
         return next;
       });
     }
+  };
+
+  // Get the brochure as a blob: the just-chosen file, or (in edit mode) the one already saved.
+  const resolveBrochureBlob = async (): Promise<Blob | null> => {
+    if (formData.propertyForm) return formData.propertyForm;
+    if (isEditMode && existingMedia.propertyFormUrl) {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_ORIGIN}${existingMedia.propertyFormUrl}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!res.ok) throw new Error('Could not open the saved brochure.');
+      return await res.blob();
+    }
+    return null;
+  };
+
+  // One AI pass over the brochure pages: find listing photos (tick-to-add to the gallery) and
+  // unit details (added as new Floor Plans by Unit cards). All logged-in builders can use it.
+  const extractBrochureData = async () => {
+    setBrochureError(''); setBrochureMsg('');
+    let blob: Blob | null;
+    try {
+      blob = await resolveBrochureBlob();
+    } catch (e: any) {
+      setBrochureError(e?.message || 'Could not open the brochure.');
+      return;
+    }
+    if (!blob) {
+      setBrochureError('Upload a brochure first, then extract.');
+      return;
+    }
+    setBrochureBusy(true);
+    setBrochureStep('Opening the brochure…');
+    let bro: Awaited<ReturnType<typeof openBrochure>> | null = null;
+    try {
+      bro = await openBrochure(blob);
+      const token = localStorage.getItem('token');
+      const photoHits: { page: number; label: string; x: number; y: number; w: number; h: number }[] = [];
+      const unitHits: { bhk: string; sizeSqft: string; priceInr: string; plotSqyd: string; dimension: string; facing: string }[] = [];
+      const PER = 6;
+      for (let from = 0; from < bro.count; from += PER) {
+        const nums = Array.from({ length: Math.min(PER, bro.count - from) }, (_, k) => from + k);
+        setBrochureStep(`Reading pages ${from + 1}-${nums[nums.length - 1] + 1} of ${bro.count}…`);
+        const pages: string[] = [];
+        for (const n of nums) pages.push(pageJpeg(await bro.render(n, 1000), 1000));
+        const res = await fetch(`${API_BASE}/ads/brochure-extract`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ pages, projectName: formData.projectName, firstPage: from + 1 })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not read the brochure. Please try again.');
+        for (const p of (data.photos || [])) if (nums[p.page] !== undefined) photoHits.push({ ...p, page: nums[p.page] });
+        for (const u of (data.units || [])) unitHits.push(u);
+      }
+
+      // Cut the photos out of the pages at higher resolution.
+      setBrochureStep('Cutting out the pictures…');
+      const finds: { key: string; label: string; url: string; file: File }[] = [];
+      for (const page of [...new Set(photoHits.map((h) => h.page))]) {
+        const c = await bro.render(page, 2000);
+        for (const h of photoHits.filter((p) => p.page === page)) {
+          const file = await cropBoxToFile(c, h, `brochure-photo-${Date.now()}-${finds.length}.jpg`);
+          if (file) finds.push({ key: `${page}-${finds.length}`, label: h.label, url: URL.createObjectURL(file), file });
+        }
+      }
+      setBrochurePhotos((old) => { old.forEach((x) => URL.revokeObjectURL(x.url)); return finds; });
+      setSelectedBrochurePhotos(new Set());
+
+      // Add the units as new cards (de-duped), keeping anything already entered.
+      let addedUnits = 0;
+      if (unitHits.length) {
+        setFloorPlanUnits((prev) => {
+          const seen = new Set(prev.map((u) => `${u.bedrooms}|${u.size}`.toLowerCase()));
+          const next = [...prev];
+          for (const u of unitHits) {
+            if (next.length >= MAX_FLOOR_PLAN_UNITS) break;
+            const sig = `${u.bhk}|${u.sizeSqft}`.toLowerCase();
+            if (seen.has(sig)) continue;
+            seen.add(sig);
+            next.push({
+              bedrooms: u.bhk || '',
+              size: u.sizeSqft || '',
+              price: u.priceInr || '',
+              plotSizeSqYd: u.plotSqyd || '',
+              dimension: u.dimension || '',
+              unitFacing: u.facing || '',
+              files: [],
+              existingImageUrls: [],
+              rooms: []
+            });
+            addedUnits++;
+          }
+          return next;
+        });
+      }
+
+      const parts: string[] = [];
+      parts.push(finds.length ? `Found ${finds.length} picture${finds.length === 1 ? '' : 's'} — tick the ones you want for the gallery.` : 'No gallery pictures were found in the brochure.');
+      if (addedUnits) parts.push(`Added ${addedUnits} unit${addedUnits === 1 ? '' : 's'} below — please review the details.`);
+      else if (unitHits.length) parts.push('Unit details already match the cards below.');
+      setBrochureMsg(parts.join(' '));
+    } catch (e: any) {
+      setBrochureError(e?.message || 'Could not read the brochure.');
+    } finally {
+      bro?.close();
+      setBrochureStep('');
+      setBrochureBusy(false);
+    }
+  };
+
+  // Tick/untick a brochure picture: add it to (or remove it from) the gallery selection.
+  const toggleBrochurePhoto = (key: string) => {
+    const photo = brochurePhotos.find((p) => p.key === key);
+    if (!photo) return;
+    setSelectedBrochurePhotos((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+        setFormData((fd) => ({ ...fd, images: fd.images.filter((f) => f !== photo.file) }));
+      } else {
+        next.add(key);
+        setFormData((fd) => ({ ...fd, images: [...fd.images, photo.file].slice(0, MAX_GALLERY_IMAGES) }));
+      }
+      return next;
+    });
   };
 
   const handleGalleryImagesChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -2009,6 +2144,10 @@ const PostProperty = () => {
   const handlePropertyFormChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
     setFormData(prev => ({ ...prev, propertyForm: file }));
+    // A new brochure means the old extracted pictures no longer apply.
+    setBrochurePhotos(old => { old.forEach(x => URL.revokeObjectURL(x.url)); return []; });
+    setSelectedBrochurePhotos(new Set());
+    setBrochureMsg(''); setBrochureError('');
   };
 
   const handleCostSheetChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -3748,6 +3887,71 @@ const PostProperty = () => {
           <Upload className="h-6 w-6 text-teal-700" />
           <h2 className="text-xl font-bold text-slate-900">Media Uploads</h2>
         </div>
+
+        {/* Brochure first: upload it, then let AI pull photos + unit details out of it. */}
+        <div className="mb-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4">
+          <span className="mb-2 flex items-center gap-2 font-semibold text-slate-800"><Image className="h-5 w-5 text-teal-700" />Property Brochure</span>
+          <p className="mb-3 text-xs text-slate-500">
+            Upload the project brochure (PDF or image). Then tap “Extract from brochure” to pull its photos into the gallery and its unit sizes/prices into the Floor Plans by Unit cards below.
+          </p>
+          {isEditMode && existingMedia.propertyFormUrl && !formData.propertyForm && (
+            <div className="mb-3 rounded-lg bg-white p-3 text-sm text-slate-600">
+              <span>Current property form is saved. Upload a new one only if you want to replace it.</span>
+              <a
+                href={`${API_ORIGIN}${existingMedia.propertyFormUrl}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 inline-block font-semibold text-teal-700 underline"
+              >
+                View current brochure
+              </a>
+            </div>
+          )}
+          <input type="file" onChange={handlePropertyFormChange} className="w-full rounded bg-white p-2" accept="image/*,.pdf" />
+          {formData.propertyForm && <p className="mt-2 text-sm font-semibold text-teal-700">Selected: {formData.propertyForm.name}</p>}
+
+          {(formData.propertyForm || (isEditMode && existingMedia.propertyFormUrl)) && (
+            <div className="mt-3">
+              <button
+                type="button"
+                onClick={extractBrochureData}
+                disabled={brochureBusy}
+                className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {brochureBusy ? (brochureStep || 'Reading brochure…') : '✨ Extract photos & unit details from brochure'}
+              </button>
+              {brochureError && <p className="mt-2 text-xs font-semibold text-red-600">{brochureError}</p>}
+              {brochureMsg && !brochureError && <p className="mt-2 text-xs font-semibold text-teal-800">{brochureMsg}</p>}
+              {brochurePhotos.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-2 text-[11px] font-semibold text-teal-800">
+                    Tap a picture to add it to the Photo Gallery, tap again to drop it.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {brochurePhotos.map((photo) => {
+                      const isSelected = selectedBrochurePhotos.has(photo.key);
+                      return (
+                        <button
+                          key={photo.key}
+                          type="button"
+                          onClick={() => toggleBrochurePhoto(photo.key)}
+                          title={photo.label}
+                          className={`relative overflow-hidden rounded-lg border-2 transition ${isSelected ? 'border-teal-600' : 'border-transparent hover:border-teal-300'}`}
+                        >
+                          <img src={photo.url} alt={photo.label} className="h-16 w-full object-cover" />
+                          {isSelected && (
+                            <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-teal-600 text-[10px] font-bold text-white">✓</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <div className="grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4">
             <span className="mb-2 flex items-center gap-2 font-semibold text-slate-800"><Image className="h-5 w-5 text-teal-700" />Photo Gallery</span>
@@ -4055,16 +4259,6 @@ const PostProperty = () => {
           )}
         </div>
 
-        <div className="mt-4">
-          <label className="block rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4">
-            <span className="mb-2 flex items-center gap-2 font-semibold text-slate-800"><Image className="h-5 w-5 text-teal-700" />Property Brochure</span>
-            {isEditMode && existingMedia.propertyFormUrl && !formData.propertyForm && (
-              <p className="mb-3 rounded-lg bg-white p-3 text-sm text-slate-600">Current property form is saved. Upload a new one only if you want to replace it.</p>
-            )}
-            <input type="file" onChange={handlePropertyFormChange} className="w-full rounded bg-white p-2" accept="image/*,.pdf" />
-            {formData.propertyForm && <p className="mt-2 text-sm font-semibold text-teal-700">Selected: {formData.propertyForm.name}</p>}
-          </label>
-        </div>
         <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
           <div>
             <label className="mb-2 block text-sm font-semibold text-slate-800">Possession Date</label>
