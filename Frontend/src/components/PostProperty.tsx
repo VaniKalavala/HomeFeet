@@ -1586,7 +1586,7 @@ const PostProperty = () => {
   const [brochureStep, setBrochureStep] = useState('');
   const [brochureError, setBrochureError] = useState('');
   const [brochureMsg, setBrochureMsg] = useState('');
-  const [brochurePhotos, setBrochurePhotos] = useState<{ key: string; label: string; url: string; file: File }[]>([]);
+  const [brochurePhotos, setBrochurePhotos] = useState<{ key: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[]>([]);
   const [selectedBrochurePhotos, setSelectedBrochurePhotos] = useState<Set<string>>(new Set());
 
   const handleFetchLinkImages = async () => {
@@ -1701,7 +1701,7 @@ const PostProperty = () => {
     try {
       bro = await openBrochure(blob);
       const token = localStorage.getItem('token');
-      const photoHits: { page: number; label: string; x: number; y: number; w: number; h: number }[] = [];
+      const photoHits: { page: number; kind: 'plan' | 'photo'; label: string; sizeSqft: string; x: number; y: number; w: number; h: number }[] = [];
       const unitHits: { bhk: string; sizeSqft: string; priceInr: string; plotSqyd: string; dimension: string; facing: string }[] = [];
       const PER = 6;
       for (let from = 0; from < bro.count; from += PER) {
@@ -1722,12 +1722,12 @@ const PostProperty = () => {
 
       // Cut the photos out of the pages at higher resolution.
       setBrochureStep('Cutting out the pictures…');
-      const finds: { key: string; label: string; url: string; file: File }[] = [];
+      const finds: { key: string; label: string; url: string; file: File; kind: 'plan' | 'photo'; sizeSqft: string }[] = [];
       for (const page of [...new Set(photoHits.map((h) => h.page))]) {
         const c = await bro.render(page, 2000);
         for (const h of photoHits.filter((p) => p.page === page)) {
-          const file = await cropBoxToFile(c, h, `brochure-photo-${Date.now()}-${finds.length}.jpg`);
-          if (file) finds.push({ key: `${page}-${finds.length}`, label: h.label, url: URL.createObjectURL(file), file });
+          const file = await cropBoxToFile(c, h, `brochure-${h.kind}-${Date.now()}-${finds.length}.jpg`);
+          if (file) finds.push({ key: `${page}-${finds.length}`, label: h.label, url: URL.createObjectURL(file), file, kind: h.kind, sizeSqft: h.sizeSqft });
         }
       }
       setBrochurePhotos((old) => { old.forEach((x) => URL.revokeObjectURL(x.url)); return finds; });
@@ -2123,15 +2123,15 @@ const PostProperty = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formData.squareFeetPrice, floorPlanUnits.length]);
 
-  const handleUnitFloorPlanFileChange = async (unitIndex: number, e: ChangeEvent<HTMLInputElement>) => {
-    const incoming = Array.from(e.target.files || []);
+  // Add floor-plan image files to a unit (capped) and auto-extract room dimensions from the first
+  // image with AI. Shared by the file picker and the "use a plan from the brochure" buttons.
+  const addFloorPlanFilesToUnit = async (unitIndex: number, incoming: File[]) => {
     if (!incoming.length) return;
     setFloorPlanUnits(prev => prev.map((unit, i) => {
       if (i !== unitIndex) return unit;
       const combined = [...unit.files, ...incoming].slice(0, MAX_UNIT_IMAGES);
       return { ...unit, files: combined };
     }));
-    e.target.value = '';
     // Auto-extract room dimensions from first image using AI
     const firstImage = incoming.find(f => f.type.startsWith('image/'));
     if (!firstImage) return;
@@ -2158,6 +2158,32 @@ const PostProperty = () => {
     } catch {
       // silent — AI extraction is best-effort
     }
+  };
+
+  const handleUnitFloorPlanFileChange = async (unitIndex: number, e: ChangeEvent<HTMLInputElement>) => {
+    const incoming = Array.from(e.target.files || []);
+    e.target.value = '';
+    await addFloorPlanFilesToUnit(unitIndex, incoming);
+  };
+
+  // The brochure plans that match a unit's flat size (exact size match first; if none, every plan).
+  // Lets the builder drop the right unit plan from the brochure straight onto the unit card.
+  const brochurePlansForUnit = (unitSize: string) => {
+    const plans = brochurePhotos.filter(p => p.kind === 'plan');
+    if (!plans.length) return [];
+    const size = Number(unitSize);
+    if (size > 0) {
+      const matched = plans.filter(p => Number(p.sizeSqft) === size);
+      if (matched.length) return matched;
+    }
+    return plans;
+  };
+
+  // Add a brochure plan picture to a unit as a floor-plan image (runs the room auto-fill too).
+  const useBrochurePlanForUnit = async (unitIndex: number, key: string) => {
+    const plan = brochurePhotos.find(p => p.key === key);
+    if (!plan) return;
+    await addFloorPlanFilesToUnit(unitIndex, [plan.file]);
   };
   const removeUnitFile = (unitIndex: number, fileIndex: number) => {
     setFloorPlanUnits(prev => prev.map((unit, i) =>
@@ -4255,6 +4281,30 @@ const PostProperty = () => {
                         accept="image/*"
                       />
                     </label>
+                  )}
+                  {/* Plans found in the brochure, matched to this unit's flat size — tap to use. */}
+                  {(unit.existingImageUrls.length + unit.files.length) < MAX_UNIT_IMAGES && brochurePlansForUnit(unit.size).length > 0 && (
+                    <div className="mt-2 rounded-lg border border-teal-100 bg-teal-50/60 p-2">
+                      <p className="mb-1.5 text-[11px] font-semibold text-teal-800">
+                        From the brochure{Number(unit.size) > 0 ? ` (matched to ${unit.size} Sq Ft)` : ''} — tap a plan to use it here:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {brochurePlansForUnit(unit.size).map((plan) => (
+                          <button
+                            key={plan.key}
+                            type="button"
+                            onClick={() => useBrochurePlanForUnit(unitIndex, plan.key)}
+                            title={plan.label}
+                            className="relative overflow-hidden rounded-lg border-2 border-transparent transition hover:border-teal-500"
+                          >
+                            <img src={plan.url} alt={plan.label} className="h-16 w-16 object-cover" />
+                            {plan.sizeSqft && (
+                              <span className="absolute inset-x-0 bottom-0 bg-slate-950/60 px-1 text-center text-[9px] font-bold text-white">{plan.sizeSqft} sft</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
 

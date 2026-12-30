@@ -14,14 +14,19 @@ Return two things.
 1) photos: the pictures on these pages that would look good in the listing's photo gallery -
    building exteriors and elevation renderings, interiors, the clubhouse and amenity pictures
    (swimming pool, gym, gardens, kids' play area, sports courts, lobby and the like - photos or 3D
-   renderings), and floor / unit / site / master / layout plans. For each picture give the page
-   number, a short label (for a plan: its type and size if shown, e.g. "3BHK - 1,650 sft"; for a
-   photo: what it shows, e.g. "Clubhouse" or "Building elevation") and a tight box around the
-   picture itself as x, y, width and height in thousandths of the page width and height (0 to 1000,
-   top-left is 0,0). The box holds the whole picture - for a plan include its own room labels and
-   dimensions - but not the page heading, page number, logos or blocks of text around it. If one
-   page has several separate pictures, give each its own box. A full-page picture can use the whole
-   page. Leave out: logos, icons, specification tables, text-only pages, location maps and anything
+   renderings), and floor / unit / site / master / layout plans. For each picture give:
+   - page: the page number;
+   - kind: "plan" if it is a floor / unit / flat / villa plan (a layout drawing with rooms), else "photo";
+   - label: a short label (for a plan, its type and size if shown, e.g. "3BHK - 1,650 sft"; for a
+     photo, what it shows, e.g. "Clubhouse" or "Building elevation");
+   - sizeSqft: for a plan, the unit's built-up / saleable size in square feet that the plan is for,
+     digits only, e.g. "1650" ("" if the plan does not show a size, and always "" for a photo);
+   - a tight box around the picture itself as x, y, width and height in thousandths of the page
+     width and height (0 to 1000, top-left is 0,0). The box holds the whole picture - for a plan
+     include its own room labels and dimensions - but not the page heading, page number, logos or
+     blocks of text around it. If one page has several separate pictures, give each its own box. A
+     full-page picture can use the whole page.
+   Leave out: logos, icons, specification tables, text-only pages, location maps and anything
    smaller than about a tenth of the page width.
 
 2) units: one entry for each distinct flat / villa / plot configuration the brochure offers, so the
@@ -50,10 +55,12 @@ const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['page', 'label', 'x', 'y', 'w', 'h'],
+        required: ['page', 'kind', 'label', 'sizeSqft', 'x', 'y', 'w', 'h'],
         properties: {
           page: { type: 'integer' },
+          kind: { type: 'string', enum: ['plan', 'photo'] },
           label: { type: 'string' },
+          sizeSqft: { type: 'string' },
           x: { type: 'integer' }, y: { type: 'integer' }, w: { type: 'integer' }, h: { type: 'integer' }
         }
       }
@@ -139,7 +146,8 @@ async function extractFromBrochure(body = {}, userId = '') {
     const page = Number(l.page) - 1;
     const x = Math.max(0, Math.min(1000, Number(l.x) || 0)), y = Math.max(0, Math.min(1000, Number(l.y) || 0));
     const w = Math.max(0, Math.min(1000 - x, Number(l.w) || 0)), h = Math.max(0, Math.min(1000 - y, Number(l.h) || 0));
-    return { page, label: clean(l.label, 60) || 'Photo', x: x / 1000, y: y / 1000, w: w / 1000, h: h / 1000 };
+    const kind = l.kind === 'plan' ? 'plan' : 'photo';
+    return { page, kind, label: clean(l.label, 60) || (kind === 'plan' ? 'Floor plan' : 'Photo'), sizeSqft: kind === 'plan' ? digits(l.sizeSqft) : '', x: x / 1000, y: y / 1000, w: w / 1000, h: h / 1000 };
   }).filter((l) => pages[l.page] && l.w >= 0.08 && l.h >= 0.06).slice(0, MAX_PHOTOS);
   const units = (Array.isArray(out?.units) ? out.units : []).map((u) => ({
     page: Math.max(0, Number(u.page) - 1),
