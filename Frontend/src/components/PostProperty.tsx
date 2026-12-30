@@ -1703,6 +1703,8 @@ const PostProperty = () => {
       const token = localStorage.getItem('token');
       const photoHits: { page: number; kind: 'plan' | 'photo'; label: string; sizeSqft: string; x: number; y: number; w: number; h: number }[] = [];
       const unitHits: { bhk: string; sizeSqft: string; priceInr: string; plotSqyd: string; dimension: string; facing: string }[] = [];
+      const projectHl = new Set<string>();
+      const localityHl = new Set<string>();
       const PER = 6;
       for (let from = 0; from < bro.count; from += PER) {
         const nums = Array.from({ length: Math.min(PER, bro.count - from) }, (_, k) => from + k);
@@ -1718,6 +1720,8 @@ const PostProperty = () => {
         if (!res.ok) throw new Error(data.error || 'Could not read the brochure. Please try again.');
         for (const p of (data.photos || [])) if (nums[p.page] !== undefined) photoHits.push({ ...p, page: nums[p.page] });
         for (const u of (data.units || [])) unitHits.push(u);
+        for (const h of (data.projectHighlights || [])) if (h) projectHl.add(String(h));
+        for (const h of (data.localityHighlights || [])) if (h) localityHl.add(String(h));
       }
 
       // Cut the photos out of the pages at higher resolution.
@@ -1761,10 +1765,23 @@ const PostProperty = () => {
         });
       }
 
+      // Fill the highlight boxes if they're still empty — never overwrite what the builder wrote.
+      let filledHighlights = false;
+      const projectText = [...projectHl].join(', ');
+      const localityText = [...localityHl].join(', ');
+      setFormData((fd) => {
+        const patch: Partial<typeof fd> = {};
+        if (projectText && !fd.projectHighlights.trim()) patch.projectHighlights = projectText;
+        if (localityText && !fd.localityHighlights.trim()) patch.localityHighlights = localityText;
+        if (Object.keys(patch).length) filledHighlights = true;
+        return Object.keys(patch).length ? { ...fd, ...patch } : fd;
+      });
+
       const parts: string[] = [];
       parts.push(finds.length ? `Found ${finds.length} picture${finds.length === 1 ? '' : 's'} — tick the ones you want for the gallery.` : 'No gallery pictures were found in the brochure.');
       if (addedUnits) parts.push(`Added ${addedUnits} unit${addedUnits === 1 ? '' : 's'} below — please review the details.`);
       else if (unitHits.length) parts.push('Unit details already match the cards below.');
+      if (filledHighlights) parts.push('Filled the project / locality highlights.');
       setBrochureMsg(parts.join(' '));
     } catch (e: any) {
       setBrochureError(e?.message || 'Could not read the brochure.');
