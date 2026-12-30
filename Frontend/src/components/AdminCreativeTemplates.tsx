@@ -11,6 +11,7 @@ import {
 } from '../lib/creatives';
 import { builtinTemplates, cloneTemplate, THEME_LIST } from '../lib/creativeTemplates';
 import CreativeEditor from './CreativeEditor';
+import BannerMaker from './BannerMaker';
 
 const authHeader = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
 const api = async (path: string, method = 'GET', body?: object) => {
@@ -44,9 +45,25 @@ export default function AdminCreativeTemplates() {
   const [uploadingRef, setUploadingRef] = useState(false);
   const refFileRef = useRef<HTMLInputElement>(null);
 
+  // The admin's own projects, so they can design a banner (and use references) here too.
+  const [properties, setProperties] = useState<any[]>([]);
+  const [showStudio, setShowStudio] = useState(false);
+
   const loadList = () => api('/creative-templates').then((d) => setList(Array.isArray(d.templates) ? d.templates : [])).catch(() => {});
   const loadRefs = () => api('/creative-references').then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => {});
-  useEffect(() => { loadList(); loadRefs(); }, []);
+  const loadProperties = async () => {
+    const token = localStorage.getItem('token') || '';
+    const headers = { Authorization: `Bearer ${token}` };
+    try {
+      let res = await fetch(`${API_BASE}/user-properties`, { headers });
+      if (!res.ok) {
+        const phone = localStorage.getItem('phone');
+        if (phone) res = await fetch(`${API_BASE}/user-properties-by-phone/${phone}`, { headers });
+      }
+      if (res.ok) { const d = await res.json(); setProperties(Array.isArray(d) ? d : []); }
+    } catch { /* ignore */ }
+  };
+  useEffect(() => { loadList(); loadRefs(); loadProperties(); }, []);
 
   const uploadRef = async (file?: File) => {
     if (!file) return;
@@ -181,6 +198,18 @@ export default function AdminCreativeTemplates() {
   }
 
   return (
+    <div>
+    {/* Design a banner for a project right here (same studio builders use —
+        reference banners, "Use for my project", logo maker, elevation upload). */}
+    <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-black text-slate-900">Design a banner / brochure for a project</h2>
+        <button type="button" onClick={() => setShowStudio((s) => !s)} className="ml-auto rounded-lg bg-teal-700 px-3 py-1.5 text-sm font-bold text-white">{showStudio ? 'Hide studio' : 'Open studio'}</button>
+      </div>
+      {!showStudio && <p className="mt-1 text-xs text-slate-500">Open the studio to pick a project, choose a reference banner and tap “Use for my project”, add your elevation image and logo, then download.</p>}
+      {showStudio && <div className="mt-3"><BannerMaker properties={properties} /></div>}
+    </div>
+
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-black text-slate-900">Banner & Brochure templates</h2>
@@ -237,6 +266,7 @@ export default function AdminCreativeTemplates() {
           {!refs.filter((r) => r.kind === kind).length && <p className="col-span-full text-sm text-slate-400">No reference {kind}s yet.</p>}
         </div>
       </div>
+    </div>
     </div>
   );
 }
