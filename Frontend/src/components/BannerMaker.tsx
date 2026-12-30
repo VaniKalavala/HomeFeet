@@ -8,10 +8,10 @@ import { Image as ImageIcon, Download, Megaphone, Palette, Check, ChevronLeft } 
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import {
   drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData,
-  BANNER_SIZES, BROCHURE_PAGE, THEMES,
-  type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage
+  generateLogo, LOGO_STYLES, BANNER_SIZES, BROCHURE_PAGE, THEMES,
+  type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage, type LogoStyle
 } from '../lib/creatives';
-import { builtinTemplates, mergeTemplates, cloneTemplate, THEME_LIST } from '../lib/creativeTemplates';
+import { builtinTemplates, mergeTemplates, cloneTemplate, THEME_LIST, REFERENCE_TEMPLATE_ID } from '../lib/creativeTemplates';
 import CreativeEditor from './CreativeEditor';
 import {
   fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel,
@@ -55,6 +55,17 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   const [bgImg, setBgImg] = useState<HTMLImageElement | null>(null);
   const [imgVersion, setImgVersion] = useState(0);
 
+  // Logo source: the saved company logo, an uploaded file, or a generated monogram.
+  const [logoSource, setLogoSource] = useState<'saved' | 'upload' | 'made' | 'none'>('none');
+  const [logoText, setLogoText] = useState('');
+  const [logoStyle, setLogoStyle] = useState<LogoStyle>('circle');
+  const [logoBg, setLogoBg] = useState('#0AA6A6');
+  const [logoFg, setLogoFg] = useState('#ffffff');
+  const [showLogoMaker, setShowLogoMaker] = useState(false);
+  const uploadedLogoRef = useRef<LoadedImage | null>(null);
+  const logoFileRef = useRef<HTMLInputElement>(null);
+  const savedLogoRef = useRef<HTMLImageElement | null>(null); // the company logo from the project, if any
+
   // editable project-level fields
   const [name, setName] = useState('');
   const [priceText, setPriceText] = useState('');
@@ -66,6 +77,14 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   const [adminTemplates, setAdminTemplates] = useState<CreativeTemplate[]>([]);
   const [references, setReferences] = useState<Array<{ id: string; kind: string; title?: string; note?: string; url: string }>>([]);
   const [refView, setRefView] = useState<{ title?: string; note?: string; url: string } | null>(null);
+  const [guideRef, setGuideRef] = useState<{ url: string; title?: string } | null>(null); // reference image to match while editing
+  const [showGuide, setShowGuide] = useState(true);
+
+  // An elevation / main image the builder uploads for this banner (used as the
+  // first project photo, so the reference-style template's Elevation shows it).
+  const [elevation, setElevation] = useState<HTMLImageElement | null>(null);
+  const elevationRef = useRef<LoadedImage | null>(null);
+  const elevationFileRef = useRef<HTMLInputElement>(null);
   const [working, setWorking] = useState<CreativeTemplate | null>(null); // the template being edited (a clone)
   const [sizeKey, setSizeKey] = useState<BannerSizeKey>('square');
   const [pageIdx, setPageIdx] = useState(0);
@@ -99,7 +118,8 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     const d = buildCreativeData(selected, {});
     setName(d.projectName); setPriceText(d.priceText); setOffer('');
     setContactName(localStorage.getItem('name') || ''); setContactPhone(localStorage.getItem('phone') || '');
-    setWorking(null);
+    setWorking(null); setLogoText(d.projectName); setShowLogoMaker(false);
+    setGuideRef(null); elevationRef.current?.revoke(); elevationRef.current = null; setElevation(null);
 
     let cancelled = false;
     const gallery: string[] = (Array.isArray(selected.images) && selected.images.length ? selected.images : (selected.imageUrl ? [selected.imageUrl] : []))
@@ -113,13 +133,57 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
       let lg: HTMLImageElement | null = null;
       if (logoUrl) { try { const li = await loadImage(logoUrl); if (!cancelled) { loadedRef.current.push(li); lg = li.img; } } catch { /* skip */ } }
       if (cancelled) return;
-      setPhotos(ps); setLogo(lg); setImgVersion((v) => v + 1);
+      savedLogoRef.current = lg;
+      setPhotos(ps); setLogo(lg); setLogoSource(lg ? 'saved' : 'none'); setImgVersion((v) => v + 1);
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
-  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); }, []);
+  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); uploadedLogoRef.current?.revoke(); elevationRef.current?.revoke(); }, []);
+
+  // ---- logo source handlers ----
+  const applyLogo = (img: HTMLImageElement | null, source: 'saved' | 'upload' | 'made' | 'none') => {
+    setLogo(img); setLogoSource(source); setImgVersion((v) => v + 1);
+  };
+  const useSavedLogo = () => applyLogo(savedLogoRef.current, 'saved');
+  const clearLogo = () => applyLogo(null, 'none');
+  const onUploadLogo = async (file?: File) => {
+    if (!file) return;
+    try {
+      const url = URL.createObjectURL(file);
+      const img = new Image(); img.src = url; await img.decode();
+      uploadedLogoRef.current?.revoke();
+      uploadedLogoRef.current = { img, revoke: () => URL.revokeObjectURL(url) };
+      applyLogo(img, 'upload');
+    } catch { setErr('Could not open that logo. Use a PNG or JPG.'); }
+  };
+  // Live-regenerate the monogram logo while the maker is the chosen source.
+  useEffect(() => {
+    if (logoSource !== 'made') return;
+    let cancelled = false;
+    generateLogo({ text: logoText || name, style: logoStyle, bg: logoBg, fg: logoFg })
+      .then((img) => { if (!cancelled) { setLogo(img); setImgVersion((v) => v + 1); } }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [logoSource, logoText, logoStyle, logoBg, logoFg, name]);
+
+  // Pick a reference → start a reference-style banner for this project, with the
+  // reference shown as a guide. The builder then adds their elevation & details.
+  const recreateFromReference = (ref: { url: string; title?: string }) => {
+    const tpl = builtinTemplates('banner').find((t) => t.id === REFERENCE_TEMPLATE_ID);
+    setKind('banner'); setRefView(null); setGuideRef({ url: ref.url, title: ref.title }); setShowGuide(true);
+    if (tpl) openTemplate(tpl);
+  };
+  const onUploadElevation = async (file?: File) => {
+    if (!file) return;
+    try {
+      const url = URL.createObjectURL(file);
+      const img = new Image(); img.src = url; await img.decode();
+      elevationRef.current?.revoke();
+      elevationRef.current = { img, revoke: () => URL.revokeObjectURL(url) };
+      setElevation(img); setImgVersion((v) => v + 1);
+    } catch { setErr('Could not open that image.'); }
+  };
 
   const ensureBg = async (url?: string): Promise<HTMLImageElement | null> => {
     if (!url) return null;
@@ -140,8 +204,9 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.background?.url, currentPage?.background?.type, pageIdx, working?.id]);
 
-  const images: CreativeImages = { logo, photos, background: bgImg };
-  const thumbImages: CreativeImages = { logo, photos, background: null };
+  const effPhotos = useMemo(() => (elevation ? [elevation, ...photos] : photos), [elevation, photos]);
+  const images: CreativeImages = { logo, photos: effPhotos, background: bgImg };
+  const thumbImages: CreativeImages = { logo, photos: effPhotos, background: null };
 
   const pageDims = () => (kind === 'banner'
     ? (BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0])
@@ -164,9 +229,9 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
 
   // ---- rendering a page to an offscreen canvas (with its own background) ----
   const renderPage = async (page: TemplatePage, W: number, H: number): Promise<HTMLCanvasElement> => {
-    const bg = page.background?.type === 'image' ? await ensureBg(page.background.url) : page.background?.type === 'photo' ? photos[0] : null;
+    const bg = page.background?.type === 'image' ? await ensureBg(page.background.url) : page.background?.type === 'photo' ? effPhotos[0] : null;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
-    drawPage(c.getContext('2d')!, W, H, page, data, THEMES[working!.theme] || THEMES.teal, { logo, photos, background: bg });
+    drawPage(c.getContext('2d')!, W, H, page, data, THEMES[working!.theme] || THEMES.teal, { logo, photos: effPhotos, background: bg });
     return c;
   };
 
@@ -262,14 +327,21 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
           {references.filter((r) => r.kind === kind).length > 0 && (
             <div className="mt-5 border-t border-slate-200 pt-4">
               <p className="text-sm font-black text-slate-900">Reference {kind}s for inspiration</p>
-              <p className="mb-2 text-xs text-slate-500">Open one to see the look, then pick a style above and recreate it with your own background and project photos.</p>
+              <p className="mb-2 text-xs text-slate-500">Pick one to start a banner for this project in that style — then add your elevation image and details.</p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 {references.filter((r) => r.kind === kind).map((r) => (
-                  <button key={r.id} type="button" onClick={() => setRefView(r)}
-                    className="group overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-left transition hover:border-[#0AA6A6]">
-                    <img src={absUrl(r.url)} alt={r.title || 'Reference'} className="h-32 w-full object-cover" />
-                    {r.title && <p className="truncate px-2 py-1 text-[11px] font-semibold text-slate-700">{r.title}</p>}
-                  </button>
+                  <div key={r.id} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <button type="button" onClick={() => recreateFromReference(r)} title="Use this reference for your project"
+                      className="block w-full text-left transition hover:opacity-90">
+                      <img src={absUrl(r.url)} alt={r.title || 'Reference'} className="h-32 w-full object-cover" />
+                    </button>
+                    <div className="flex items-center gap-1 px-2 py-1">
+                      <span className="truncate text-[11px] font-semibold text-slate-700">{r.title || 'Reference'}</span>
+                      <button type="button" onClick={() => setRefView(r)} className="ml-auto shrink-0 text-[11px] font-semibold text-[#0AA6A6]">View</button>
+                    </div>
+                    <button type="button" onClick={() => recreateFromReference(r)}
+                      className="w-full rounded-b-lg bg-[#0AA6A6] px-2 py-1 text-[11px] font-bold text-white">Use for my project</button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -279,7 +351,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
         // editor
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setWorking(null)} className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-700"><ChevronLeft size={15} /> Styles</button>
+            <button type="button" onClick={() => { setWorking(null); setGuideRef(null); }} className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-700"><ChevronLeft size={15} /> Styles</button>
             <span className="text-sm font-semibold text-slate-700">{working.name}</span>
             {kind === 'banner' ? (
               <div className="ml-auto flex flex-wrap gap-1">
@@ -306,6 +378,29 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
             <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="Contact phone" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
 
+          {/* reference guide — the banner the builder is recreating */}
+          {guideRef && (
+            <div className="mb-3 flex items-start gap-3 rounded-lg border border-[#0AA6A6]/40 bg-[#0AA6A6]/5 p-2">
+              {showGuide && <img src={absUrl(guideRef.url)} alt="Reference" className="h-24 w-auto rounded border border-slate-200" />}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-slate-700">Recreating: {guideRef.title || 'reference banner'}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Add your elevation image below, edit the title/price/features, drag anything to match the reference, then download.</p>
+                <button type="button" onClick={() => setShowGuide((s) => !s)} className="mt-1 text-[11px] font-semibold text-[#0AA6A6]">{showGuide ? 'Hide reference' : 'Show reference'}</button>
+              </div>
+            </div>
+          )}
+
+          {/* elevation / main image upload — becomes the first project photo */}
+          <div className="mb-3 rounded-lg border border-slate-200 p-2">
+            <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><ImageIcon size={13} /> Elevation / main image</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => elevationFileRef.current?.click()} className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-bold text-white">Upload elevation image</button>
+              <input ref={elevationFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { onUploadElevation(e.target.files?.[0]); e.target.value = ''; }} />
+              {elevation && <button type="button" onClick={() => { elevationRef.current?.revoke(); elevationRef.current = null; setElevation(null); setImgVersion((v) => v + 1); }} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-600">Remove</button>}
+              <span className="text-[11px] text-slate-400">{elevation ? 'Using your uploaded image.' : 'Uses the project’s first photo until you upload one.'}</span>
+            </div>
+          </div>
+
           {/* theme switcher */}
           <div className="mb-3">
             <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><Palette size={13} /> Theme</p>
@@ -317,6 +412,49 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* logo source — use the saved company logo, upload one, or create a monogram */}
+          <div className="mb-3 rounded-lg border border-slate-200 p-2">
+            <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><ImageIcon size={13} /> Logo</p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {savedLogoRef.current && (
+                <button type="button" onClick={() => { setShowLogoMaker(false); useSavedLogo(); }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${logoSource === 'saved' ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>Saved logo</button>
+              )}
+              <button type="button" onClick={() => { setShowLogoMaker(false); logoFileRef.current?.click(); }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${logoSource === 'upload' ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>Upload logo</button>
+              <input ref={logoFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { onUploadLogo(e.target.files?.[0]); e.target.value = ''; }} />
+              <button type="button" onClick={() => { const th = THEMES[working.theme]; if (th) { setLogoBg(th.accent); setLogoFg(th.onAccent || '#ffffff'); } setShowLogoMaker(true); setLogoSource('made'); }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${logoSource === 'made' ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>Create a logo</button>
+              <button type="button" onClick={() => { setShowLogoMaker(false); clearLogo(); }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${logoSource === 'none' ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>No logo</button>
+              {!savedLogoRef.current && <span className="text-[11px] text-slate-400">No saved logo — create one for this project.</span>}
+            </div>
+
+            {showLogoMaker && (
+              <div className="mt-2 grid gap-2 rounded-lg bg-slate-50 p-2 sm:grid-cols-[1fr_auto]">
+                <div className="space-y-2">
+                  <input value={logoText} onChange={(e) => setLogoText(e.target.value)} placeholder="Logo text (project / company)" className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+                  <div className="flex flex-wrap gap-1">
+                    {LOGO_STYLES.map((s) => (
+                      <button key={s.key} type="button" onClick={() => setLogoStyle(s.key)}
+                        className={`rounded border px-2 py-1 text-[11px] font-semibold ${logoStyle === s.key ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{s.label}</button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                    <label className="flex items-center gap-1">Shape<input type="color" value={logoBg} onChange={(e) => setLogoBg(e.target.value)} className="h-6 w-8 rounded border border-slate-300" /></label>
+                    <label className="flex items-center gap-1">Letters<input type="color" value={logoFg} onChange={(e) => setLogoFg(e.target.value)} className="h-6 w-8 rounded border border-slate-300" /></label>
+                  </div>
+                  <p className="text-[11px] text-slate-400">Drag the logo on the picture to place it; resize it with the Logo element.</p>
+                </div>
+                {logo && (
+                  <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2">
+                    <img src={logo.src} alt="Logo preview" className="h-20 w-20 object-contain" />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {err && <p className="mb-2 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
@@ -352,11 +490,12 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
           <div className="max-h-full w-full max-w-3xl overflow-auto rounded-xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center gap-2">
               <p className="truncate text-sm font-bold text-slate-900">{refView.title || 'Reference'}</p>
-              <button type="button" onClick={() => setRefView(null)} className="ml-auto rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-600">Close</button>
+              <button type="button" onClick={() => recreateFromReference(refView!)} className="ml-auto rounded-lg bg-[#0AA6A6] px-3 py-1 text-xs font-bold text-white">Use for my project</button>
+              <button type="button" onClick={() => setRefView(null)} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-600">Close</button>
             </div>
             <img src={absUrl(refView.url)} alt={refView.title || 'Reference'} className="mx-auto max-h-[70vh] w-auto rounded" />
             {refView.note && <p className="mt-2 text-xs text-slate-500">{refView.note}</p>}
-            <p className="mt-2 text-xs text-slate-400">Pick a style above and use “Upload image” or “Project photo” as the background to recreate this look.</p>
+            <p className="mt-2 text-xs text-slate-400">“Use for my project” starts a banner in this style with your details — then add your elevation image and recolour it.</p>
           </div>
         </div>
       )}

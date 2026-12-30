@@ -117,6 +117,57 @@ export const loadImage = async (url: string, auth?: string): Promise<LoadedImage
   }
 };
 
+// ---------- logo maker ----------
+// For projects (especially new ones) that don't have a logo yet, generate a
+// simple monogram / wordmark logo on a transparent canvas so it composites
+// cleanly over a photo. Returns a decoded <img> ready to use as images.logo.
+export type LogoStyle = 'circle' | 'rounded' | 'square' | 'wordmark';
+export const LOGO_STYLES: { key: LogoStyle; label: string }[] = [
+  { key: 'circle', label: 'Circle' }, { key: 'rounded', label: 'Rounded' },
+  { key: 'square', label: 'Square' }, { key: 'wordmark', label: 'Wordmark' }
+];
+export const logoInitials = (name: string): string => {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 'HF';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+};
+export const generateLogo = async (opts: { text: string; style?: LogoStyle; bg?: string; fg?: string }): Promise<HTMLImageElement> => {
+  const style = opts.style || 'circle';
+  const bg = opts.bg || '#0AA6A6';
+  const fg = opts.fg || '#ffffff';
+  const name = String(opts.text || '').trim() || 'New Project';
+  const S = 600;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d')!;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+
+  if (style === 'wordmark') {
+    const words = name.split(/\s+/).filter(Boolean).slice(0, 3);
+    const line = words.join(' ');
+    c.width = 1000; c.height = 360;
+    const pad = 40; let fs = 150;
+    ctx.font = `800 ${fs}px Georgia, serif`;
+    while (ctx.measureText(line).width > c.width - pad * 2 && fs > 40) { fs -= 6; ctx.font = `800 ${fs}px Georgia, serif`; }
+    ctx.fillStyle = bg;
+    roundRect(ctx, pad, c.height / 2 - fs * 0.78, c.width - pad * 2, fs * 1.56, fs * 0.28); ctx.fill();
+    ctx.fillStyle = fg; ctx.font = `800 ${fs}px Georgia, serif`;
+    ctx.fillText(line, c.width / 2, c.height / 2 + fs * 0.03);
+    const img = new Image(); img.src = c.toDataURL('image/png'); await img.decode().catch(() => {}); return img;
+  }
+
+  c.width = S; c.height = S;
+  const m = S / 2, r = S * 0.44;
+  ctx.fillStyle = bg;
+  if (style === 'circle') { ctx.beginPath(); ctx.arc(m, m, r, 0, Math.PI * 2); ctx.fill(); }
+  else { roundRect(ctx, m - r, m - r, r * 2, r * 2, style === 'rounded' ? r * 0.3 : r * 0.04); ctx.fill(); }
+  const initials = logoInitials(name);
+  ctx.fillStyle = fg;
+  ctx.font = `800 ${initials.length > 1 ? S * 0.34 : S * 0.44}px Georgia, serif`;
+  ctx.fillText(initials, m, m + S * 0.02);
+  const img = new Image(); img.src = c.toDataURL('image/png'); await img.decode().catch(() => {}); return img;
+};
+
 // ---------- drawing helpers ----------
 const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));

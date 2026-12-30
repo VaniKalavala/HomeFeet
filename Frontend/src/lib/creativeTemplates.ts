@@ -29,6 +29,22 @@ const L = (o: Partial<Layer> & { type: LayerType }): Layer => ({ id: `l${++seq}`
 const scrimBottom = (): Layer => L({ type: 'shape', label: 'Shade', x: 0, y: 0.3, w: 1, h: 0.7, gradient: true, color: 'rgba(0,0,0,0.88)', radius: 0, z: 1 });
 const scrimTop = (): Layer => L({ type: 'shape', label: 'Shade', x: 0, y: 0, w: 1, h: 0.55, gradient: false, color: 'rgba(0,0,0,0.45)', radius: 0, z: 1 });
 
+// Reference style — a clean light layout like the admin "reference banners":
+// title + subtitle + a feature row on top, a large project elevation below.
+// Builders pick a reference, then recreate it here with their elevation image.
+const bannerReference = (): CreativeTemplate => ({
+  id: 'b-reference', kind: 'banner', name: 'Reference style (features + elevation)', category: 'Reference', theme: 'cream', source: 'builtin',
+  pages: [{ w: 1080, h: 1080, background: { type: 'solid', colors: ['#ffffff'] }, layers: [
+    L({ type: 'logo', label: 'Logo', x: 0.06, y: 0.045, w: 0.18, h: 0.08, z: 7 }),
+    L({ type: 'field', bind: 'projectName', label: 'Project name', x: 0.08, y: 0.055, w: 0.84, h: 0.1, align: 'center', color: 'text', bold: true, fontScale: 8, z: 6 }),
+    L({ type: 'field', bind: 'bhk', label: 'BHK', x: 0.08, y: 0.16, w: 0.84, h: 0.045, align: 'center', color: 'accent', bold: true, fontScale: 3.8, z: 6 }),
+    L({ type: 'field', bind: 'highlights', label: 'Features', x: 0.1, y: 0.22, w: 0.8, h: 0.16, color: 'sub', fontScale: 3.2, z: 6 }),
+    L({ type: 'photo', label: 'Elevation', x: 0.06, y: 0.42, w: 0.88, h: 0.5, radius: 3, z: 4 }),
+    L({ type: 'field', bind: 'price', label: 'Price', x: 0.08, y: 0.855, w: 0.44, h: 0.055, fill: 'chip', color: 'chipText', bold: true, fontScale: 4.2, z: 8 }),
+    L({ type: 'field', bind: 'contact', label: 'Contact', x: 0.08, y: 0.925, w: 0.84, h: 0.05, align: 'center', fill: 'accent', color: 'onAccent', fontScale: 3.6, z: 8 })
+  ] }]
+});
+
 const bannerClassic = (): CreativeTemplate => ({
   id: 'b-classic', kind: 'banner', name: 'Classic (photo + bottom text)', category: 'Photo', theme: 'teal', source: 'builtin',
   pages: [{ w: 1080, h: 1080, background: { type: 'photo' }, layers: [
@@ -178,9 +194,12 @@ const brochureModern = (): CreativeTemplate => ({
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
 export const BUILTIN_TEMPLATES: CreativeTemplate[] = [
-  bannerClassic(), bannerCenterBand(), bannerSplit(), bannerMinimalTop(), bannerPoster(),
+  bannerReference(), bannerClassic(), bannerCenterBand(), bannerSplit(), bannerMinimalTop(), bannerPoster(),
   brochureClassic(), brochureModern()
 ];
+
+// The template used when a builder picks a reference banner to recreate.
+export const REFERENCE_TEMPLATE_ID = 'b-reference';
 
 export const builtinTemplates = (kind: 'banner' | 'brochure'): CreativeTemplate[] =>
   BUILTIN_TEMPLATES.filter((t) => t.kind === kind).map((t) => clone(t));
