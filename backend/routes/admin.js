@@ -1409,7 +1409,12 @@ router.get('/ad-campaigns/meta-interests', isAdmin, async (req, res) => {
 
 router.get('/ad-campaigns', isAdmin, async (req, res) => {
   try {
-    const q = req.query.status && req.query.status !== 'all' ? { status: String(req.query.status) } : {};
+    // Unpaid requests (awaiting_payment) are not submitted for review: keep them out
+    // of the default/"all" list so abandoned/failed-payment campaigns don't reach admin.
+    // Admin can still inspect them by picking the "awaiting payment" filter explicitly.
+    const q = req.query.status && req.query.status !== 'all'
+      ? { status: String(req.query.status) }
+      : { status: { $ne: 'awaiting_payment' } };
     const campaigns = await AdCampaign.find(q).sort({ createdAt: -1 }).limit(300).lean();
     const owners = await User.find({ _id: { $in: [...new Set(campaigns.map((c) => c.ownerUserId))] } }).select('firstName lastName phone email').lean().catch(() => []);
     const byId = Object.fromEntries(owners.map((u) => [String(u._id), u]));

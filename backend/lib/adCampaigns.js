@@ -139,6 +139,11 @@ const createCampaign = async ({ userId, propertyId, input }) => {
   if (days < p.minDays || days > p.maxDays) throw httpError(`Run the campaign for ${p.minDays} to ${p.maxDays} days.`);
   const draft = await adDraft(property);
   const startDate = input.startDate ? new Date(input.startDate) : new Date();
+  // Keep only one unpaid request per project. A builder who opens "Promote" and
+  // doesn't finish paying (cancelled / failed payment) leaves an awaiting_payment
+  // campaign behind; starting again would stack up duplicates (and none of them
+  // was ever charged or sent to admin). Clear those before making the new one.
+  await AdCampaign.deleteMany({ propertyId: String(property._id), ownerUserId: String(property.userId || userId), status: 'awaiting_payment' });
   // Extra ad spend of earlier campaigns is added; unused budget taken off.
   const { price, carryFrom } = adCarry.withCarry(quote({ mode, dailyBudget, days }), await adCarry.carryFor(String(property.userId || userId)));
   const campaign = await AdCampaign.create({
@@ -170,6 +175,23 @@ const createCampaign = async ({ userId, propertyId, input }) => {
   });
   if (price.total <= 0) await adCarry.settleCarry(carryFrom); // the credit covered it
   return campaign;
+};
+
+// Collapse abandoned / failed-payment requests to one per project: keep the newest
+// awaiting_payment campaign for each property and delete the older ones. None was
+// ever charged or sent to admin, so this only tidies the list. Self-heals lists
+// that already stacked up duplicates (called when the builder opens the tab).
+const pruneUnpaidDuplicates = async (ownerUserId) => {
+  const unpaid = await AdCampaign.find({ ownerUserId: String(ownerUserId), status: 'awaiting_payment' })
+    .sort({ createdAt: -1 }).select('_id propertyId').lean();
+  const seen = new Set();
+  const stale = [];
+  for (const c of unpaid) {
+    const key = String(c.propertyId);
+    if (seen.has(key)) stale.push(c._id); else seen.add(key);
+  }
+  if (stale.length) await AdCampaign.deleteMany({ _id: { $in: stale } });
+  return stale.length;
 };
 
 // ---------- Payment (Razorpay) ----------
@@ -731,5 +753,5 @@ module.exports = {
   budgetOf,
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
   syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign,
-  continueCampaign, extensionQuote, createExtensionOrder, verifyExtensionPayment
+  continueCampaign, extensionQuote, createExtensionOrder, verifyExtensionPayment, pruneUnpaidDuplicates
 };
