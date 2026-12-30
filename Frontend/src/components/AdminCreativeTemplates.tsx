@@ -51,16 +51,15 @@ export default function AdminCreativeTemplates() {
 
   const loadList = () => api('/creative-templates').then((d) => setList(Array.isArray(d.templates) ? d.templates : [])).catch(() => {});
   const loadRefs = () => api('/creative-references').then((d) => setRefs(Array.isArray(d.references) ? d.references : [])).catch(() => {});
+  // Admins design for any approved project, not just their own listings.
   const loadProperties = async () => {
-    const token = localStorage.getItem('token') || '';
-    const headers = { Authorization: `Bearer ${token}` };
     try {
-      let res = await fetch(`${API_BASE}/user-properties`, { headers });
-      if (!res.ok) {
-        const phone = localStorage.getItem('phone');
-        if (phone) res = await fetch(`${API_BASE}/user-properties-by-phone/${phone}`, { headers });
+      const res = await fetch(`${API_BASE}/admin/properties`, { headers: authHeader() });
+      if (res.ok) {
+        const d = await res.json();
+        const all = Array.isArray(d) ? d : [];
+        setProperties(all.filter((p: any) => p.status === 'approved'));
       }
-      if (res.ok) { const d = await res.json(); setProperties(Array.isArray(d) ? d : []); }
     } catch { /* ignore */ }
   };
   useEffect(() => { loadList(); loadRefs(); loadProperties(); }, []);
