@@ -1264,6 +1264,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const [look, setLook] = useState('none'); // colour look of the photos and videos
   const [fxExtras, setFxExtras] = useState<string[]>([]); // effects on top: swirl, sparkle, snow, leak, flare, grain
   const [fxTimes, setFxTimes] = useState<Record<string, { from: number; till: number }>>({}); // when each extra effect shows (from = start s, till = how long, 0 = to the end)
+  const [fxTarget, setFxTarget] = useState<Record<string, string>>({}); // tie an effect to a track: '' = whole video (use fxTimes), 'offer', or 'text:<id>' — it then shows only while that text is on screen
   const [texts, setTexts] = useState<TextItem[]>([]); // extra text on the video (text tracks)
   const [selText, setSelText] = useState('');
   const patchText = (id: string, p: Partial<TextItem>) => setTexts((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
@@ -2719,7 +2720,17 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (tr === 'glitch' && trQ > 0.2) { ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.5 * (1 - trQ); ctx.globalCompositeOperation = 'screen'; for (let b = 0; b < 5; b++) { const r = Math.sin(Math.floor(trQ * 20) * 13.7 + b * 7.3) * 0.5 + 0.5; ctx.fillStyle = b % 2 ? '#00ffff' : '#ff00ff'; ctx.fillRect(0, r * ch, cw, ch * 0.02 + r * ch * 0.04); } ctx.globalCompositeOperation = 'source-over'; }
       ctx.restore();
     }
-    if (fxExtras.length || (look === 'cinema' && !endShown)) drawExtras(ctx, cv.width, cv.height, t, fxExtras, look === 'cinema' && !endShown, fxTimes);
+    if (fxExtras.length || (look === 'cinema' && !endShown)) {
+      // each effect's window: tied to a track (offer / a text) it follows that track's time, else its own from/for
+      const effTimes: Record<string, { from: number; till: number }> = {};
+      for (const k of fxExtras) {
+        const tgt = fxTarget[k];
+        if (tgt === 'offer') effTimes[k] = { from: Math.max(0, offerFrom), till: offerTill };
+        else if (tgt && tgt.startsWith('text:')) { const it = texts.find((x) => x.id === tgt.slice(5)); if (it) effTimes[k] = { from: it.from, till: it.till }; }
+        else if (fxTimes[k]) effTimes[k] = fxTimes[k];
+      }
+      drawExtras(ctx, cv.width, cv.height, t, fxExtras, look === 'cinema' && !endShown, effTimes);
+    }
     const endSeg = list.find((s) => s.kind === 'end');
     if (!endShown || (endSeg && t - endSeg.start < XFADE)) drawOverlays(ctx, cv.width, cv.height, o, t, endSeg ? endSeg.start : list[list.length - 1].start + list[list.length - 1].duration, !live);
   };
@@ -3132,16 +3143,25 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
               <span className={label}>Extra effects (pick any)</span>
               <div className="grid grid-cols-3 gap-1.5">{EXTRAS.map(([k, n, d]) => <button key={k} type="button" title={d} aria-pressed={fxExtras.includes(k)} onClick={() => setFxExtras((l) => (l.includes(k) ? l.filter((x) => x !== k) : [...l, k]))} className={opt(fxExtras.includes(k))}>{fxExtras.includes(k) ? '✓ ' : ''}{n}</button>)}</div>
               {fxExtras.length > 0 && <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
-                <p className="text-[11px] text-slate-500">Choose when each effect shows, so they do not all run the whole time.</p>
-                {EXTRAS.filter(([k]) => fxExtras.includes(k)).map(([k, n]) => { const w = fxTimes[k] || { from: 0, till: 0 }; const setW = (p: Partial<{ from: number; till: number }>) => setFxTimes((m) => ({ ...m, [k]: { ...w, ...p } })); return (
+                <p className="text-[11px] text-slate-500">Choose when each effect shows: across the whole video for a set time, or tied to a text track so it plays only while that text is on screen.</p>
+                {EXTRAS.filter(([k]) => fxExtras.includes(k)).map(([k, n]) => { const w = fxTimes[k] || { from: 0, till: 0 }; const setW = (p: Partial<{ from: number; till: number }>) => setFxTimes((m) => ({ ...m, [k]: { ...w, ...p } })); const tgt = fxTarget[k] || ''; return (
                   <div key={k} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
                     <span className="min-w-[7rem] font-semibold">{n}</span>
-                    <label className="flex items-center gap-1">from
-                      <select value={w.from} onChange={(e) => setW({ from: Number(e.target.value) })} className="rounded border border-slate-300 px-1 py-0.5">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15].concat([0, 1, 2, 3, 4, 5, 6, 8, 10, 15].includes(w.from) ? [] : [w.from]).sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s === 0 ? 'the start' : `${s}s`}</option>)}</select>
+                    <label className="flex items-center gap-1">on
+                      <select value={tgt} onChange={(e) => setFxTarget((m) => ({ ...m, [k]: e.target.value }))} className="max-w-[9rem] rounded border border-slate-300 px-1 py-0.5">
+                        <option value="">Whole video</option>
+                        {offer.trim() && <option value="offer">Offer text</option>}
+                        {texts.map((it, i) => <option key={it.id} value={`text:${it.id}`}>Text {i + 1}{it.text.trim() ? ` · ${it.text.trim().slice(0, 16)}` : ''}</option>)}
+                      </select>
                     </label>
-                    <label className="flex items-center gap-1">for
-                      <select value={w.till} onChange={(e) => setW({ till: Number(e.target.value) })} className="rounded border border-slate-300 px-1 py-0.5">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20].concat([0, 2, 3, 4, 5, 6, 8, 10, 15, 20].includes(w.till) ? [] : [w.till]).sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s === 0 ? 'till the end' : `${s}s`}</option>)}</select>
-                    </label>
+                    {tgt ? <span className="text-[11px] text-slate-500">plays while that text shows</span> : <>
+                      <label className="flex items-center gap-1">from
+                        <select value={w.from} onChange={(e) => setW({ from: Number(e.target.value) })} className="rounded border border-slate-300 px-1 py-0.5">{[0, 1, 2, 3, 4, 5, 6, 8, 10, 15].concat([0, 1, 2, 3, 4, 5, 6, 8, 10, 15].includes(w.from) ? [] : [w.from]).sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s === 0 ? 'the start' : `${s}s`}</option>)}</select>
+                      </label>
+                      <label className="flex items-center gap-1">for
+                        <select value={w.till} onChange={(e) => setW({ till: Number(e.target.value) })} className="rounded border border-slate-300 px-1 py-0.5">{[0, 2, 3, 4, 5, 6, 8, 10, 15, 20].concat([0, 2, 3, 4, 5, 6, 8, 10, 15, 20].includes(w.till) ? [] : [w.till]).sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s === 0 ? 'till the end' : `${s}s`}</option>)}</select>
+                      </label>
+                    </>}
                   </div>); })}
               </div>}
             </div>
@@ -3506,7 +3526,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       voices: (await Promise.all(voices.map(async (v) => ({ id: v.id, file: await fid(v.url), start: v.start, vol: v.vol, label: v.label, bg: v.bg, sceneKey: v.sceneKey, text: v.text })))).filter((v) => v.file),
       finds: logoFinds ? (await Promise.all(logoFinds.map(async (f) => ({ key: f.key, kind: f.kind, label: f.label, file: await fid(f.url) })))).filter((f) => f.file) : null,
       result: result ? { file: await fid(result.url), ext: result.ext, size: result.size } : null,
-      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, fxTimes, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+      s: { format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, fxTimes, fxTarget, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
         duck, steadyMusic, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId },
     };
     if (meta.result && !meta.result.file) meta.result = null;
@@ -3526,7 +3546,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!restored || recording || exporting || cleared.current) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = 0; flushDraft(); }, 800);
-  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, fxTimes, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
+  }, [restored, recording, exporting, clips, logos, voices, logoFinds, result, format, title, company, offer, moreOffers, offerShow, phone, theme, custom, offerStyle, allMove, allTrans, camSpeed, offerPos, offerXY, offerIn, offerLoop, offerOut, titleAnim, look, fxExtras, fxTimes, fxTarget, texts, offerFrom, offerTill, offerOnCard, phoneXY, cardTextXY, cardTextBg, phoneOnPhotos, phoneOnCard, cardText, endCard, endDur,
     duck, steadyMusic, voiceClean, script, aiLang, scriptBefore, aiGender, aiPitch, aiVoice, aiPace, dirNotes, dirLen, projId, projPick, useBrochure, scenes, dirStep, dirReview, dirPending, dirMade, resultSaved, dirOpen, musicId, musicVol, refId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = 0; flushDraft(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // put the saved video back when the editor opens
@@ -3577,7 +3597,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       setClips(cl); setLogos(lg); setVoices(vs); setLogoFinds(finds); setResult(res);
       put(setFormat, st.format); put(setTitle, st.title); put(setCompany, st.company); put(setOffer, st.offer); put(setMoreOffers, st.moreOffers); put(setOfferShow, st.offerShow);
       put(setPhone, st.phone); put(setTheme, st.theme); put(setCustom, st.custom); put(setOfferStyle, st.offerStyle); put(setAllMove, st.allMove); put(setCamSpeed, st.camSpeed); put(setAllTrans, st.allTrans);
-      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); if (Array.isArray(st.texts)) setTexts(st.texts.filter((x: TextItem) => x && typeof x.text === 'string' && x.id)); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k))); if (st.fxTimes && typeof st.fxTimes === 'object') setFxTimes(st.fxTimes);
+      put(setOfferPos, st.offerPos); put(setOfferXY, st.offerXY); put(setOfferIn, st.offerIn); put(setOfferLoop, st.offerLoop); put(setOfferOut, st.offerOut); put(setTitleAnim, st.titleAnim); if (Array.isArray(st.texts)) setTexts(st.texts.filter((x: TextItem) => x && typeof x.text === 'string' && x.id)); put(setLook, st.look); if (Array.isArray(st.fxExtras)) setFxExtras(st.fxExtras.filter((k: string) => EXTRAS.some(([e]) => e === k))); if (st.fxTimes && typeof st.fxTimes === 'object') setFxTimes(st.fxTimes); if (st.fxTarget && typeof st.fxTarget === 'object') setFxTarget(st.fxTarget);
       put(setOfferFrom, st.offerFrom); put(setOfferTill, st.offerTill); put(setOfferOnCard, st.offerOnCard); put(setPhoneXY, st.phoneXY); put(setCardTextXY, st.cardTextXY); put(setCardTextBg, st.cardTextBg); put(setPhoneOnPhotos, st.phoneOnPhotos); put(setPhoneOnCard, st.phoneOnCard); put(setCardText, st.cardText); put(setEndCard, st.endCard); put(setEndDur, st.endDur); put(setDuck, st.duck); put(setSteadyMusic, st.steadyMusic); put(setVoiceClean, st.voiceClean);
       put(setDirMade, st.dirMade); put(setResultSaved, st.resultSaved); put(setScript, st.script); put(setAiLang, st.aiLang); put(setScriptBefore, st.scriptBefore); put(setAiGender, st.aiGender); put(setAiPitch, st.aiPitch); put(setAiVoice, st.aiVoice); put(setAiPace, st.aiPace);
       put(setDirNotes, st.dirNotes); put(setDirLen, st.dirLen); put(setProjId, st.projId); put(setProjPick, st.projPick); put(setUseBrochure, st.useBrochure); put(setScenes, st.scenes);
