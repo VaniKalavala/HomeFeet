@@ -310,34 +310,29 @@ router.post('/interior', requireUser, (req, res) => {
 });
 
 // AI "match reference" — read a reference banner image and return a layout to
-// recreate it (metered like the other AI tools).
+// recreate it. Free to use while designing; the single charge is at download.
 router.post('/creative/match-reference', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {
       if (err) return res.status(400).json({ error: 'The reference image is too large (max 16 MB).' });
       if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a reference banner image.' });
-      const body = req.body || {};
-      const plan = await chargeBefore(req.user._id, 'match', body);
       const layout = await require('../lib/referenceBanner').matchReference({ buffer: req.file.buffer, mime: req.file.mimetype });
-      await chargeAfter(req.user._id, 'match', body, plan);
-      res.json({ layout, mode: plan.mode });
+      res.json({ layout });
     } catch (e) { send(res, e); }
   });
 });
 
 // AI "reference background" — generate a styled banner background from a reference
 // (same look, no text/building) so the user's elevation + editable text go on top.
+// Free to use while designing; the single charge is at download.
 router.post('/creative/reference-background', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {
       if (err) return res.status(400).json({ error: 'The reference image is too large (max 16 MB).' });
       if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a reference banner image.' });
-      const body = req.body || {};
-      const plan = await chargeBefore(req.user._id, 'aibg', body);
-      const out = await require('../lib/referenceBanner').generateBackground({ buffer: req.file.buffer, mime: req.file.mimetype, orientation: body.orientation });
+      const out = await require('../lib/referenceBanner').generateBackground({ buffer: req.file.buffer, mime: req.file.mimetype, orientation: req.body?.orientation });
       const url = await saveToGridFS(out.buffer, out.mime, 'reference-bg.png');
-      await chargeAfter(req.user._id, 'aibg', body, plan);
-      res.json({ url, mode: plan.mode });
+      res.json({ url });
     } catch (e) { send(res, e); }
   });
 });

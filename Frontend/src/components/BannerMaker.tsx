@@ -15,7 +15,7 @@ import { builtinTemplates, mergeTemplates, cloneTemplate, THEME_LIST, REFERENCE_
 import CreativeEditor from './CreativeEditor';
 import { useQrImages } from '../lib/useQrImages';
 import {
-  fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel, payForGeneration,
+  fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel,
   type CreativeKind, type CreativePlan, type CreativePrices
 } from '../lib/creativePay';
 
@@ -377,44 +377,37 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     if (!url) return null;
     try { const r = await fetch(url); return r.ok ? await r.blob() : null; } catch { return null; }
   };
+  // AI design tools are free while designing — the single charge is at download.
   const matchFromReference = () => run('match', async () => {
     if (!working) return;
     const blob = await getReferenceBlob();
     if (!blob) { setErr('Upload or pick a reference banner first.'); return; }
-    const pay = await payForGeneration('match', { onNote: setNote });
-    if (!pay.ok) return;
     const fd = new FormData();
     fd.append('file', blob, 'reference.png');
-    Object.entries(pay.fields).forEach(([k, v]) => fd.append(k, v as any));
     const res = await fetch(`${API_BASE}/ads/creative/match-reference`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || 'Could not match the reference. Try again.');
     applyLayout(d.layout);
     setNote('Layout matched from your reference — tweak anything you like, then download.');
-    refreshPlan();
   });
 
   // AI: generate a styled background from the reference; the elevation photo + all
-  // text stay on top as editable layers.
+  // text stay on top as editable layers. Free to use — charged once at download.
   const aiBackgroundFromReference = () => run('aibg', async () => {
     if (!working) return;
     const blob = await getReferenceBlob();
     if (!blob) { setErr('Upload or pick a reference banner first.'); return; }
     const s = pageDims();
     const orientation = s.w >= s.h * 1.25 ? 'landscape' : Math.abs(s.w - s.h) < s.w * 0.1 ? 'square' : 'portrait';
-    const pay = await payForGeneration('aibg', { onNote: setNote });
-    if (!pay.ok) return;
     const fd = new FormData();
     fd.append('file', blob, 'reference.png');
     fd.append('orientation', orientation);
-    Object.entries(pay.fields).forEach(([k, v]) => fd.append(k, v as any));
     const res = await fetch(`${API_BASE}/ads/creative/reference-background`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || 'Could not generate the background. Try again.');
     const idx = Math.min(pageIdx, working.pages.length - 1);
     setWorking({ ...working, pages: working.pages.map((pg, i) => (i === idx ? { ...pg, background: { type: 'image', url: absUrl(d.url) } } : pg)) });
     setNote('AI background ready. Upload your elevation image and edit the text on top.');
-    refreshPlan();
   });
 
   const downloadOne = () => run('one', async () => {
@@ -591,7 +584,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
                     className="rounded-lg bg-[#7c3aed] px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60">
                     {busy === 'aibg' ? 'Generating…' : '🎨 AI: generate background'}
                   </button>
-                  <span className="text-[10px] text-slate-500">Layout {creativePriceLabel(plan, prices, 'match')} · Background {creativePriceLabel(plan, prices, 'aibg')}</span>
+                  <span className="text-[10px] text-slate-500">Free to use — you're only charged once when you download.</span>
                 </div>
               </div>
             </div>
