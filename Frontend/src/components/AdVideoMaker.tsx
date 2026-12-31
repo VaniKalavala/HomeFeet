@@ -2148,7 +2148,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const chooseProject = (id: string) => {
     setProjId(id);
     const p = projects?.find((x) => x.id === id);
-    setProjPick(p ? p.media.filter((m) => m.kind !== 'plan').slice(0, MAX_CLIPS).map((m) => m.url) : []);
+    // Pre-tick the photos only; the walkthrough video (and plans) stay opt-in — the builder ticks them if wanted.
+    setProjPick(p ? p.media.filter((m) => m.kind === 'photo').slice(0, MAX_CLIPS).map((m) => m.url) : []);
     if (p) { if (!title.trim()) setTitle(p.name); if (!company.trim() && p.company) setCompany(p.company); if (!phone.trim() && p.phone) setPhone(p.phone); }
     if (p) useSavedLogos(p);
     setLogoFinds(null);

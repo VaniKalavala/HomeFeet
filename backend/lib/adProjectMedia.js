@@ -12,6 +12,7 @@ const { projectShareText } = require('./projectShare');
 const SELECT = 'projectName companyName companyLogoUrl projectLogoUrl developmentType locality city imageUrl images plotDiagramUrl floorPlanUrl floorPlanUnits propertyFormUrl videoUrl contactPhone phone userId ' +
   'flatSize flatSizeMin flatSizeMax totalBudget totalBudgetOnwards priceRange totalFloors projectTotalUnits possessionStatus possessionDate selectedAmenities reraId projectHighlights localityHighlights';
 const MAX_FILE = 15 * 1024 * 1024;
+const MAX_VIDEO = 60 * 1024 * 1024; // walkthrough / project videos can be up to 50 MB (see Post Property)
 const MAX_BROCHURE = 10 * 1024 * 1024; // larger PDFs are not sent to the AI (cost and limits)
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|avif|bmp)(\?|#|$)/i;
 const VIDEO_EXT = /\.(mp4|mov|webm|m4v)(\?|#|$)/i;
@@ -36,7 +37,7 @@ const mediaOf = (p) => {
   };
   add(p.imageUrl, 'photo', 'Main photo');
   (p.images || []).forEach((u, i) => add(u, 'photo', `Photo ${i + 1}`));
-  add(p.videoUrl, 'video', 'Project video');
+  add(p.videoUrl, 'video', 'Walkthrough video');
   add(p.floorPlanUrl, 'plan', 'Floor plan');
   (p.floorPlanUnits || []).forEach((unit) => {
     const urls = (unit.imageUrls && unit.imageUrls.length ? unit.imageUrls : [unit.imageUrl]);
@@ -109,9 +110,11 @@ async function readUrl(url, maxBytes = MAX_FILE) {
 async function projectFile(user, id, url) {
   const p = await ownProject(user, id);
   const u = str(url);
-  const allowed = mediaOf(p).some((m) => m.url === u) || (u && (u === str(p.propertyFormUrl) || u === str(p.companyLogoUrl) || u === str(p.projectLogoUrl)));
+  const entry = mediaOf(p).find((m) => m.url === u);
+  const allowed = !!entry || (u && (u === str(p.propertyFormUrl) || u === str(p.companyLogoUrl) || u === str(p.projectLogoUrl)));
   if (!allowed) throw fail(404, 'File not found in this project.');
-  const f = await readUrl(u);
+  // A walkthrough / project video can be larger than a photo (up to 50 MB), so give it a bigger cap.
+  const f = await readUrl(u, entry?.kind === 'video' ? MAX_VIDEO : MAX_FILE);
   let type = f.type;
   if (!/^(image\/(jpeg|png|webp|gif|avif|bmp)|video\/[a-z0-9.+-]+|application\/pdf)$/.test(type)) {
     type = IMAGE_EXT.test(u) ? 'image/jpeg' : VIDEO_EXT.test(u) ? 'video/mp4' : '';
