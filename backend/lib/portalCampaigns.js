@@ -146,7 +146,8 @@ const launchOnMeta = async (creds, campaign, made) => {
     bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
     destination_type: 'ON_AD',
     promoted_object: { page_id: pageId },
-    targeting: { geo_locations: { cities }, age_min: 23, publisher_platforms: ['facebook', 'instagram'] },
+    // Meta requires advantage_audience to be set explicitly. 0 = keep our exact targeting.
+    targeting: { geo_locations: { cities }, age_min: 23, publisher_platforms: ['facebook', 'instagram'], targeting_automation: { advantage_audience: 0 } },
     start_time: start.toISOString(),
     end_time: new Date(campaign.endDate).toISOString(),
     status: 'PAUSED'

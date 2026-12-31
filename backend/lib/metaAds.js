@@ -320,7 +320,9 @@ const launchOnMeta = async (creds, campaign, property, budgetShare, made = {}) =
     bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
     destination_type: 'ON_AD',
     promoted_object: { page_id: pageId },
-    targeting: { geo_locations: geo, age_min: housing ? 18 : 23, ...(flex ? { flexible_spec: flex } : {}), publisher_platforms: ['facebook', 'instagram'] },
+    // Meta now requires advantage_audience to be set explicitly. 0 = keep our exact
+    // geo / age / interest targeting (no Advantage+ audience expansion beyond it).
+    targeting: { geo_locations: geo, age_min: housing ? 18 : 23, ...(flex ? { flexible_spec: flex } : {}), publisher_platforms: ['facebook', 'instagram'], targeting_automation: { advantage_audience: 0 } },
     start_time: start.toISOString(),
     end_time: end.toISOString(),
     status: 'PAUSED'
