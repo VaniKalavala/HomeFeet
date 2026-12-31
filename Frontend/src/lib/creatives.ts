@@ -575,10 +575,12 @@ export const drawPage = (
     const fill = l.fill ? resolveColor(l.fill, theme, theme.chip) : undefined;
     const align = l.align || 'left';
     const px = (l.fontScale || 5) * unit;
-    if (l.type === 'field' && l.bind === 'highlights') {
+    if (l.type === 'field' && l.bind === 'highlights' && !(l.text && l.text.trim())) {
       drawBullets(ctx, data.highlights, x, y, w, h, { px, color, accent: theme.accent, unit });
     } else {
-      const text = l.type === 'field' && l.bind ? fieldText(l.bind, data) : (l.text || '');
+      // A field layer's own `text` (if set) overrides the bound project value, so any
+      // field can be edited directly in the studio.
+      const text = l.type === 'field' && l.bind ? (l.text && l.text.trim() ? l.text : fieldText(l.bind, data)) : (l.text || '');
       drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, italic: l.italic, font: l.font, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit, shapeStyle: l.shapeStyle, skew: l.skew });
     }
   }

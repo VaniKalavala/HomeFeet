@@ -295,6 +295,19 @@ export default function CreativeEditor({
               <input value={selected.text || ''} onChange={(e) => patchLayer(selected.id, { text: e.target.value })} placeholder="Text" className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
             )}
 
+            {selected.type === 'field' && (
+              <div>
+                <input value={selected.text || ''} onChange={(e) => patchLayer(selected.id, { text: e.target.value })}
+                  placeholder={`Edit text (default: project ${selected.bind || 'field'})`}
+                  className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+                {selected.text ? (
+                  <button type="button" onClick={() => patchLayer(selected.id, { text: '' })} className="mt-0.5 text-[10px] font-semibold text-[#0AA6A6]">Reset to project data</button>
+                ) : (
+                  <p className="mt-0.5 text-[10px] text-slate-400">Leave blank to use the project’s {selected.bind || 'value'} automatically.</p>
+                )}
+              </div>
+            )}
+
             {(isText || selected.type === 'logo') && (
               <label className="block text-[11px] text-slate-600">Size
                 <input type="range" min={2} max={14} step={0.5}
