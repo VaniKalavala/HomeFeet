@@ -59,6 +59,8 @@ export type Layer = {
   fillOpacity?: number;    // 0..1 (shape fill or text pill)
   fontScale?: number;      // font px = fontScale * (min(W,H)/100)
   bold?: boolean;
+  italic?: boolean;
+  font?: string;           // font family key (see FONT_FAMILIES)
   radius?: number;         // corner radius in page-units (min(W,H)/100)
   gradient?: boolean;      // shape: top-transparent -> colour gradient (scrim)
   mask?: 'rect' | 'circle';// photo: clip shape (circle = masked round tile)
@@ -210,8 +212,20 @@ const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, 
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 };
 
-const setFont = (ctx: CanvasRenderingContext2D, px: number, bold?: boolean) => {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.max(6, Math.round(px))}px Arial, sans-serif`;
+// Web-safe font families (no external loading, so canvas exports render reliably).
+export const FONT_FAMILIES: { key: string; label: string; stack: string }[] = [
+  { key: 'sans', label: 'Sans', stack: 'Arial, sans-serif' },
+  { key: 'serif', label: 'Serif', stack: 'Georgia, serif' },
+  { key: 'slab', label: 'Times', stack: '"Times New Roman", serif' },
+  { key: 'rounded', label: 'Rounded', stack: '"Trebuchet MS", "Segoe UI", sans-serif' },
+  { key: 'wide', label: 'Wide', stack: 'Verdana, Geneva, sans-serif' },
+  { key: 'impact', label: 'Impact', stack: 'Impact, "Arial Black", sans-serif' },
+  { key: 'mono', label: 'Mono', stack: '"Courier New", monospace' },
+  { key: 'script', label: 'Script', stack: '"Brush Script MT", "Segoe Script", cursive' }
+];
+const fontStack = (key?: string) => (FONT_FAMILIES.find((f) => f.key === key)?.stack) || 'Arial, sans-serif';
+const setFont = (ctx: CanvasRenderingContext2D, px: number, bold?: boolean, font?: string, italic?: boolean) => {
+  ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${Math.max(6, Math.round(px))}px ${fontStack(font)}`;
 };
 
 const wrapLines = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] => {
@@ -235,12 +249,12 @@ const wrapLines = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 // Text block inside a box, wrapped + aligned, with an optional pill behind it.
 const drawTextBlock = (
   ctx: CanvasRenderingContext2D, text: string, bx: number, by: number, bw: number, bh: number,
-  o: { px: number; bold?: boolean; color: string; align: 'left' | 'center' | 'right'; fill?: string; fillOpacity?: number; radius: number; unit: number }
+  o: { px: number; bold?: boolean; italic?: boolean; font?: string; color: string; align: 'left' | 'center' | 'right'; fill?: string; fillOpacity?: number; radius: number; unit: number }
 ) => {
   if (!text) return;
   const padX = o.fill ? o.unit * 2.5 : 0;
   const maxLines = Math.max(1, Math.floor(bh / (o.px * 1.18)));
-  setFont(ctx, o.px, o.bold);
+  setFont(ctx, o.px, o.bold, o.font, o.italic);
   const lines = wrapLines(ctx, text, bw - padX * 2, maxLines);
   const lineH = o.px * 1.18;
   const totalH = lines.length * lineH;
@@ -385,7 +399,7 @@ export const drawPage = (
       drawBullets(ctx, data.highlights, x, y, w, h, { px, color, accent: theme.accent, unit });
     } else {
       const text = l.type === 'field' && l.bind ? fieldText(l.bind, data) : (l.text || '');
-      drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit });
+      drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, italic: l.italic, font: l.font, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit });
     }
   }
 };

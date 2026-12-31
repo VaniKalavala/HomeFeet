@@ -4,9 +4,9 @@
 // solid colour) and recolour via the theme. Used by BannerMaker (bound to a
 // real project) and AdminCreativeTemplates (bound to sample data).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Image as ImageIcon, Bold, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Image as ImageIcon, Bold, Italic, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
-  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS,
+  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES,
   type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
 } from '../lib/creatives';
 
@@ -236,8 +236,14 @@ export default function CreativeEditor({
 
             {isText && (
               <>
+                <label className="block text-[11px] text-slate-600">Font
+                  <select value={selected.font || 'sans'} onChange={(e) => patchLayer(selected.id, { font: e.target.value })} className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs">
+                    {FONT_FAMILIES.map((f) => <option key={f.key} value={f.key} style={{ fontFamily: f.stack }}>{f.label}</option>)}
+                  </select>
+                </label>
                 <div className="flex gap-1">
                   <button type="button" onClick={() => patchLayer(selected.id, { bold: !selected.bold })} className={`rounded border p-1 ${selected.bold ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200'}`}><Bold size={13} /></button>
+                  <button type="button" onClick={() => patchLayer(selected.id, { italic: !selected.italic })} className={`rounded border p-1 ${selected.italic ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200'}`}><Italic size={13} /></button>
                   {([['left', AlignLeft], ['center', AlignCenter], ['right', AlignRight]] as const).map(([a, Icon]) => (
                     <button key={a} type="button" onClick={() => patchLayer(selected.id, { align: a })} className={`rounded border p-1 ${(selected.align || 'left') === a ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200'}`}><Icon size={13} /></button>
                   ))}
