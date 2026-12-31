@@ -101,8 +101,21 @@ const creativePrices = () => ({
   currency: 'INR'
 });
 
+// Usage-based (metered) pricing for the Interior & Walkthrough studio: the builder
+// is charged the ACTUAL AI cost (Gemini image per render, Veo per video second)
+// times a markup, deducted from their HomeFeet balance. All rates are env-tunable
+// so HomeFeet can track Google's real prices and the INR rate. See aiStudioMeter.js.
+const aiStudioRates = () => ({
+  imageUsd: num('GEMINI_IMAGE_COST_USD', 0.04),      // Google's price per generated image
+  videoPerSecUsd: num('VEO_COST_PER_SEC_USD', 0.40), // Veo's price per second of video
+  usdInr: num('USD_INR_RATE', 88),                   // USD -> INR conversion
+  margin: num('AI_STUDIO_MARGIN', 2),                // HomeFeet markup on raw cost
+  walkthroughSeconds: num('WALKTHROUGH_SECONDS', 8), // default Veo clip length
+  currency: 'INR'
+});
+
 module.exports = {
   env, SITE, API_ORIGIN, pricing, quote, metaManaged, portalManaged, portalSeparate, googleManaged, readiness, META_API, GOOGLE_ADS_API,
-  creativePrices,
+  creativePrices, aiStudioRates,
   privacyUrl: () => env('PRIVACY_POLICY_URL', `${SITE()}/privacy-policy`)
 };

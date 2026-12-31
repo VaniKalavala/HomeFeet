@@ -31,17 +31,30 @@ const interiorPrompt = (styleKey, roomKey, extra) => {
   const style = STYLES[styleKey] || STYLES.modern;
   const room = ROOMS[roomKey] || ROOMS.living;
   return [
-    `The attached image is a residential floor plan / flat layout.`,
+    `The attached image is a residential floor plan / flat layout (it may be a 3D isometric view of the flat).`,
     `Generate ONE photorealistic interior-design visualization of the ${room} for this home,`,
-    `in a ${style} style, consistent with the plan's layout and proportions.`,
+    `in a ${style} style, consistent with the plan's layout, room positions and proportions.`,
     `Furnish it realistically with appropriate furniture, lighting, flooring and decor;`,
     `3D rendered, high quality, natural daylight. Return an image only.`,
     extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
   ].filter(Boolean).join(' ');
 };
 
-// --- Interior render (synchronous image generation) ---
-async function generateInterior({ buffer, mime, style, room, notes } = {}) {
+// 3D isometric "dollhouse" view of a single flat, built from its 2D plan. This is
+// the accuracy/confirm step before interior room renders: the builder checks the
+// layout, then interiors are seeded from this image.
+const plan3dPrompt = (extra) => [
+  `The attached image is a 2D residential floor plan for a single flat / apartment.`,
+  `Generate ONE photorealistic 3D isometric cut-away "dollhouse" view of THIS flat:`,
+  `top-down three-quarter isometric angle, exterior walls cut away so all rooms are visible from above,`,
+  `each room fully furnished and finished (beds, sofas, kitchen, bathrooms, dining, flooring, rugs, lighting)`,
+  `faithfully following the room layout, positions, doors and proportions of the plan.`,
+  `Clean white background, soft daylight, high quality architectural visualization. Return an image only.`,
+  extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
+].filter(Boolean).join(' ');
+
+// Shared image-generation call (Gemini image model). Returns { buffer, mime, units }.
+async function generateImage(buffer, mime, prompt) {
   needKey();
   if (!buffer || !buffer.length) throw new Error('No plan image provided.');
   const r = await fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(imageModel())}:generateContent`, {
@@ -50,7 +63,7 @@ async function generateInterior({ buffer, mime, style, room, notes } = {}) {
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [
         { inline_data: { mime_type: mime || 'image/png', data: buffer.toString('base64') } },
-        { text: interiorPrompt(style, room, notes) }
+        { text: prompt }
       ] }],
       generationConfig: { responseModalities: ['IMAGE'] }
     }),
@@ -62,7 +75,19 @@ async function generateInterior({ buffer, mime, style, room, notes } = {}) {
   const img = parts.find((p) => p.inlineData?.data || p.inline_data?.data);
   const inline = img?.inlineData || img?.inline_data;
   if (!inline?.data) throw new Error('The model did not return an image. Try another plan image or style.');
-  return { buffer: Buffer.from(inline.data, 'base64'), mime: inline.mimeType || inline.mime_type || 'image/png' };
+  // usageMetadata is logged as a cross-check; billing meters one image per render.
+  const tokens = Number(d?.usageMetadata?.candidatesTokenCount) || null;
+  return { buffer: Buffer.from(inline.data, 'base64'), mime: inline.mimeType || inline.mime_type || 'image/png', units: 1, tokens };
+}
+
+// --- Interior render (synchronous image generation) --- returns { buffer, mime, units }
+async function generateInterior({ buffer, mime, style, room, notes } = {}) {
+  return generateImage(buffer, mime, interiorPrompt(style, room, notes));
+}
+
+// --- 3D isometric view of the flat (free confirm step) --- returns { buffer, mime, units }
+async function generatePlan3D({ buffer, mime, notes } = {}) {
+  return generateImage(buffer, mime, plan3dPrompt(notes));
 }
 
 // --- Walkthrough video (Veo, long-running) ---
@@ -73,15 +98,17 @@ const walkPrompt = (styleKey, notes) => [
   notes ? `Notes: ${String(notes).slice(0, 300)}` : ''
 ].filter(Boolean).join(' ');
 
-// Returns the long-running operation name to poll.
-async function startWalkthrough({ buffer, mime, style, notes, aspect } = {}) {
+// Returns the long-running operation name to poll, and the clip length (seconds)
+// so the caller can meter the actual video cost when it finishes.
+async function startWalkthrough({ buffer, mime, style, notes, aspect, durationSeconds } = {}) {
   needKey();
+  const seconds = Math.max(1, Math.min(60, Math.round(Number(durationSeconds) || Number(process.env.WALKTHROUGH_SECONDS) || 8)));
   const instance = { prompt: walkPrompt(style, notes) };
   if (buffer && buffer.length) instance.image = { bytesBase64Encoded: buffer.toString('base64'), mimeType: mime || 'image/png' };
   const r = await fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(videoModel())}:predictLongRunning`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key() },
-    body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: aspect === 'portrait' ? '9:16' : aspect === 'square' ? '1:1' : '16:9', personGeneration: 'allow_adult' } })
+    body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: aspect === 'portrait' ? '9:16' : aspect === 'square' ? '1:1' : '16:9', durationSeconds: seconds, personGeneration: 'allow_adult' } })
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -90,7 +117,7 @@ async function startWalkthrough({ buffer, mime, style, notes, aspect } = {}) {
     throw e;
   }
   if (!d?.name) throw new Error('Veo did not start a job.');
-  return { op: d.name };
+  return { op: d.name, seconds };
 }
 
 // Polls a Veo operation. While running: { done:false }. When finished either
@@ -117,4 +144,4 @@ async function pollWalkthrough(opName) {
   return { done: true, buffer: Buffer.from(ab), mime: 'video/mp4' };
 }
 
-module.exports = { generateInterior, startWalkthrough, pollWalkthrough, styleKeys, roomKeys, setFetch };
+module.exports = { generateInterior, generatePlan3D, startWalkthrough, pollWalkthrough, styleKeys, roomKeys, setFetch };

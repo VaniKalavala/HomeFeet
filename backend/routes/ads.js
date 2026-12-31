@@ -282,20 +282,11 @@ const saveToGridFS = (buffer, mime, name) => new Promise((resolve, reject) => {
   up.on('finish', () => resolve(`${API_ORIGIN()}/api/files/${up.id}`));
   up.end(buffer);
 });
-// Charge rule shared by both: verify payment up front for razorpay (so unpaid
-// requests never trigger AI cost); consume free/balance only after success.
-const chargeBefore = async (userId, kind, body) => {
-  const pay = require('../lib/adCreativePay');
-  const plan = await pay.creativePlan(userId, kind);
-  if (plan.mode === 'razorpay') await pay.claimCreative(userId, { ...body, kind });
-  return plan;
-};
-const chargeAfter = async (userId, kind, body, plan) => {
-  if (plan.mode !== 'razorpay') await require('../lib/adCreativePay').claimCreative(userId, { ...body, kind });
-};
+// Per-generation (metered) pricing estimates for the Interior & Walkthrough studio UI.
+router.get('/ai-studio/rates', requireUser, (req, res) => { res.json(require('../lib/aiStudioMeter').estimates()); });
 
-// Generating AI interiors is free (like the Banner & Brochure studio); the single
-// charge is taken at download, via POST /creative/claim with kind 'interior'.
+// AI interior render. Generating is free of any flat fee; the builder is charged the
+// ACTUAL AI cost (one image) x markup, deducted from their HomeFeet balance.
 router.post('/interior', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {
@@ -304,6 +295,21 @@ router.post('/interior', requireUser, (req, res) => {
       const body = req.body || {};
       const out = await require('../lib/interiorStudio').generateInterior({ buffer: req.file.buffer, mime: req.file.mimetype, style: body.style, room: body.room, notes: body.notes });
       const url = await saveToGridFS(out.buffer, out.mime, 'interior.png');
+      const charge = await require('../lib/aiStudioMeter').chargeUsage(req.user._id, { kind: 'image', units: out.units, label: 'Interior design' });
+      res.json({ url, charge });
+    } catch (e) { send(res, e); }
+  });
+});
+
+// 3D isometric "dollhouse" view of the flat — the free accuracy/confirm step before
+// interior renders (HomeFeet absorbs its small API cost).
+router.post('/interior/plan3d', requireUser, (req, res) => {
+  planImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The plan image is too large (max 16 MB).' });
+      if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a floor/flat plan image.' });
+      const out = await require('../lib/interiorStudio').generatePlan3D({ buffer: req.file.buffer, mime: req.file.mimetype, notes: (req.body || {}).notes });
+      const url = await saveToGridFS(out.buffer, out.mime, 'plan3d.png');
       res.json({ url });
     } catch (e) { send(res, e); }
   });
@@ -337,15 +343,16 @@ router.post('/creative/reference-background', requireUser, (req, res) => {
   });
 });
 
+// AI walkthrough (Veo). Starting is free; the builder is charged the ACTUAL video
+// cost (seconds x per-second rate x markup) to their HomeFeet balance only once the
+// video finishes (a failed Veo job is never charged).
 router.post('/walkthrough/start', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {
       if (err) return res.status(400).json({ error: 'The image is too large (max 16 MB).' });
       const body = req.body || {};
-      const plan = await chargeBefore(req.user._id, 'walkthrough', body);
       const started = await require('../lib/interiorStudio').startWalkthrough({ buffer: req.file?.buffer, mime: req.file?.mimetype, style: body.style, notes: body.notes, aspect: body.aspect });
-      await chargeAfter(req.user._id, 'walkthrough', body, plan);
-      res.json({ op: started.op, mode: plan.mode });
+      res.json({ op: started.op, seconds: started.seconds });
     } catch (e) {
       if (e.noAccess) return res.status(400).json({ error: 'AI video (Veo) is not enabled on this account yet. Use the free slideshow walkthrough instead.' });
       send(res, e);
@@ -353,12 +360,21 @@ router.post('/walkthrough/start', requireUser, (req, res) => {
   });
 });
 
+// Ops already metered, so repeated polls of a finished job are not charged twice.
+const walkCharged = new Set();
 router.get('/walkthrough/poll', requireUser, async (req, res) => {
   try {
     const r = await require('../lib/interiorStudio').pollWalkthrough(req.query.op);
     if (!r.done) return res.json({ done: false });
     const url = await saveToGridFS(r.buffer, r.mime, 'walkthrough.mp4');
-    res.json({ done: true, url });
+    let charge = { amount: 0 };
+    const opKey = `${req.user._id}:${req.query.op}`;
+    if (!walkCharged.has(opKey)) {
+      walkCharged.add(opKey);
+      const seconds = require('../lib/adsConfig').aiStudioRates().walkthroughSeconds;
+      charge = await require('../lib/aiStudioMeter').chargeUsage(req.user._id, { kind: 'seconds', units: seconds, label: 'Walkthrough video' });
+    }
+    res.json({ done: true, url, charge });
   } catch (e) { send(res, e); }
 });
 // Admin-built banner/brochure templates shown in the Banner & Brochure Studio.
