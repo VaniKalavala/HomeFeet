@@ -394,6 +394,29 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     refreshPlan();
   });
 
+  // AI: generate a styled background from the reference; the elevation photo + all
+  // text stay on top as editable layers.
+  const aiBackgroundFromReference = () => run('aibg', async () => {
+    if (!working) return;
+    const blob = await getReferenceBlob();
+    if (!blob) { setErr('Upload or pick a reference banner first.'); return; }
+    const s = pageDims();
+    const orientation = s.w >= s.h * 1.25 ? 'landscape' : Math.abs(s.w - s.h) < s.w * 0.1 ? 'square' : 'portrait';
+    const pay = await payForGeneration('aibg', { onNote: setNote });
+    if (!pay.ok) return;
+    const fd = new FormData();
+    fd.append('file', blob, 'reference.png');
+    fd.append('orientation', orientation);
+    Object.entries(pay.fields).forEach(([k, v]) => fd.append(k, v as any));
+    const res = await fetch(`${API_BASE}/ads/creative/reference-background`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'Could not generate the background. Try again.');
+    const idx = Math.min(pageIdx, working.pages.length - 1);
+    setWorking({ ...working, pages: working.pages.map((pg, i) => (i === idx ? { ...pg, background: { type: 'image', url: absUrl(d.url) } } : pg)) });
+    setNote('AI background ready. Upload your elevation image and edit the text on top.');
+    refreshPlan();
+  });
+
   const downloadOne = () => run('one', async () => {
     if (!working) return;
     if (!(await authorize(kind === 'banner' ? 'banner' : 'brochure'))) return;
@@ -564,7 +587,11 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
                     className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60">
                     {busy === 'match' ? 'Matching…' : '✨ AI: match this layout'}
                   </button>
-                  <span className="text-[10px] text-slate-500">{creativePriceLabel(plan, prices, 'match')}</span>
+                  <button type="button" disabled={busy === 'aibg'} onClick={aiBackgroundFromReference}
+                    className="rounded-lg bg-[#7c3aed] px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60">
+                    {busy === 'aibg' ? 'Generating…' : '🎨 AI: generate background'}
+                  </button>
+                  <span className="text-[10px] text-slate-500">Layout {creativePriceLabel(plan, prices, 'match')} · Background {creativePriceLabel(plan, prices, 'aibg')}</span>
                 </div>
               </div>
             </div>

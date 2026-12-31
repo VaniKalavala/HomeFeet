@@ -325,6 +325,23 @@ router.post('/creative/match-reference', requireUser, (req, res) => {
   });
 });
 
+// AI "reference background" — generate a styled banner background from a reference
+// (same look, no text/building) so the user's elevation + editable text go on top.
+router.post('/creative/reference-background', requireUser, (req, res) => {
+  planImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The reference image is too large (max 16 MB).' });
+      if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a reference banner image.' });
+      const body = req.body || {};
+      const plan = await chargeBefore(req.user._id, 'aibg', body);
+      const out = await require('../lib/referenceBanner').generateBackground({ buffer: req.file.buffer, mime: req.file.mimetype, orientation: body.orientation });
+      const url = await saveToGridFS(out.buffer, out.mime, 'reference-bg.png');
+      await chargeAfter(req.user._id, 'aibg', body, plan);
+      res.json({ url, mode: plan.mode });
+    } catch (e) { send(res, e); }
+  });
+});
+
 router.post('/walkthrough/start', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {

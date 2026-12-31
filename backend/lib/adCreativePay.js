@@ -21,9 +21,9 @@ const { addCharge } = require('./balance');
 
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
 
-const KINDS = { banner: 'banner', brochure: 'brochure', video: 'video', interior: 'interior', walkthrough: 'walkthrough', match: 'match' };
+const KINDS = { banner: 'banner', brochure: 'brochure', video: 'video', interior: 'interior', walkthrough: 'walkthrough', match: 'match', aibg: 'aibg' };
 const kindOf = (kind) => KINDS[kind] || 'banner';
-const labelOf = (k) => (k === 'brochure' ? 'Brochure PDF' : k === 'video' ? 'Promo video' : k === 'interior' ? 'Interior design' : k === 'walkthrough' ? 'Walkthrough video' : k === 'match' ? 'AI reference match' : 'Banner');
+const labelOf = (k) => (k === 'brochure' ? 'Brochure PDF' : k === 'video' ? 'Promo video' : k === 'interior' ? 'Interior design' : k === 'walkthrough' ? 'Walkthrough video' : k === 'match' ? 'AI reference match' : k === 'aibg' ? 'AI banner background' : 'Banner');
 
 const priceFor = (kind) => {
   const p = creativePrices();

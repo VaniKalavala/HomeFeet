@@ -9,9 +9,9 @@ import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config
 
 declare global { interface Window { Razorpay?: any } }
 
-export type CreativeKind = 'banner' | 'brochure' | 'video' | 'interior' | 'walkthrough' | 'match';
+export type CreativeKind = 'banner' | 'brochure' | 'video' | 'interior' | 'walkthrough' | 'match' | 'aibg';
 export type CreativePlan = { mode: 'free' | 'balance' | 'razorpay'; price: number; freeRemaining: boolean };
-export type CreativePrices = { banner: number; brochure: number; video: number; interior: number; walkthrough: number; match?: number; currency?: string };
+export type CreativePrices = { banner: number; brochure: number; video: number; interior: number; walkthrough: number; match?: number; aibg?: number; currency?: string };
 
 const api = async (path: string, method = 'GET', body?: object) => {
   const token = localStorage.getItem('token');
@@ -66,7 +66,7 @@ const payRazorpay = (kind: CreativeKind, label: string): Promise<boolean> => new
   } catch (e) { reject(e); }
 });
 
-const KIND_LABEL: Record<CreativeKind, string> = { banner: 'Banner', brochure: 'Brochure PDF', video: 'Promo video', interior: 'Interior design', walkthrough: 'Walkthrough video', match: 'AI reference match' };
+const KIND_LABEL: Record<CreativeKind, string> = { banner: 'Banner', brochure: 'Brochure PDF', video: 'Promo video', interior: 'Interior design', walkthrough: 'Walkthrough video', match: 'AI reference match', aibg: 'AI banner background' };
 
 // Like payRazorpay but resolves with the raw payment response (the server-side
 // generation route verifies + records it), instead of claiming here.
