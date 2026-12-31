@@ -43,6 +43,7 @@ const resolveColor = (ref: ColorRef | undefined, theme: ThemeColors, fallback = 
 export type TemplateKind = 'banner' | 'brochure';
 export type LayerType = 'field' | 'text' | 'shape' | 'logo' | 'photo' | 'unitsTable' | 'photoGrid' | 'qr';
 export type QrBind = 'location' | 'details' | 'site' | 'custom';
+export type ShapeStyle = 'rect' | 'pill' | 'parallelogram' | 'trapezoid' | 'ribbon' | 'tag' | 'chevron';
 export type FieldBind = 'projectName' | 'locality' | 'city' | 'price' | 'bhk' | 'highlights' | 'offer' | 'contact';
 
 export type Layer = {
@@ -65,6 +66,8 @@ export type Layer = {
   gradient?: boolean;      // shape: top-transparent -> colour gradient (scrim)
   mask?: 'rect' | 'circle';// photo: clip shape (circle = masked round tile)
   ringColor?: ColorRef;    // photo: coloured ring around a masked tile
+  shapeStyle?: ShapeStyle; // shape/badge outline (rect, pill, parallelogram, ribbon, tag, chevron, trapezoid)
+  skew?: number;           // 0..1 taper/slant amount for parallelogram & trapezoid
   qrBind?: QrBind;         // qr: what the code encodes (location/details/site/custom)
   hidden?: boolean;
   z?: number;
@@ -202,6 +205,45 @@ const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 };
 
+// Styles offered in the editor (label + key) for panels and badges.
+export const SHAPE_STYLES: { key: ShapeStyle; label: string }[] = [
+  { key: 'rect', label: 'Rounded' },
+  { key: 'pill', label: 'Pill' },
+  { key: 'parallelogram', label: 'Slant' },
+  { key: 'trapezoid', label: 'Taper' },
+  { key: 'ribbon', label: 'Ribbon' },
+  { key: 'tag', label: 'Tag' },
+  { key: 'chevron', label: 'Arrow' }
+];
+
+// Build a shape outline as a path on ctx (does not fill). `skew` (0..1) controls how
+// much the slant/taper styles lean or narrow; `r` is the corner radius for rect/pill.
+const shapePath = (
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
+  style: ShapeStyle | undefined, r: number, skew?: number
+) => {
+  const s = Math.max(0, Math.min(1, skew ?? 0.25));
+  const off = s * Math.min(w * 0.5, h * 1.5); // horizontal lean/inset
+  const notch = Math.min(h * 0.5, w * 0.15);   // ribbon/arrow point depth
+  const P = (px: number, py: number, first?: boolean) => (first ? ctx.moveTo(px, py) : ctx.lineTo(px, py));
+  switch (style) {
+    case 'pill':
+      roundRect(ctx, x, y, w, h, h / 2); return;
+    case 'parallelogram':
+      ctx.beginPath(); P(x + off, y, true); P(x + w, y); P(x + w - off, y + h); P(x, y + h); ctx.closePath(); return;
+    case 'trapezoid':
+      ctx.beginPath(); P(x + off, y, true); P(x + w - off, y); P(x + w, y + h); P(x, y + h); ctx.closePath(); return;
+    case 'ribbon':
+      ctx.beginPath(); P(x, y, true); P(x + w, y); P(x + w - notch, y + h / 2); P(x + w, y + h); P(x, y + h); P(x + notch, y + h / 2); ctx.closePath(); return;
+    case 'tag':
+      ctx.beginPath(); P(x + notch, y, true); P(x + w, y); P(x + w, y + h); P(x + notch, y + h); P(x, y + h / 2); ctx.closePath(); return;
+    case 'chevron':
+      ctx.beginPath(); P(x, y, true); P(x + w - notch, y); P(x + w, y + h / 2); P(x + w - notch, y + h); P(x, y + h); P(x + notch, y + h / 2); ctx.closePath(); return;
+    default:
+      roundRect(ctx, x, y, w, h, r); return;
+  }
+};
+
 const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, x: number, y: number, w: number, h: number) => {
   if (!img || !img.naturalWidth) { ctx.fillStyle = '#1f2937'; ctx.fillRect(x, y, w, h); return; }
   const ir = img.naturalWidth / img.naturalHeight;
@@ -337,10 +379,11 @@ const wrapLines = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 // Text block inside a box, wrapped + aligned, with an optional pill behind it.
 const drawTextBlock = (
   ctx: CanvasRenderingContext2D, text: string, bx: number, by: number, bw: number, bh: number,
-  o: { px: number; bold?: boolean; italic?: boolean; font?: string; color: string; align: 'left' | 'center' | 'right'; fill?: string; fillOpacity?: number; radius: number; unit: number }
+  o: { px: number; bold?: boolean; italic?: boolean; font?: string; color: string; align: 'left' | 'center' | 'right'; fill?: string; fillOpacity?: number; radius: number; unit: number; shapeStyle?: ShapeStyle; skew?: number }
 ) => {
   if (!text) return;
-  const padX = o.fill ? o.unit * 2.5 : 0;
+  const pointy = o.fill && o.shapeStyle && o.shapeStyle !== 'rect' && o.shapeStyle !== 'pill';
+  const padX = o.fill ? o.unit * (pointy ? 4.5 : 2.5) : 0;
   const maxLines = Math.max(1, Math.floor(bh / (o.px * 1.18)));
   setFont(ctx, o.px, o.bold, o.font, o.italic);
   const lines = wrapLines(ctx, text, bw - padX * 2, maxLines);
@@ -352,7 +395,7 @@ const drawTextBlock = (
     ctx.save();
     ctx.globalAlpha = o.fillOpacity ?? 1;
     ctx.fillStyle = o.fill;
-    roundRect(ctx, fx, by + (bh - totalH) / 2 - o.unit, widest, totalH + o.unit * 2, o.radius);
+    shapePath(ctx, fx, by + (bh - totalH) / 2 - o.unit, widest, totalH + o.unit * 2, o.shapeStyle, o.radius, o.skew);
     ctx.fill();
     ctx.restore();
   }
@@ -433,7 +476,7 @@ export const drawPage = (
         g.addColorStop(1, resolveColor(l.color, theme, 'rgba(0,0,0,0.82)'));
         ctx.fillStyle = g;
       } else ctx.fillStyle = resolveColor(l.color, theme, theme.accent);
-      roundRect(ctx, x, y, w, h, radius); ctx.fill();
+      shapePath(ctx, x, y, w, h, l.shapeStyle, radius, l.skew); ctx.fill();
       ctx.restore();
       continue;
     }
@@ -488,7 +531,7 @@ export const drawPage = (
       drawBullets(ctx, data.highlights, x, y, w, h, { px, color, accent: theme.accent, unit });
     } else {
       const text = l.type === 'field' && l.bind ? fieldText(l.bind, data) : (l.text || '');
-      drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, italic: l.italic, font: l.font, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit });
+      drawTextBlock(ctx, text, x, y, w, h, { px, bold: l.bold, italic: l.italic, font: l.font, color: fill && !l.fillOpacity ? (resolveColor('chipText', theme)) : color, align, fill, fillOpacity: l.fillOpacity, radius, unit, shapeStyle: l.shapeStyle, skew: l.skew });
     }
   }
 };
@@ -517,7 +560,9 @@ const drawUnitsTable = (ctx: CanvasRenderingContext2D, x: number, y: number, w: 
 // ---------- hit testing (for the editor) ----------
 export const layerPixelBox = (layer: Layer, W: number, H: number) => ({ x: layer.x * W, y: layer.y * H, w: layer.w * W, h: layer.h * H });
 export const hitTestLayer = (page: TemplatePage, px: number, py: number, W: number, H: number): Layer | null => {
-  const layers = [...(page.layers || [])].filter((l) => !l.hidden && l.type !== 'shape').sort((a, b) => (b.z || 0) - (a.z || 0));
+  // Topmost-first: text/badges on top of a panel are picked before the panel, but
+  // clicking the panel's empty area selects it so it can be dragged like anything else.
+  const layers = [...(page.layers || [])].filter((l) => !l.hidden).sort((a, b) => (b.z || 0) - (a.z || 0));
   for (const l of layers) { const b = layerPixelBox(l, W, H); if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return l; }
   return null;
 };

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Image as ImageIcon, Bold, Italic, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
-  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts, ensureFontsFor,
+  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts, ensureFontsFor, SHAPE_STYLES,
   type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
 } from '../lib/creatives';
 
@@ -175,6 +175,25 @@ export default function CreativeEditor({
   const isText = selected && (selected.type === 'field' || selected.type === 'text');
   const isShape = selected && selected.type === 'shape';
 
+  // Shape style picker (+ slant/taper slider) — shared by panels and badges, so a
+  // user can taper/squeeze/skew either into ribbons, tags, arrows, etc.
+  const renderShapeStyle = (lyr: Layer) => (
+    <div>
+      <p className="text-[11px] text-slate-600">Shape</p>
+      <div className="flex flex-wrap gap-1">
+        {SHAPE_STYLES.map((s) => (
+          <button key={s.key} type="button" onClick={() => patchLayer(lyr.id, { shapeStyle: s.key })}
+            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${(lyr.shapeStyle || 'rect') === s.key ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{s.label}</button>
+        ))}
+      </div>
+      {(lyr.shapeStyle === 'parallelogram' || lyr.shapeStyle === 'trapezoid') && (
+        <label className="mt-1 block text-[11px] text-slate-600">Slant / taper
+          <input type="range" min={0} max={1} step={0.05} value={lyr.skew ?? 0.25} onChange={(e) => patchLayer(lyr.id, { skew: Number(e.target.value) })} className="w-full" />
+        </label>
+      )}
+    </div>
+  );
+
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_260px]">
       {/* canvas + selection overlay */}
@@ -327,13 +346,17 @@ export default function CreativeEditor({
                   Background behind text
                 </label>
                 {selected.fill && (
-                  <div className="flex flex-wrap gap-1">
-                    {COLOR_TOKENS.slice(0, 7).map((c) => (
-                      <button key={c.token} type="button" title={c.label} onClick={() => patchLayer(selected.id, { fill: c.token })}
-                        className={`h-5 w-5 rounded border ${selected.fill === c.token ? 'ring-2 ring-[#0AA6A6]' : 'border-slate-300'}`}
-                        style={{ background: (THEMES[themeKey] as any)?.[c.token] || c.token }} />
-                    ))}
-                  </div>
+                  <>
+                    <div className="flex flex-wrap gap-1">
+                      {COLOR_TOKENS.slice(0, 7).map((c) => (
+                        <button key={c.token} type="button" title={c.label} onClick={() => patchLayer(selected.id, { fill: c.token })}
+                          className={`h-5 w-5 rounded border ${selected.fill === c.token ? 'ring-2 ring-[#0AA6A6]' : 'border-slate-300'}`}
+                          style={{ background: (THEMES[themeKey] as any)?.[c.token] || c.token }} />
+                      ))}
+                      <input type="color" value={/^#/.test(selected.fill || '') ? selected.fill : '#0AA6A6'} onChange={(e) => patchLayer(selected.id, { fill: e.target.value })} className="h-5 w-6 rounded border border-slate-300" />
+                    </div>
+                    {renderShapeStyle(selected)}
+                  </>
                 )}
               </>
             )}
@@ -347,6 +370,7 @@ export default function CreativeEditor({
                 <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
                   <input type="checkbox" checked={!!selected.gradient} onChange={(e) => patchLayer(selected.id, { gradient: e.target.checked })} /> Fade (scrim)
                 </label>
+                {!selected.gradient && renderShapeStyle(selected)}
               </>
             )}
 
