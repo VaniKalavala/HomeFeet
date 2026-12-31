@@ -45,6 +45,22 @@ const bannerReference = (): CreativeTemplate => ({
   ] }]
 });
 
+// Promo / marketing style — gradient background, big headline + sub, bullet
+// points, a CTA button, a photo on the side. A head start for "offer" posters.
+const bannerPromo = (): CreativeTemplate => ({
+  id: 'b-promo', kind: 'banner', name: 'Promo (gradient + headline + CTA)', category: 'Promo', theme: 'teal', source: 'builtin',
+  pages: [{ w: 1080, h: 1080, background: { type: 'gradient', colors: ['#eaf6f4', '#dbeee9'] }, layers: [
+    L({ type: 'logo', label: 'Logo', x: 0.06, y: 0.05, w: 0.18, h: 0.09, z: 7 }),
+    L({ type: 'text', text: 'Stop searching for buyers.', label: 'Subheading', x: 0.06, y: 0.2, w: 0.62, h: 0.06, color: 'accent', bold: true, fontScale: 4.4, z: 6 }),
+    L({ type: 'text', text: 'Let buyers find you!', label: 'Heading', x: 0.06, y: 0.27, w: 0.62, h: 0.16, color: 'text', bold: true, fontScale: 11, z: 6 }),
+    L({ type: 'field', bind: 'projectName', label: 'Project name', x: 0.06, y: 0.46, w: 0.62, h: 0.07, color: 'text', bold: true, fontScale: 5.5, z: 6 }),
+    L({ type: 'field', bind: 'highlights', label: 'Points', x: 0.06, y: 0.55, w: 0.56, h: 0.18, color: 'sub', fontScale: 3.4, z: 6 }),
+    L({ type: 'text', text: 'LIST NOW!', label: 'CTA button', x: 0.06, y: 0.77, w: 0.36, h: 0.08, align: 'center', color: 'onAccent', fill: 'accent', bold: true, fontScale: 5.5, radius: 4, z: 7 }),
+    L({ type: 'photo', label: 'Photo', x: 0.56, y: 0.28, w: 0.4, h: 0.62, radius: 3, z: 4 }),
+    L({ type: 'field', bind: 'contact', label: 'Contact', x: 0.06, y: 0.92, w: 0.88, h: 0.05, align: 'center', color: 'sub', fontScale: 3.4, z: 7 })
+  ] }]
+});
+
 const bannerClassic = (): CreativeTemplate => ({
   id: 'b-classic', kind: 'banner', name: 'Classic (photo + bottom text)', category: 'Photo', theme: 'teal', source: 'builtin',
   pages: [{ w: 1080, h: 1080, background: { type: 'photo' }, layers: [
@@ -194,7 +210,7 @@ const brochureModern = (): CreativeTemplate => ({
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
 export const BUILTIN_TEMPLATES: CreativeTemplate[] = [
-  bannerReference(), bannerClassic(), bannerCenterBand(), bannerSplit(), bannerMinimalTop(), bannerPoster(),
+  bannerReference(), bannerPromo(), bannerClassic(), bannerCenterBand(), bannerSplit(), bannerMinimalTop(), bannerPoster(),
   brochureClassic(), brochureModern()
 ];
 

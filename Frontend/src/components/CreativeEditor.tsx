@@ -4,11 +4,22 @@
 // solid colour) and recolour via the theme. Used by BannerMaker (bound to a
 // real project) and AdminCreativeTemplates (bound to sample data).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Image as ImageIcon, Bold, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown } from 'lucide-react';
+import { Eye, EyeOff, Image as ImageIcon, Bold, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
-  drawPage, hitTestLayer, layerPixelBox, THEMES,
-  type TemplatePage, type Layer, type CreativeData, type CreativeImages, type ColorRef
+  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS,
+  type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
 } from '../lib/creatives';
+
+// Elements the user can add to build richer styles (badges, headings, panels…).
+const ADD_ELEMENTS: { label: string; make: () => Partial<Layer> & { type: LayerType } }[] = [
+  { label: 'Heading', make: () => ({ type: 'text', label: 'Heading', text: 'Your heading', x: 0.1, y: 0.1, w: 0.8, h: 0.14, align: 'center', color: 'text', bold: true, fontScale: 9 }) },
+  { label: 'Text', make: () => ({ type: 'text', label: 'Text', text: 'Your text here', x: 0.15, y: 0.4, w: 0.7, h: 0.1, align: 'center', color: 'text', fontScale: 5 }) },
+  { label: 'Badge', make: () => ({ type: 'text', label: 'Badge', text: 'SPECIAL OFFER', x: 0.3, y: 0.08, w: 0.4, h: 0.1, align: 'center', color: 'chipText', fill: 'accent', bold: true, fontScale: 5, radius: 4 }) },
+  { label: 'Panel', make: () => ({ type: 'shape', label: 'Panel', x: 0.1, y: 0.42, w: 0.8, h: 0.18, color: 'accent', radius: 3, fillOpacity: 1 }) },
+  { label: 'Photo tile', make: () => ({ type: 'photo', label: 'Photo tile', x: 0.62, y: 0.1, w: 0.3, h: 0.2, radius: 3, photoIndex: 0 }) },
+  { label: 'Photo circle', make: () => ({ type: 'photo', label: 'Photo circle', mask: 'circle', ringColor: 'accent', x: 0.1, y: 0.62, w: 0.26, h: 0.26, photoIndex: 0 }) },
+  { label: 'QR code', make: () => ({ type: 'qr', label: 'QR code', qrBind: 'location', x: 0.74, y: 0.74, w: 0.2, h: 0.2, radius: 2 }) }
+];
 
 const COLOR_TOKENS: { token: ColorRef; label: string }[] = [
   { token: 'text', label: 'Text' }, { token: 'accent', label: 'Accent' }, { token: 'sub', label: 'Muted' },
@@ -51,6 +62,15 @@ export default function CreativeEditor({
 
   const patchLayer = (id: string, patch: Partial<Layer>) =>
     onChange({ ...page, layers: page.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) });
+
+  const addLayer = (partial: Partial<Layer> & { type: LayerType }) => {
+    const maxZ = page.layers.reduce((m, l) => Math.max(m, l.z || 0), 0);
+    const id = `u${Date.now().toString(36)}`;
+    const layer = { id, x: 0.2, y: 0.4, w: 0.6, h: 0.12, z: maxZ + 1, ...partial } as Layer;
+    onChange({ ...page, layers: [...page.layers, layer] });
+    setSelId(id);
+  };
+  const removeLayer = (id: string) => { onChange({ ...page, layers: page.layers.filter((l) => l.id !== id) }); setSelId(''); };
 
   const moveZ = (id: string, dir: 1 | -1) => {
     const l = page.layers.find((x) => x.id === id); if (!l) return;
@@ -139,6 +159,23 @@ export default function CreativeEditor({
           {bg.type === 'solid' && (
             <input type="color" value={bg.colors?.[0] || theme.bg} onChange={(e) => setBg({ colors: [e.target.value] })} className="mt-2 h-7 w-full rounded" />
           )}
+          {bg.type === 'gradient' && (
+            <div className="mt-2 flex items-center gap-2">
+              <input type="color" title="Top colour" value={bg.colors?.[0] || theme.bg} onChange={(e) => setBg({ colors: [e.target.value, bg.colors?.[1] || theme.accent] })} className="h-7 w-full rounded" />
+              <input type="color" title="Bottom colour" value={bg.colors?.[1] || theme.accent} onChange={(e) => setBg({ colors: [bg.colors?.[0] || theme.bg, e.target.value] })} className="h-7 w-full rounded" />
+            </div>
+          )}
+        </div>
+
+        {/* add elements — build richer styles (badges, headings, panels, photo tiles) */}
+        <div className="rounded-lg border border-slate-200 p-2">
+          <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><Plus size={13} /> Add element</p>
+          <div className="flex flex-wrap gap-1">
+            {ADD_ELEMENTS.map((a) => (
+              <button key={a.label} type="button" onClick={() => addLayer(a.make())}
+                className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0AA6A6]">+ {a.label}</button>
+            ))}
+          </div>
         </div>
 
         {/* layers list */}
@@ -163,14 +200,39 @@ export default function CreativeEditor({
               <input value={selected.text || ''} onChange={(e) => patchLayer(selected.id, { text: e.target.value })} placeholder="Text" className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
             )}
 
-            {(isText || selected.type === 'logo' || isShape) && (
+            {(isText || selected.type === 'logo') && (
               <label className="block text-[11px] text-slate-600">Size
-                <input type="range" min={isShape ? 1 : 2} max={isShape ? 100 : 14} step={0.5}
-                  value={isShape ? Math.round(selected.w * 100) : (selected.fontScale || 5)}
-                  onChange={(e) => patchLayer(selected.id, isShape ? { w: Number(e.target.value) / 100 } : { fontScale: Number(e.target.value) })}
+                <input type="range" min={2} max={14} step={0.5}
+                  value={selected.fontScale || 5}
+                  onChange={(e) => patchLayer(selected.id, { fontScale: Number(e.target.value) })}
                   className="w-full" />
               </label>
             )}
+
+            {(isShape || selected.type === 'logo' || selected.type === 'photo' || selected.type === 'photoGrid' || selected.type === 'unitsTable' || selected.type === 'qr') && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-600">Width
+                  <input type="range" min={2} max={100} step={1} value={Math.round(selected.w * 100)}
+                    onChange={(e) => patchLayer(selected.id, { w: Math.max(0.02, Math.min(1, Number(e.target.value) / 100)) })} className="w-full" />
+                </label>
+                <label className="block text-[11px] text-slate-600">Height
+                  <input type="range" min={2} max={100} step={1} value={Math.round(selected.h * 100)}
+                    onChange={(e) => patchLayer(selected.id, { h: Math.max(0.02, Math.min(1, Number(e.target.value) / 100)) })} className="w-full" />
+                </label>
+              </div>
+            )}
+
+            {/* Position — move any element precisely in both directions */}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] text-slate-600">Left / right
+                <input type="range" min={0} max={100} step={1} value={Math.round(selected.x * 100)}
+                  onChange={(e) => patchLayer(selected.id, { x: Math.max(0, Math.min(1 - selected.w, Number(e.target.value) / 100)) })} className="w-full" />
+              </label>
+              <label className="block text-[11px] text-slate-600">Up / down
+                <input type="range" min={0} max={100} step={1} value={Math.round(selected.y * 100)}
+                  onChange={(e) => patchLayer(selected.id, { y: Math.max(0, Math.min(1 - selected.h, Number(e.target.value) / 100)) })} className="w-full" />
+              </label>
+            </div>
 
             {isText && (
               <>
@@ -219,10 +281,53 @@ export default function CreativeEditor({
               </>
             )}
 
+            {selected.type === 'photo' && (
+              <>
+                <div>
+                  <p className="text-[11px] text-slate-600">Shape</p>
+                  <div className="flex gap-1">
+                    {(['rect', 'circle'] as const).map((m) => (
+                      <button key={m} type="button" onClick={() => patchLayer(selected.id, { mask: m })}
+                        className={`rounded border px-2 py-1 text-[11px] font-semibold ${(selected.mask || 'rect') === m ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{m === 'rect' ? 'Rectangle' : 'Circle'}</button>
+                    ))}
+                  </div>
+                </div>
+                <label className="block text-[11px] text-slate-600">Which photo #
+                  <input type="number" min={1} max={8} value={(selected.photoIndex || 0) + 1}
+                    onChange={(e) => patchLayer(selected.id, { photoIndex: Math.max(0, Number(e.target.value) - 1) })}
+                    className="ml-2 w-16 rounded border border-slate-300 px-2 py-0.5 text-xs" />
+                </label>
+                {selected.mask === 'circle' && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                    <input type="checkbox" checked={!!selected.ringColor} onChange={(e) => patchLayer(selected.id, { ringColor: e.target.checked ? 'accent' : undefined })} /> Coloured ring
+                  </label>
+                )}
+              </>
+            )}
+
+            {selected.type === 'qr' && (
+              <>
+                <div>
+                  <p className="text-[11px] text-slate-600">QR links to</p>
+                  <div className="flex flex-wrap gap-1">
+                    {QR_BINDS.map((q) => (
+                      <button key={q.key} type="button" onClick={() => patchLayer(selected.id, { qrBind: q.key })}
+                        className={`rounded border px-2 py-1 text-[11px] font-semibold ${(selected.qrBind || 'location') === q.key ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{q.label}</button>
+                    ))}
+                  </div>
+                </div>
+                {selected.qrBind === 'custom' && (
+                  <input value={selected.text || ''} onChange={(e) => patchLayer(selected.id, { text: e.target.value })} placeholder="https://…" className="w-full rounded border border-slate-300 px-2 py-1 text-xs" />
+                )}
+                <p className="text-[11px] text-slate-400">Add a small text label (e.g. “Location”) above it if you like.</p>
+              </>
+            )}
+
             <div className="flex items-center gap-1 pt-1">
               <button type="button" onClick={() => moveZ(selected.id, 1)} className="rounded border border-slate-200 p-1" title="Bring forward"><ChevronUp size={13} /></button>
               <button type="button" onClick={() => moveZ(selected.id, -1)} className="rounded border border-slate-200 p-1" title="Send back"><ChevronDown size={13} /></button>
-              <button type="button" onClick={() => patchLayer(selected.id, { hidden: true })} className="ml-auto rounded border border-red-200 px-2 py-1 text-xs font-semibold text-red-600">Hide</button>
+              <button type="button" onClick={() => patchLayer(selected.id, { hidden: true })} className="ml-auto rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600">Hide</button>
+              <button type="button" onClick={() => removeLayer(selected.id)} title="Delete element" className="rounded border border-red-200 p-1 text-red-600"><Trash2 size={13} /></button>
             </div>
           </div>
         ) : (

@@ -12,6 +12,7 @@ import {
 import { builtinTemplates, cloneTemplate, THEME_LIST } from '../lib/creativeTemplates';
 import CreativeEditor from './CreativeEditor';
 import BannerMaker from './BannerMaker';
+import { useQrImages } from '../lib/useQrImages';
 
 const authHeader = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
 const api = async (path: string, method = 'GET', body?: object) => {
@@ -97,7 +98,8 @@ export default function AdminCreativeTemplates() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.background?.url, currentPage?.background?.type, pageIdx, editing?.name]);
 
-  const images: CreativeImages = { logo: null, photos: [], background: bgImg };
+  const qrImgs = useQrImages(editing as any, SAMPLE_DATA, () => setImgVersion((v) => v + 1));
+  const images: CreativeImages = { logo: null, photos: [], background: bgImg, qr: qrImgs };
   const pageDims = () => (editing?.kind === 'banner' ? (BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0]) : BROCHURE_PAGE);
 
   const startNew = (base: CreativeTemplate) => {
@@ -257,7 +259,7 @@ export default function AdminCreativeTemplates() {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
           {refs.filter((r) => r.kind === kind).map((r) => (
             <div key={r.id} className="group relative overflow-hidden rounded-lg border border-slate-200">
-              <img src={r.url} alt={r.title || 'Reference'} className="h-28 w-full object-cover" />
+              <img src={r.url} alt={r.title || 'Reference'} className="h-36 w-full bg-slate-50 object-contain" />
               {r.title && <p className="truncate px-1.5 py-1 text-[11px] font-semibold text-slate-700">{r.title}</p>}
               <button type="button" onClick={() => deleteRef(r.id)} className="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-red-600 shadow"><Trash2 size={13} /></button>
             </div>

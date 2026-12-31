@@ -41,7 +41,8 @@ const resolveColor = (ref: ColorRef | undefined, theme: ThemeColors, fallback = 
 
 // ---------- template model ----------
 export type TemplateKind = 'banner' | 'brochure';
-export type LayerType = 'field' | 'text' | 'shape' | 'logo' | 'photo' | 'unitsTable' | 'photoGrid';
+export type LayerType = 'field' | 'text' | 'shape' | 'logo' | 'photo' | 'unitsTable' | 'photoGrid' | 'qr';
+export type QrBind = 'location' | 'details' | 'site' | 'custom';
 export type FieldBind = 'projectName' | 'locality' | 'city' | 'price' | 'bhk' | 'highlights' | 'offer' | 'contact';
 
 export type Layer = {
@@ -60,6 +61,9 @@ export type Layer = {
   bold?: boolean;
   radius?: number;         // corner radius in page-units (min(W,H)/100)
   gradient?: boolean;      // shape: top-transparent -> colour gradient (scrim)
+  mask?: 'rect' | 'circle';// photo: clip shape (circle = masked round tile)
+  ringColor?: ColorRef;    // photo: coloured ring around a masked tile
+  qrBind?: QrBind;         // qr: what the code encodes (location/details/site/custom)
   hidden?: boolean;
   z?: number;
 };
@@ -82,9 +86,25 @@ export type CreativeData = {
   highlights: string[]; localityHighlights: string[];
   units: { bhk: string; size: string; price: string; facing: string }[];
   offer: string; contactName: string; contactPhone: string; siteUrl: string;
+  locationUrl: string; detailsUrl: string;
 };
 // Images the renderer needs (loaded by the caller, revoked by the caller).
-export type CreativeImages = { logo: HTMLImageElement | null; photos: HTMLImageElement[]; background: HTMLImageElement | null };
+export type CreativeImages = { logo: HTMLImageElement | null; photos: HTMLImageElement[]; background: HTMLImageElement | null; qr?: Record<string, HTMLImageElement | null> };
+
+// QR codes are rendered from a free image service (user-approved); the data they
+// encode comes from the project (location map / public details page / website).
+export const QR_BINDS: { key: QrBind; label: string }[] = [
+  { key: 'location', label: 'Location map' }, { key: 'details', label: 'Project details' },
+  { key: 'site', label: 'Website' }, { key: 'custom', label: 'Custom link' }
+];
+export const qrDataFor = (l: Layer, data: CreativeData): string => {
+  if (l.qrBind === 'details') return data.detailsUrl || '';
+  if (l.qrBind === 'site') return `https://${String(data.siteUrl || 'www.homefeet.in').replace(/^https?:\/\//, '')}`;
+  if (l.qrBind === 'custom') return String(l.text || '').trim();
+  return data.locationUrl || '';
+};
+export const qrImageUrl = (dataStr: string, size = 360): string =>
+  `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=1&data=${encodeURIComponent(dataStr)}`;
 
 // ---------- banner sizes ----------
 export const BANNER_SIZES = [
@@ -325,7 +345,19 @@ export const drawPage = (
       }
       continue;
     }
-    if (l.type === 'photo') { ctx.save(); roundRect(ctx, x, y, w, h, radius); ctx.clip(); drawCover(ctx, images.photos[l.photoIndex || 0], x, y, w, h); ctx.restore(); continue; }
+    if (l.type === 'photo') {
+      const pic = images.photos[l.photoIndex || 0];
+      if (l.mask === 'circle') {
+        const cx = x + w / 2, cy = y + h / 2, rad = Math.min(w, h) / 2;
+        if (l.ringColor) { ctx.save(); ctx.fillStyle = resolveColor(l.ringColor, theme, theme.accent); ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+        const inset = l.ringColor ? unit * 1.2 : 0;
+        ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, rad - inset, 0, Math.PI * 2); ctx.clip();
+        drawCover(ctx, pic, cx - (rad - inset), cy - (rad - inset), (rad - inset) * 2, (rad - inset) * 2); ctx.restore();
+      } else {
+        ctx.save(); roundRect(ctx, x, y, w, h, radius); ctx.clip(); drawCover(ctx, pic, x, y, w, h); ctx.restore();
+      }
+      continue;
+    }
     if (l.type === 'photoGrid') {
       const imgs = images.photos.slice(0, 6); const cols = 2; const rows = Math.ceil(imgs.length / cols) || 1;
       const gap = unit * 2; const cw = (w - gap * (cols - 1)) / cols; const ch = (h - gap * (rows - 1)) / rows;
@@ -333,6 +365,16 @@ export const drawPage = (
       continue;
     }
     if (l.type === 'unitsTable') { drawUnitsTable(ctx, x, y, w, h, data.units, theme, unit); continue; }
+    if (l.type === 'qr') {
+      // White backing so the code always scans, then the QR image centred.
+      ctx.save(); ctx.fillStyle = '#ffffff'; roundRect(ctx, x, y, w, h, l.radius ? l.radius * unit : unit); ctx.fill(); ctx.restore();
+      const img = images.qr?.[qrDataFor(l, data)];
+      if (img && img.naturalWidth) {
+        const s = Math.min(w, h) - unit * 1.4; const ix = x + (w - s) / 2, iy = y + (h - s) / 2;
+        ctx.drawImage(img, ix, iy, s, s);
+      }
+      continue;
+    }
 
     // text / field
     const color = resolveColor(l.color, theme, theme.text);
@@ -460,6 +502,13 @@ export const buildCreativeData = (
   }));
   const bhks = [...new Set(units.map((u: any) => u.bhk).filter(Boolean))];
   const priceText = formatPrice(property.totalBudget) || (property.squareFeetPrice ? formatPrice(`${property.squareFeetPrice}`) : '');
+  const id = property._id || property.id || '';
+  const coords = String(property.coordinates || '').trim();
+  const addr = [property.locality, property.city].filter(Boolean).join(', ');
+  const locationUrl = /^-?\d/.test(coords) && coords.includes(',')
+    ? `https://www.google.com/maps?q=${encodeURIComponent(coords)}`
+    : (property.mapLink ? String(property.mapLink) : (addr ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}` : ''));
+  const detailsUrl = id ? `https://www.homefeet.in/share/property/${id}` : 'https://www.homefeet.in';
   return {
     projectName: String(property.projectName || property.societyName || 'New Project').trim(),
     locality: String(property.locality || '').trim(),
@@ -472,7 +521,8 @@ export const buildCreativeData = (
     offer: '',
     contactName: opts.contactName || '',
     contactPhone: opts.contactPhone || '',
-    siteUrl: opts.siteUrl || 'www.homefeet.in'
+    siteUrl: opts.siteUrl || 'www.homefeet.in',
+    locationUrl, detailsUrl
   };
 };
 
@@ -486,5 +536,6 @@ export const SAMPLE_DATA: CreativeData = {
     { bhk: '2 BHK', size: '1180', price: '9500000', facing: 'East' },
     { bhk: '3 BHK', size: '1650', price: '13500000', facing: 'West' }
   ],
-  offer: 'Pre-launch offer', contactName: 'Sales Team', contactPhone: '90140 11885', siteUrl: 'www.homefeet.in'
+  offer: 'Pre-launch offer', contactName: 'Sales Team', contactPhone: '90140 11885', siteUrl: 'www.homefeet.in',
+  locationUrl: 'https://www.google.com/maps/search/?api=1&query=Gachibowli%2C+Hyderabad', detailsUrl: 'https://www.homefeet.in'
 };

@@ -13,6 +13,7 @@ import {
 } from '../lib/creatives';
 import { builtinTemplates, mergeTemplates, cloneTemplate, THEME_LIST, REFERENCE_TEMPLATE_ID } from '../lib/creativeTemplates';
 import CreativeEditor from './CreativeEditor';
+import { useQrImages } from '../lib/useQrImages';
 import {
   fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel,
   type CreativeKind, type CreativePlan, type CreativePrices
@@ -205,8 +206,9 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   }, [currentPage?.background?.url, currentPage?.background?.type, pageIdx, working?.id]);
 
   const effPhotos = useMemo(() => (elevation ? [elevation, ...photos] : photos), [elevation, photos]);
-  const images: CreativeImages = { logo, photos: effPhotos, background: bgImg };
-  const thumbImages: CreativeImages = { logo, photos: effPhotos, background: null };
+  const qrImgs = useQrImages(working, data, () => setImgVersion((v) => v + 1));
+  const images: CreativeImages = { logo, photos: effPhotos, background: bgImg, qr: qrImgs };
+  const thumbImages: CreativeImages = { logo, photos: effPhotos, background: null, qr: qrImgs };
 
   const pageDims = () => (kind === 'banner'
     ? (BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0])
@@ -231,7 +233,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   const renderPage = async (page: TemplatePage, W: number, H: number): Promise<HTMLCanvasElement> => {
     const bg = page.background?.type === 'image' ? await ensureBg(page.background.url) : page.background?.type === 'photo' ? effPhotos[0] : null;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
-    drawPage(c.getContext('2d')!, W, H, page, data, THEMES[working!.theme] || THEMES.teal, { logo, photos: effPhotos, background: bg });
+    drawPage(c.getContext('2d')!, W, H, page, data, THEMES[working!.theme] || THEMES.teal, { logo, photos: effPhotos, background: bg, qr: qrImgs });
     return c;
   };
 
@@ -333,7 +335,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
                   <div key={r.id} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                     <button type="button" onClick={() => recreateFromReference(r)} title="Use this reference for your project"
                       className="block w-full text-left transition hover:opacity-90">
-                      <img src={absUrl(r.url)} alt={r.title || 'Reference'} className="h-32 w-full object-cover" />
+                      <img src={absUrl(r.url)} alt={r.title || 'Reference'} className="h-36 w-full bg-slate-100 object-contain" />
                     </button>
                     <div className="flex items-center gap-1 px-2 py-1">
                       <span className="truncate text-[11px] font-semibold text-slate-700">{r.title || 'Reference'}</span>
