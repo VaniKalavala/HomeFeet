@@ -9,7 +9,7 @@ const Property = require('../models/Property');
 const team = require('./team');
 const { projectShareText } = require('./projectShare');
 
-const SELECT = 'projectName companyName companyLogoUrl developmentType locality city imageUrl images plotDiagramUrl floorPlanUrl floorPlanUnits propertyFormUrl videoUrl contactPhone phone userId ' +
+const SELECT = 'projectName companyName companyLogoUrl projectLogoUrl developmentType locality city imageUrl images plotDiagramUrl floorPlanUrl floorPlanUnits propertyFormUrl videoUrl contactPhone phone userId ' +
   'flatSize flatSizeMin flatSizeMax totalBudget totalBudgetOnwards priceRange totalFloors projectTotalUnits possessionStatus possessionDate selectedAmenities reraId projectHighlights localityHighlights';
 const MAX_FILE = 15 * 1024 * 1024;
 const MAX_BROCHURE = 10 * 1024 * 1024; // larger PDFs are not sent to the AI (cost and limits)
@@ -63,9 +63,10 @@ async function listProjects(user) {
       phone: str(p.contactPhone) || str(p.phone),
       media: mediaOf(p),
       brochure: usable(brochure) ? brochure : '',
-      companyLogo: usable(str(p.companyLogoUrl)) ? str(p.companyLogoUrl) : ''
+      companyLogo: usable(str(p.companyLogoUrl)) ? str(p.companyLogoUrl) : '',
+      projectLogo: usable(str(p.projectLogoUrl)) ? str(p.projectLogoUrl) : ''
     };
-  }).filter((p) => p.media.length || p.brochure || p.companyLogo);
+  }).filter((p) => p.media.length || p.brochure || p.companyLogo || p.projectLogo);
 }
 
 const ownProject = async (user, id) => {
@@ -108,7 +109,7 @@ async function readUrl(url, maxBytes = MAX_FILE) {
 async function projectFile(user, id, url) {
   const p = await ownProject(user, id);
   const u = str(url);
-  const allowed = mediaOf(p).some((m) => m.url === u) || (u && (u === str(p.propertyFormUrl) || u === str(p.companyLogoUrl)));
+  const allowed = mediaOf(p).some((m) => m.url === u) || (u && (u === str(p.propertyFormUrl) || u === str(p.companyLogoUrl) || u === str(p.projectLogoUrl)));
   if (!allowed) throw fail(404, 'File not found in this project.');
   const f = await readUrl(u);
   let type = f.type;

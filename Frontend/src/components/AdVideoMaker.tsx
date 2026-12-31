@@ -166,7 +166,7 @@ type DraftMeta = {
   result: { file: string; ext: string; size: number } | null;
   s: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 };
-type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; companyLogo?: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
+type ProjectMedia = { id: string; name: string; place: string; company: string; phone: string; brochure: string; companyLogo?: string; projectLogo?: string; media: Array<{ url: string; kind: 'photo' | 'plan' | 'video'; label: string }> };
 // where a saved project file can be shown (uploads live on the API server)
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
 const mediaSrc = (u: string) => (/^https?:\/\//i.test(u) ? u : `${API_ORIGIN}${u}`);
@@ -2150,7 +2150,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     const p = projects?.find((x) => x.id === id);
     setProjPick(p ? p.media.filter((m) => m.kind !== 'plan').slice(0, MAX_CLIPS).map((m) => m.url) : []);
     if (p) { if (!title.trim()) setTitle(p.name); if (!company.trim() && p.company) setCompany(p.company); if (!phone.trim() && p.phone) setPhone(p.phone); }
-    if (p?.companyLogo && !logoOf('company')) useSavedCompanyLogo(p);
+    if (p) useSavedLogos(p);
     setLogoFinds(null);
     setBroFinds((old) => { old?.forEach((x) => URL.revokeObjectURL(x.url)); return null; }); setBroPick([]);
   };
@@ -2159,16 +2159,30 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     if (!r.ok) throw new Error((await readError(r)) || 'Could not open the file.');
     return r.blob();
   };
-  // the company logo saved with the project
-  const useSavedCompanyLogo = async (p: ProjectMedia) => {
-    if (!p.companyLogo) return;
-    try { const b = await projectBlob(p.id, p.companyLogo); await setLogoFile('company', new File([b], 'company-logo', { type: b.type })); } catch { /* the builder can still add it */ }
+  // place a logo saved with the project (company / builder logo, or the project's own logo)
+  const useSavedLogo = async (p: ProjectMedia, kind: LogoKind) => {
+    const url = kind === 'project' ? p.projectLogo : p.companyLogo;
+    if (!url || logoOf(kind)) return false;
+    try { const b = await projectBlob(p.id, url); await setLogoFile(kind, new File([b], `${kind}-logo`, { type: b.type })); return true; } catch { return false; /* the builder can still add it */ }
   };
-  // find the project and company logos on the brochure (or, without one, on the project photos)
+  // place both logos saved in the project's post-property details (company / builder + project)
+  const useSavedLogos = async (p: ProjectMedia) => { await useSavedLogo(p, 'company'); await useSavedLogo(p, 'project'); };
+  // find the project and company logos: use the logo saved in the project's post-property
+  // details first, and only read the brochure (or, without one, the project photos) for what's missing
   const findLogos = async () => {
     if (!proj) return;
     setMsg(''); setAiBusy('logos');
     try {
+      // 1) Both logos from the project's post-property details — the quickest, surest source.
+      await useSavedLogos(proj);
+      const haveCompany = !!logoOf('company'), haveProject = !!logoOf('project');
+      const fromDetails = [haveCompany && 'company', haveProject && 'project'].filter(Boolean).length;
+      // Both already placed from details — no need to read the brochure at all.
+      if (haveCompany && haveProject) {
+        setLogoFinds((old) => { old?.forEach((f) => URL.revokeObjectURL(f.url)); return []; });
+        setMsg('Used the company and project logos from your project details.');
+        setAiBusy(''); return;
+      }
       let canvases: HTMLCanvasElement[] = [];
       if (proj.brochure) {
         // Logos live on the cover (sometimes the back page) — look only there, so a
@@ -2199,22 +2213,36 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         const blob = await new Promise<Blob | null>((res) => d.toBlob(res, 'image/png'));
         if (blob) finds.push({ key: uid(), kind: l.kind, label: l.label, url: URL.createObjectURL(blob), blob });
       }
-      setLogoFinds((old) => { old?.forEach((f) => URL.revokeObjectURL(f.url)); return finds; });
-      if (!finds.length) {
-        // Nothing on the brochure cover — fall back to the logo saved in project details.
-        if (proj.companyLogo && !logoOf('company')) { await useSavedCompanyLogo(proj); setMsg('No logo found on the brochure cover — used the company logo from your project details instead.'); }
-        else setMsg(`No logo was found in the ${proj.brochure ? 'brochure cover' : 'project photos'}. You can add the logos yourself in Logos${proj.companyLogo ? ' (the saved project logo is already placed)' : ''}.`);
+      // Logos already placed from project details — only offer brochure finds for what's still missing.
+      const kept = finds.filter((f) => !(f.kind === 'company' && haveCompany) && !(f.kind === 'project' && haveProject));
+      finds.filter((f) => !kept.includes(f)).forEach((f) => URL.revokeObjectURL(f.url));
+      setLogoFinds((old) => { old?.forEach((f) => URL.revokeObjectURL(f.url)); return kept; });
+      const usedMsg = fromDetails ? `Used the ${haveCompany && haveProject ? 'company and project logos' : haveCompany ? 'company logo' : 'project logo'} from your project details. ` : '';
+      if (!kept.length) {
+        setMsg(fromDetails
+          ? `${usedMsg}No other logos were found on the ${proj.brochure ? 'brochure' : 'project photos'} — add any others yourself in Logos.`
+          : `No logo was found in the ${proj.brochure ? 'brochure cover' : 'project photos'}. You can add the logos yourself in Logos.`);
+      } else {
+        setMsg(`${usedMsg}Found ${kept.length} logo${kept.length === 1 ? '' : 's'} on the ${proj.brochure ? 'brochure' : 'project photos'} below.`);
       }
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look for logos.'); }
     setAiBusy('');
   };
-  // floor plans and amenity pictures inside the brochure: every page (up to 24) goes to the AI a few
-  // at a time, it says where each picture is, and the picture is cut out of a sharp copy of the page
+  // floor plans and amenity pictures: use the floor plans saved in the project's post-property
+  // details first, and only read the brochure for plans when none are saved. Amenity pictures
+  // always come from the brochure — each page (up to 60) goes to the AI a few at a time, it says
+  // where each picture is, and the picture is cut out of a sharp copy of the page.
   const findBrochureImages = async () => {
     if (!proj?.brochure) return;
     setMsg(''); setAiBusy('brochure'); setBroStep('Opening the brochure…');
     let bro: Awaited<ReturnType<typeof openBrochure>> | null = null;
     try {
+      // 1) Floor plans saved in project details — free, no scan needed.
+      const savedPlans: BroFind[] = [];
+      for (const m of proj.media.filter((x) => x.kind === 'plan')) {
+        try { const b = await projectBlob(proj.id, m.url); savedPlans.push({ key: uid(), kind: 'plan', label: m.label || 'Floor plan', url: URL.createObjectURL(b), blob: b }); } catch { /* skip this one */ }
+      }
+      const havePlans = savedPlans.length > 0;
       bro = await openBrochure(await projectBlob(proj.id, proj.brochure));
       const hits: Array<{ page: number; kind: 'plan' | 'amenity'; label: string; x: number; y: number; w: number; h: number }> = [];
       const PER = 6;
@@ -2229,10 +2257,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         for (const im of images || []) if (nums[im.page] !== undefined) hits.push({ ...im, page: nums[im.page] });
       }
       setBroStep('Cutting out the pictures…');
-      const finds: BroFind[] = [];
+      const finds: BroFind[] = [...savedPlans];
       for (const page of [...new Set(hits.map((h) => h.page))]) {
         const c = await bro.render(page, 2000);
         for (const l of hits.filter((h) => h.page === page)) {
+          if (havePlans && l.kind === 'plan') continue; // floor plans already came from project details
           const pad = 0.02; // a little room, so a slightly-off box still holds the whole picture
           const x0 = Math.max(0, (l.x - pad) * c.width), y0 = Math.max(0, (l.y - pad) * c.height);
           const x1 = Math.min(c.width, (l.x + l.w + pad) * c.width), y1 = Math.min(c.height, (l.y + l.h + pad) * c.height);
@@ -2249,7 +2278,8 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       setBroFinds((old) => { old?.forEach((x) => URL.revokeObjectURL(x.url)); return finds; });
       setBroPick(finds.map((x) => x.key));
       const plans = finds.filter((x) => x.kind === 'plan').length, ams = finds.length - plans;
-      setMsg(finds.length ? `Found ${plans} floor plan${plans === 1 ? '' : 's'} and ${ams} amenity picture${ams === 1 ? '' : 's'} in the brochure. Untick any you do not want, then add them.` : 'No floor plans or amenity pictures were found in the brochure.');
+      const planSrc = havePlans ? ' (from your project details)' : '';
+      setMsg(finds.length ? `Found ${plans} floor plan${plans === 1 ? '' : 's'}${planSrc} and ${ams} amenity picture${ams === 1 ? '' : 's'} from the brochure. Untick any you do not want, then add them.` : 'No floor plans or amenity pictures were found.');
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look through the brochure.'); }
     bro?.close();
     setBroStep(''); setAiBusy('');
@@ -2261,7 +2291,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         <span className="text-xs font-bold text-slate-700">Logos from {proj.brochure ? 'the brochure' : 'the project photos'}</span>
         <button type="button" onClick={() => { findLogos(); }} disabled={aiBusy === 'logos' || (!proj.brochure && !proj.media.some((m) => m.kind === 'photo'))} className="ml-auto inline-flex items-center gap-1 rounded-full bg-fuchsia-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'logos' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Looking…</> : <><Sparkles className="h-3.5 w-3.5" /> {logoFinds ? 'Look again' : 'Find logos with AI'}</>}</button>
       </div>
-      {proj.companyLogo && !logoOf('company') && <button type="button" onClick={() => { useSavedCompanyLogo(proj); }} className="text-xs font-semibold text-teal-700 underline">Use the company logo saved with this project</button>}
+      {((proj.companyLogo && !logoOf('company')) || (proj.projectLogo && !logoOf('project'))) && <button type="button" onClick={() => { useSavedLogos(proj); }} className="text-xs font-semibold text-teal-700 underline">Use the {proj.companyLogo && !logoOf('company') && proj.projectLogo && !logoOf('project') ? 'logos' : 'logo'} saved with this project</button>}
       {logoFinds && logoFinds.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
           {logoFinds.map((f) => (
@@ -2849,7 +2879,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             {projects && projects.length > 0 && (
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-xs text-slate-600"><span className="shrink-0 font-semibold">Your project</span>
-                  <select value={projId} onChange={(e) => { if (clips.length) { setProjId(e.target.value); setLogoFinds(null); const p = projects.find((x) => x.id === e.target.value); if (p?.companyLogo && !logoOf('company')) useSavedCompanyLogo(p); } else chooseProject(e.target.value); }} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs">
+                  <select value={projId} onChange={(e) => { if (clips.length) { setProjId(e.target.value); setLogoFinds(null); const p = projects.find((x) => x.id === e.target.value); if (p) useSavedLogos(p); } else chooseProject(e.target.value); }} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs">
                     <option value="">- choose -</option>
                     {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.brochure ? ' (with brochure)' : ''}</option>)}
                   </select>
