@@ -9,9 +9,9 @@ import { RAZORPAY_CHECKOUT_URL, razorpayConfig } from '../config/razorpay.config
 
 declare global { interface Window { Razorpay?: any } }
 
-export type CreativeKind = 'banner' | 'brochure' | 'video';
+export type CreativeKind = 'banner' | 'brochure' | 'video' | 'interior' | 'walkthrough';
 export type CreativePlan = { mode: 'free' | 'balance' | 'razorpay'; price: number; freeRemaining: boolean };
-export type CreativePrices = { banner: number; brochure: number; video: number; currency?: string };
+export type CreativePrices = { banner: number; brochure: number; video: number; interior: number; walkthrough: number; currency?: string };
 
 const api = async (path: string, method = 'GET', body?: object) => {
   const token = localStorage.getItem('token');
@@ -66,7 +66,57 @@ const payRazorpay = (kind: CreativeKind, label: string): Promise<boolean> => new
   } catch (e) { reject(e); }
 });
 
-const KIND_LABEL: Record<CreativeKind, string> = { banner: 'Banner', brochure: 'Brochure PDF', video: 'Promo video' };
+const KIND_LABEL: Record<CreativeKind, string> = { banner: 'Banner', brochure: 'Brochure PDF', video: 'Promo video', interior: 'Interior design', walkthrough: 'Walkthrough video' };
+
+// Like payRazorpay but resolves with the raw payment response (the server-side
+// generation route verifies + records it), instead of claiming here.
+const payRazorpayCapture = (kind: CreativeKind, label: string): Promise<any> => new Promise(async (resolve, reject) => {
+  try {
+    await loadRazorpay();
+    const order = await api('/creative/order', 'POST', { kind });
+    if (!window.Razorpay) throw new Error('Payment window is not available');
+    const checkout = new window.Razorpay({
+      key: order.keyId || razorpayConfig.keyId,
+      amount: order.order.amount,
+      currency: order.order.currency || 'INR',
+      name: razorpayConfig.businessName,
+      description: label,
+      image: `${window.location.origin}${razorpayConfig.logoPath}`,
+      order_id: order.order.id,
+      prefill: {
+        name: localStorage.getItem('name') || '', email: localStorage.getItem('email') || '',
+        contact: localStorage.getItem('phone') ? `+91${localStorage.getItem('phone')}` : ''
+      },
+      notes: { purpose: 'creative_generate', kind, address: razorpayConfig.notesAddress },
+      theme: { color: razorpayConfig.themeColor },
+      handler: (response: any) => resolve(response),
+      modal: { ondismiss: () => resolve(null) }
+    });
+    checkout.open();
+  } catch (e) { reject(e); }
+});
+
+// For server-side AI generation (interior / walkthrough): settle entitlement and
+// return form fields to attach to the generate request. The backend consumes the
+// free/balance use (or verifies the razorpay payment) alongside generation.
+export const payForGeneration = async (
+  kind: CreativeKind,
+  opts: { confirmBalance?: (price: number) => boolean | Promise<boolean>; onNote?: (msg: string) => void } = {}
+): Promise<{ ok: boolean; fields: Record<string, string>; mode?: CreativePlan['mode'] }> => {
+  const info = await fetchCreativePlan(kind);
+  if (info.mode === 'free') { opts.onNote?.('Using your free one for this plan period.'); return { ok: true, fields: {}, mode: 'free' }; }
+  if (info.mode === 'balance') {
+    const ok = opts.confirmBalance
+      ? await opts.confirmBalance(info.price)
+      : window.confirm(`₹${info.price} will be charged to your HomeFeet balance for this ${KIND_LABEL[kind].toLowerCase()}. Continue?`);
+    if (!ok) return { ok: false, fields: {} };
+    return { ok: true, fields: { confirmBalance: '1' }, mode: 'balance' };
+  }
+  const resp = await payRazorpayCapture(kind, KIND_LABEL[kind]);
+  if (!resp) return { ok: false, fields: {} };
+  opts.onNote?.('Payment received.');
+  return { ok: true, fields: { razorpay_order_id: resp.razorpay_order_id, razorpay_payment_id: resp.razorpay_payment_id, razorpay_signature: resp.razorpay_signature }, mode: 'razorpay' };
+};
 
 // Settle one download. Returns true if the builder may download now, false if
 // they cancelled. `confirmBalance` lets the UI confirm a balance charge (defaults

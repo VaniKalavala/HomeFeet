@@ -1,0 +1,120 @@
+// Interior Design & Walkthrough studio.
+// - generateInterior: turns a floor/flat plan image into a photorealistic interior
+//   design render using a Gemini image model (GEMINI_IMAGE_MODEL).
+// - startWalkthrough / pollWalkthrough: generates a moving walkthrough video with
+//   Veo (GEMINI_VIDEO_GEN_MODEL) via the long-running predict API, then fetches
+//   the result bytes. Veo needs account access; callers handle "not available".
+// Uses GEMINI_API_KEY. Nothing here charges — metering lives in the routes.
+
+const BASE = 'https://generativelanguage.googleapis.com';
+const key = () => process.env.GEMINI_API_KEY;
+const imageModel = () => process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
+const videoModel = () => process.env.GEMINI_VIDEO_GEN_MODEL || 'veo-3.0-generate-001';
+let fetchImpl = (...a) => fetch(...a);
+const setFetch = (f) => { fetchImpl = f; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const needKey = () => { if (!key()) throw Object.assign(new Error('GEMINI_API_KEY is not set'), { notSet: true }); };
+
+const STYLES = {
+  modern: 'modern contemporary', minimal: 'clean minimalist', luxury: 'luxury premium',
+  scandinavian: 'bright Scandinavian', indian: 'warm modern Indian', industrial: 'industrial loft',
+  classic: 'elegant classic', cozy: 'cozy warm'
+};
+const ROOMS = {
+  living: 'living room', bedroom: 'master bedroom', kitchen: 'modular kitchen',
+  dining: 'dining area', bathroom: 'bathroom', balcony: 'balcony', full: 'whole home interior'
+};
+const styleKeys = () => Object.keys(STYLES);
+const roomKeys = () => Object.keys(ROOMS);
+
+const interiorPrompt = (styleKey, roomKey, extra) => {
+  const style = STYLES[styleKey] || STYLES.modern;
+  const room = ROOMS[roomKey] || ROOMS.living;
+  return [
+    `The attached image is a residential floor plan / flat layout.`,
+    `Generate ONE photorealistic interior-design visualization of the ${room} for this home,`,
+    `in a ${style} style, consistent with the plan's layout and proportions.`,
+    `Furnish it realistically with appropriate furniture, lighting, flooring and decor;`,
+    `3D rendered, high quality, natural daylight. Return an image only.`,
+    extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
+  ].filter(Boolean).join(' ');
+};
+
+// --- Interior render (synchronous image generation) ---
+async function generateInterior({ buffer, mime, style, room, notes } = {}) {
+  needKey();
+  if (!buffer || !buffer.length) throw new Error('No plan image provided.');
+  const r = await fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(imageModel())}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key() },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [
+        { inline_data: { mime_type: mime || 'image/png', data: buffer.toString('base64') } },
+        { text: interiorPrompt(style, room, notes) }
+      ] }],
+      generationConfig: { responseModalities: ['IMAGE'] }
+    }),
+    signal: AbortSignal.timeout(Number(process.env.INTERIOR_TIMEOUT_MS) || 120000)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d?.error?.message || `Gemini ${r.status}`);
+  const parts = (d.candidates || [])[0]?.content?.parts || [];
+  const img = parts.find((p) => p.inlineData?.data || p.inline_data?.data);
+  const inline = img?.inlineData || img?.inline_data;
+  if (!inline?.data) throw new Error('The model did not return an image. Try another plan image or style.');
+  return { buffer: Buffer.from(inline.data, 'base64'), mime: inline.mimeType || inline.mime_type || 'image/png' };
+}
+
+// --- Walkthrough video (Veo, long-running) ---
+const walkPrompt = (styleKey, notes) => [
+  `A smooth cinematic real-estate walkthrough touring the interior of this home,`,
+  `slow steady camera gliding through the rooms, photorealistic, warm natural lighting,`,
+  `${STYLES[styleKey] || STYLES.modern} interior.`,
+  notes ? `Notes: ${String(notes).slice(0, 300)}` : ''
+].filter(Boolean).join(' ');
+
+// Returns the long-running operation name to poll.
+async function startWalkthrough({ buffer, mime, style, notes, aspect } = {}) {
+  needKey();
+  const instance = { prompt: walkPrompt(style, notes) };
+  if (buffer && buffer.length) instance.image = { bytesBase64Encoded: buffer.toString('base64'), mimeType: mime || 'image/png' };
+  const r = await fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(videoModel())}:predictLongRunning`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key() },
+    body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: aspect === 'portrait' ? '9:16' : aspect === 'square' ? '1:1' : '16:9', personGeneration: 'allow_adult' } })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(d?.error?.message || `Veo ${r.status}`);
+    if (r.status === 403 || r.status === 404) e.noAccess = true;
+    throw e;
+  }
+  if (!d?.name) throw new Error('Veo did not start a job.');
+  return { op: d.name };
+}
+
+// Polls a Veo operation. While running: { done:false }. When finished either
+// { done:true, buffer, mime } (video bytes) or throws on failure.
+async function pollWalkthrough(opName) {
+  needKey();
+  if (!opName) throw new Error('No job id.');
+  const name = String(opName).replace(/^\/+/, '');
+  const r = await fetchImpl(`${BASE}/v1beta/${name}`, { headers: { 'x-goog-api-key': key() } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d?.error?.message || `Veo ${r.status}`);
+  if (!d.done) return { done: false };
+  if (d.error) throw new Error(d.error.message || 'Veo generation failed.');
+  const resp = d.response || {};
+  const sample = (resp.generateVideoResponse?.generatedSamples || resp.generatedSamples || resp.generatedVideos || [])[0];
+  const uri = sample?.video?.uri || sample?.video?.fileUri || sample?.uri;
+  const inlineB64 = sample?.video?.bytesBase64Encoded || sample?.bytesBase64Encoded;
+  if (inlineB64) return { done: true, buffer: Buffer.from(inlineB64, 'base64'), mime: 'video/mp4' };
+  if (!uri) throw new Error('Veo returned no video.');
+  const sep = uri.includes('?') ? '&' : '?';
+  const vf = await fetchImpl(`${uri}${sep}alt=media`, { headers: { 'x-goog-api-key': key() } });
+  if (!vf.ok) throw new Error(`Video download ${vf.status}`);
+  const ab = await vf.arrayBuffer();
+  return { done: true, buffer: Buffer.from(ab), mime: 'video/mp4' };
+}
+
+module.exports = { generateInterior, startWalkthrough, pollWalkthrough, styleKeys, roomKeys, setFetch };

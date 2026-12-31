@@ -94,6 +94,8 @@ const creativePrices = () => ({
   banner: num('CREATIVE_BANNER_PRICE', 99),
   brochure: num('CREATIVE_BROCHURE_PRICE', 299),
   video: num('CREATIVE_VIDEO_PRICE', 199),
+  interior: num('CREATIVE_INTERIOR_PRICE', 149),
+  walkthrough: num('CREATIVE_WALKTHROUGH_PRICE', 499),
   currency: 'INR'
 });
 

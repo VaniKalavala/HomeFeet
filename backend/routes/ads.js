@@ -272,6 +272,67 @@ router.post('/creative/order', requireUser, async (req, res) => {
 router.post('/creative/claim', requireUser, async (req, res) => {
   try { res.json(await require('../lib/adCreativePay').claimCreative(req.user._id, req.body || {})); } catch (e) { send(res, e); }
 });
+
+// --- Interior Design & Walkthrough (AI, metered; free versions are client-side) ---
+const planImgUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } }).single('file');
+const saveToGridFS = (buffer, mime, name) => new Promise((resolve, reject) => {
+  const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'propertyUploads' });
+  const up = bucket.openUploadStream(name || 'file', { contentType: mime });
+  up.on('error', reject);
+  up.on('finish', () => resolve(`${API_ORIGIN()}/api/files/${up.id}`));
+  up.end(buffer);
+});
+// Charge rule shared by both: verify payment up front for razorpay (so unpaid
+// requests never trigger AI cost); consume free/balance only after success.
+const chargeBefore = async (userId, kind, body) => {
+  const pay = require('../lib/adCreativePay');
+  const plan = await pay.creativePlan(userId, kind);
+  if (plan.mode === 'razorpay') await pay.claimCreative(userId, { ...body, kind });
+  return plan;
+};
+const chargeAfter = async (userId, kind, body, plan) => {
+  if (plan.mode !== 'razorpay') await require('../lib/adCreativePay').claimCreative(userId, { ...body, kind });
+};
+
+router.post('/interior', requireUser, (req, res) => {
+  planImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The plan image is too large (max 16 MB).' });
+      if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a floor/flat plan image.' });
+      const body = req.body || {};
+      const plan = await chargeBefore(req.user._id, 'interior', body);
+      const out = await require('../lib/interiorStudio').generateInterior({ buffer: req.file.buffer, mime: req.file.mimetype, style: body.style, room: body.room, notes: body.notes });
+      const url = await saveToGridFS(out.buffer, out.mime, 'interior.png');
+      await chargeAfter(req.user._id, 'interior', body, plan);
+      res.json({ url, mode: plan.mode });
+    } catch (e) { send(res, e); }
+  });
+});
+
+router.post('/walkthrough/start', requireUser, (req, res) => {
+  planImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The image is too large (max 16 MB).' });
+      const body = req.body || {};
+      const plan = await chargeBefore(req.user._id, 'walkthrough', body);
+      const started = await require('../lib/interiorStudio').startWalkthrough({ buffer: req.file?.buffer, mime: req.file?.mimetype, style: body.style, notes: body.notes, aspect: body.aspect });
+      await chargeAfter(req.user._id, 'walkthrough', body, plan);
+      res.json({ op: started.op, mode: plan.mode });
+    } catch (e) {
+      if (e.noAccess) return res.status(400).json({ error: 'AI video (Veo) is not enabled on this account yet. Use the free slideshow walkthrough instead.' });
+      send(res, e);
+    }
+  });
+});
+
+router.get('/walkthrough/poll', requireUser, async (req, res) => {
+  try {
+    const r = await require('../lib/interiorStudio').pollWalkthrough(req.query.op);
+    if (!r.done) return res.json({ done: false });
+    const url = await saveToGridFS(r.buffer, r.mime, 'walkthrough.mp4');
+    res.json({ done: true, url });
+  } catch (e) { send(res, e); }
+});
 // Admin-built banner/brochure templates shown in the Banner & Brochure Studio.
 router.get('/creative-templates', requireUser, async (_req, res) => {
   try {
