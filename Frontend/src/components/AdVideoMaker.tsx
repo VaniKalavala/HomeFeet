@@ -2313,21 +2313,21 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
   const addProjectMedia = async (): Promise<Clip[]> => {
     if (!proj || (!projPick.length && !broPick.length)) return clips;
     setAiBusy('project'); setMsg('');
-    const files: File[] = []; let bad = 0;
+    const files: File[] = []; const failed: string[] = [];
     for (const b of (broFinds || []).filter((x) => broPick.includes(x.key))) files.push(new File([b.blob], `${proj.name} - ${b.kind === 'plan' ? (/site|master|layout/i.test(b.label) ? 'Site' : 'Floor') + ' plan' : 'Amenity'} · ${b.label}.jpg`.replace(/[\\/:*?"<>|]/g, ' '), { type: 'image/jpeg' }));
     for (const m of proj.media.filter((x) => projPick.includes(x.url))) {
       try {
         const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(proj.id)}&url=${encodeURIComponent(m.url)}`, { headers: authHeader() });
-        if (!r.ok) throw new Error('');
+        if (!r.ok) throw new Error((await readError(r)) || `could not be opened (${r.status})`);
         const blob = await r.blob();
         const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg').replace('quicktime', 'mov') || 'jpg';
         files.push(new File([blob], `${proj.name} - ${m.label}.${ext}`.replace(/[\\/:*?"<>|]/g, ' '), { type: blob.type }));
-      } catch { bad++; }
+      } catch (e) { failed.push(`${m.label} (${e instanceof Error ? e.message : 'could not be opened'})`); }
     }
     const next = files.length ? await addFiles(files, -1) : clips;
     setProjPick([]); setBroPick([]);
     setAiBusy('');
-    if (bad) setMsg(`${bad} of the project's files could not be opened and were left out.`);
+    if (failed.length) setMsg(`Could not add: ${failed.join('; ')}.`);
     return next;
   };
   // Scene-by-scene voice-over: one AI voice clip per line, each starting when its
@@ -2550,7 +2550,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (p.music) setMusicId(p.music);
       setDirStep(4); await pause();
       setAiGender(p.voiceGender); setAiVoice(p.voice);
-      const done = `AI Director: ${p.note || 'your ad is ready.'}${p.usedReference ? ` Style copied from "${p.usedReference}"${p.usedStyle ? ' (its cuts, text animation and camera speed)' : ''}.` : ''}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
+      const done = `AI Director: ${p.note || 'your ad is ready.'}${p.usedReference ? ` Style matched from "${p.usedReference}"${p.usedStyle ? ' - its banner style, colours, text animation, effects and camera speed, with your own offer and details' : ''}.` : ''}${left > 0 ? ` (${left} clip${left === 1 ? '' : 's'} left out - Undo brings them back.)` : ''} Play it, then change anything you like.`;
       const sceneMode = sc.some((x) => x.line);
       if (others.length || !p.script) {
         setMsg(`${done}${others.length ? ' Your video already has a voice-over, so the new script is in Voice-over - press "Make AI voice" to use it.' : ''}`);
