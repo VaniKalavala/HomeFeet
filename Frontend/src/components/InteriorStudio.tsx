@@ -24,9 +24,14 @@ const STYLES = [
   { key: 'industrial', label: 'Industrial' }, { key: 'classic', label: 'Classic' }, { key: 'cozy', label: 'Cozy' }
 ];
 const ROOMS = [
+  { key: 'all', label: 'All rooms' },
   { key: 'living', label: 'Living room' }, { key: 'bedroom', label: 'Bedroom' }, { key: 'kitchen', label: 'Kitchen' },
-  { key: 'dining', label: 'Dining' }, { key: 'bathroom', label: 'Bathroom' }, { key: 'balcony', label: 'Balcony' }, { key: 'full', label: 'Whole home' }
+  { key: 'dining', label: 'Dining' }, { key: 'bathroom', label: 'Bathroom' }, { key: 'balcony', label: 'Balcony' },
+  { key: 'utility', label: 'Utility' }, { key: 'full', label: 'Whole home' }
 ];
+// Rooms generated when "All rooms" is chosen (each is one metered render).
+const ALL_ROOMS = ['living', 'bedroom', 'kitchen', 'dining', 'bathroom', 'balcony', 'utility'];
+const roomLabel = (k: string) => ROOMS.find((r) => r.key === k)?.label || k;
 const STYLE_PALETTE: Record<string, [string, string]> = {
   modern: ['#0f766e', '#f0fdfa'], minimal: ['#334155', '#f8fafc'], luxury: ['#7c2d12', '#fff7ed'],
   scandinavian: ['#1d4ed8', '#eff6ff'], indian: ['#b45309', '#fffbeb'], industrial: ['#111827', '#f3f4f6'],
@@ -64,7 +69,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   const uploadRef = useRef<HTMLInputElement>(null);
   const uploadedBlobRef = useRef<string>('');
   const [style, setStyle] = useState('modern');
-  const [room, setRoom] = useState('living');
+  const [room, setRoom] = useState('all');
   const [notes, setNotes] = useState('');
 
   // mark-the-flat (crop) + 3D isometric confirm step
@@ -77,7 +82,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   const [plan3dUrl, setPlan3dUrl] = useState('');
   const [plan3dConfirmed, setPlan3dConfirmed] = useState(false);
 
-  const [interiors, setInteriors] = useState<{ url: string; ai: boolean }[]>([]);
+  const [interiors, setInteriors] = useState<{ url: string; ai: boolean; room?: string }[]>([]);
   const [walkUrl, setWalkUrl] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -98,7 +103,11 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   useEffect(() => () => { if (uploadedBlobRef.current) URL.revokeObjectURL(uploadedBlobRef.current); }, []);
 
   const money = (n?: number) => `₹${Number(n || 0).toFixed(2).replace(/\.00$/, '')}`;
-  const interiorCost = rates ? `~${money(rates.perImage)} per render · from your HomeFeet balance` : 'Charged per render to your HomeFeet balance';
+  const interiorCost = rates
+    ? (room === 'all'
+      ? `~${money(rates.perImage * ALL_ROOMS.length)} for all ${ALL_ROOMS.length} rooms · from your HomeFeet balance`
+      : `~${money(rates.perImage)} per render · from your HomeFeet balance`)
+    : 'Charged per render to your HomeFeet balance';
   const walkCost = rates ? `~${money(rates.walkthrough)} per ${rates.walkthroughSeconds}s video · from your HomeFeet balance` : 'Charged per video to your HomeFeet balance';
   const chargeNote = (prefix: string, charge: Charge) =>
     charge && Number(charge.amount) > 0 ? `${prefix} — ${money(charge.amount)} charged to your HomeFeet balance.` : `${prefix}.`;
@@ -203,6 +212,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   // ---- interior ----
   const freeInterior = () => run('free-int', async () => {
     if (!planUrl) throw new Error('Choose or upload a plan image first.');
+    const rk = room === 'all' ? 'living' : room; // the free preview is a single styled card
     const li = await loadImage((plan3dConfirmed && plan3dUrl) || planUrl);
     const W = 1080, H = 1080, c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d')!; const [accent, bg] = STYLE_PALETTE[style] || STYLE_PALETTE.modern;
@@ -211,31 +221,50 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
     li.revoke();
     ctx.fillStyle = accent; ctx.fillRect(0, 0, W, 120);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 54px Arial'; ctx.textBaseline = 'middle';
-    ctx.fillText(`${(ROOMS.find((r) => r.key === room)?.label) || 'Interior'} · ${(STYLES.find((s) => s.key === style)?.label) || ''}`, 60, 60);
+    ctx.fillText(`${roomLabel(rk)} · ${(STYLES.find((s) => s.key === style)?.label) || ''}`, 60, 60);
     ctx.fillStyle = accent; ctx.font = 'bold 40px Arial';
     ctx.fillText(selected?.projectName || selected?.societyName || 'Your project', 60, H - 100);
     const blob: Blob | null = await new Promise((r) => c.toBlob(r, 'image/png'));
-    if (blob) { const url = URL.createObjectURL(blob); setInteriors((x) => [{ url, ai: false }, ...x]); setNote('Free styled preview added.'); }
+    if (blob) { const url = URL.createObjectURL(blob); setInteriors((x) => [{ url, ai: false, room: rk }, ...x]); setNote('Free styled preview added.'); }
   });
 
-  // AI interior render — charged the actual API cost to the HomeFeet balance.
+  // Generate interiors from the (confirmed) 3D view — one render per room. "All rooms"
+  // loops every room; each render is one metered charge to the HomeFeet balance.
   const aiInterior = () => run('ai-int', async () => {
     if (!planUrl && !plan3dUrl) throw new Error('Choose or upload a plan image first.');
-    const fd = new FormData();
-    fd.append('file', await seedBlob(), 'plan.png');
-    fd.append('style', style); fd.append('room', room); fd.append('notes', notes);
-    const res = await fetch(`${API_BASE}/ads/interior`, { method: 'POST', headers: authHeaders(), body: fd });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Could not generate the interior.');
-    setInteriors((x) => [{ url: absUrl(data.url), ai: true }, ...x]);
-    setNote(chargeNote('AI interior render ready', data.charge));
+    const roomsToDo = room === 'all' ? ALL_ROOMS : [room];
+    if (room === 'all') {
+      const est = rates ? money(rates.perImage * roomsToDo.length) : `${roomsToDo.length} renders`;
+      if (!window.confirm(`Generate interiors for all ${roomsToDo.length} rooms from the 3D view? About ${est} will be charged to your HomeFeet balance.`)) return;
+    }
+    const seed = await seedBlob(); // same reference image for every room
+    let total = 0, made = 0;
+    for (let i = 0; i < roomsToDo.length; i++) {
+      const rk = roomsToDo[i];
+      if (roomsToDo.length > 1) setNote(`Generating ${roomLabel(rk)}… (${i + 1}/${roomsToDo.length})`);
+      const fd = new FormData();
+      fd.append('file', seed, 'plan.png');
+      fd.append('style', style); fd.append('room', rk); fd.append('notes', notes);
+      const res = await fetch(`${API_BASE}/ads/interior`, { method: 'POST', headers: authHeaders(), body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (made === 0) throw new Error(data.error || 'Could not generate the interior.');
+        setErr(`${data.error || 'Some rooms could not be generated.'} (stopped after ${made})`);
+        break;
+      }
+      setInteriors((x) => [{ url: absUrl(data.url), ai: true, room: rk }, ...x]);
+      total += Number(data.charge?.amount) || 0; made++;
+    }
+    setNote(made > 1
+      ? `Generated ${made} room interiors — ${money(total)} charged to your HomeFeet balance.`
+      : chargeNote('Interior render ready', { amount: total }));
   });
 
   // Downloads are free (the charge was already taken when it was generated).
   const downloadInterior = (idx: number) => run(`dl-${idx}`, async () => {
     const it = interiors[idx]; if (!it) return;
     const blob = await (await fetch(it.url)).blob();
-    downloadBlob(blob, `${slug(selected?.projectName || 'home')}-interior-${(ROOMS.find((r) => r.key === room)?.key) || 'room'}.png`);
+    downloadBlob(blob, `${slug(selected?.projectName || 'home')}-interior-${it.room || 'room'}.png`);
   });
 
   // ---- walkthrough ----
@@ -404,7 +433,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
               <div className="rounded-lg border border-slate-200 p-2">
                 <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><Sparkles size={13} className="text-[#0AA6A6]" /> Interior design</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" disabled={!!busy} onClick={aiInterior} className="rounded-lg bg-[#0AA6A6] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60">{busy === 'ai-int' ? 'Generating…' : 'Generate AI interior'}</button>
+                  <button type="button" disabled={!!busy} onClick={aiInterior} className="rounded-lg bg-[#0AA6A6] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60">{busy === 'ai-int' ? 'Generating…' : room === 'all' ? 'Generate Interior (all rooms)' : 'Generate Interior'}</button>
                   <button type="button" disabled={!!busy} onClick={freeInterior} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-700 disabled:opacity-60">{busy === 'free-int' ? 'Working…' : 'Free styled preview'}</button>
                   <span className="text-xs text-slate-500">{interiorCost}</span>
                 </div>
@@ -436,6 +465,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
                   <img src={it.url} alt="Interior" className="h-40 w-full object-cover" />
                   <div className="flex items-center gap-1 px-2 py-1">
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${it.ai ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-600'}`}>{it.ai ? 'AI' : 'Preview'}</span>
+                    {it.room && <span className="truncate text-[10px] font-semibold text-slate-600">{roomLabel(it.room)}</span>}
                     <button type="button" disabled={!!busy} onClick={() => downloadInterior(i)} className="ml-auto inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0AA6A6] disabled:opacity-60"><Download size={12} /> Download</button>
                   </div>
                 </div>

@@ -22,7 +22,8 @@ const STYLES = {
 };
 const ROOMS = {
   living: 'living room', bedroom: 'master bedroom', kitchen: 'modular kitchen',
-  dining: 'dining area', bathroom: 'bathroom', balcony: 'balcony', full: 'open-plan living and dining area'
+  dining: 'dining area', bathroom: 'bathroom', balcony: 'balcony',
+  utility: 'utility / laundry area', full: 'open-plan living and dining area'
 };
 const styleKeys = () => Object.keys(STYLES);
 const roomKeys = () => Object.keys(ROOMS);
