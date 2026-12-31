@@ -54,9 +54,15 @@ const plan3dPrompt = (extra) => [
   `bedrooms, bathrooms, kitchen, living and dining — do not add, remove, merge or move rooms.`,
   `(3) Keep the interior walls, partitions, doorways and balcony in the SAME places as the plan.`,
   `Then: remove the ceiling and exterior walls (top-down three-quarter isometric angle so every room is seen from above),`,
-  `and furnish each room realistically to match its label (beds in bedrooms, sofa + TV in living, dining table,`,
-  `modular kitchen, bathroom fittings), with flooring, rugs, soft daylight.`,
-  `Clean plain white background, high-quality architectural visualization. Return an image only.`,
+  `and furnish each room realistically to match its label: double beds with headboards and side tables in bedrooms,`,
+  `an L-shaped sofa with a rug, coffee table and wall-mounted TV unit in the living room, a 6-seat dining table,`,
+  `a full modular kitchen with cabinets, hob, chimney and fridge, bathrooms with WC, basin and shower,`,
+  `wardrobes, indoor plants and decor; windows with daylight.`,
+  // Quality / aesthetic target — a premium real-estate brochure render.
+  `QUALITY: photorealistic, ultra-detailed, high-resolution professional architectural 3D visualization,`,
+  `like a premium real-estate brochure. Warm natural daylight with soft realistic shadows and ambient occlusion;`,
+  `beige / cream ceramic tiled flooring with subtle grout lines, warm wood furniture, realistic fabric, glass and`,
+  `stone material textures; crisp, sharp focus, clean edges. Clean plain white background. Return ONLY the image.`,
   extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
 ].filter(Boolean).join(' ');
 
