@@ -94,8 +94,12 @@ export default function CreativeEditor({
 
   const addLayer = (partial: Partial<Layer> & { type: LayerType }) => {
     const maxZ = page.layers.reduce((m, l) => Math.max(m, l.z || 0), 0);
+    const minZ = page.layers.reduce((m, l) => Math.min(m, l.z || 0), 0);
     const id = `u${Date.now().toString(36)}`;
-    const layer = { id, x: 0.2, y: 0.4, w: 0.6, h: 0.12, z: maxZ + 1, ...partial } as Layer;
+    // Panels/shapes are decorative bands — drop them behind the text so they don't
+    // cover it; everything else goes on top. (Use forward/back to re-order.)
+    const z = partial.type === 'shape' ? minZ - 1 : maxZ + 1;
+    const layer = { id, x: 0.2, y: 0.4, w: 0.6, h: 0.12, z, ...partial } as Layer;
     onChange({ ...page, layers: [...page.layers, layer] });
     setSelId(id);
   };
