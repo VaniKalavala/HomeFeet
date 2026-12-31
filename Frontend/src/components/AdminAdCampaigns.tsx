@@ -306,8 +306,8 @@ How many days to add (from today, or from the end date if it is still ahead)?`,
 
 Only for an ad that was deleted or never ran. (Stopped because Facebook funds ran out? Cancel and use "Continue same campaign".)
 
-A new Facebook/Instagram campaign is created for ${rupees(c.dailyBudget)}/day × ${c.days} days, starting now. `
-              + `The old one is switched off if it still exists. Already spent on the old one: ${rupees(spent)}.
+The old ad is switched off and the campaign reopens for review — set the detailed targeting (Curated / Custom) and Page if you want, then click "Approve & launch automatically". A new Facebook/Instagram campaign then runs for ${rupees(c.dailyBudget)}/day × ${c.days} days. `
+              + `Already spent on the old one: ${rupees(spent)}.
 
 Reason (for the record):`,
               'Deleted in Ads Manager by mistake'
@@ -323,7 +323,7 @@ Reason (for the record):`,
             ) : '';
             if (formId === null) return;
             run('relaunch', () => call(`/${c._id}/relaunch`, 'POST', { reason, formId: formId.trim() }));
-          }} className={`${btn} border border-green-300 text-green-700`}>{busy === 'relaunch' ? 'Launching…' : 'Launch again (new campaign)'}</button>
+          }} className={`${btn} border border-green-300 text-green-700`}>{busy === 'relaunch' ? 'Reopening…' : 'Launch again (new campaign)'}</button>
         )}
         {c.links?.meta && (
           <a href={c.links.meta} target="_blank" rel="noreferrer" className={`${btn} flex items-center gap-1 border border-blue-300 text-blue-700`}>

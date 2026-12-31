@@ -363,7 +363,12 @@ const relaunchCampaign = async (campaign, { reason, formId } = {}) => {
   campaign.launchMethod = '';
   campaign.statusNote = '';
   if (campaign.mediaChange?.status && campaign.mediaChange.status !== 'saved') campaign.mediaChange = { ...plain(campaign.mediaChange), status: '', note: '' };
-  return launchCampaign(campaign);
+  // Two-step relaunch: reopen for review (unlocked) instead of launching straight
+  // away, so the admin can set detailed targeting, dates and the Page for the new
+  // campaign first. "Approve & launch" then creates the fresh Facebook/Google ads.
+  campaign.statusNote = 'Reopened as a new campaign — set targeting if you want, then Approve & launch.';
+  await campaign.save();
+  return { campaign, errors: [], reopened: true };
 };
 
 // ---------- Continue the same campaign / Extend (add days) ----------
