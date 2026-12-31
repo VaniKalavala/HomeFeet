@@ -2152,8 +2152,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     setMsg(''); setAiBusy('logos');
     try {
       let canvases: HTMLCanvasElement[] = [];
-      if (proj.brochure) canvases = await brochurePages(await projectBlob(proj.id, proj.brochure));
-      else for (const m of proj.media.filter((x) => x.kind === 'photo').slice(0, 3)) canvases.push(...await brochurePages(await projectBlob(proj.id, m.url)));
+      if (proj.brochure) {
+        // Logos live on the cover (sometimes the back page) — look only there, so a
+        // big multi-page brochure is still fast and cheap to scan.
+        const bro = await openBrochure(await projectBlob(proj.id, proj.brochure));
+        const want = bro.count <= 1 ? [0] : [0, bro.count - 1];
+        for (const n of want) canvases.push(await bro.render(n, 1400));
+      } else {
+        for (const m of proj.media.filter((x) => x.kind === 'photo').slice(0, 3)) canvases.push(...await brochurePages(await projectBlob(proj.id, m.url)));
+      }
       if (!canvases.length) throw new Error('No brochure pages or photos to look in.');
       const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c)), projectName: proj.name, company: company || proj.company }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not look for logos. Please try again.');
@@ -2173,7 +2180,11 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         if (blob) finds.push({ key: uid(), kind: l.kind, label: l.label, url: URL.createObjectURL(blob), blob });
       }
       setLogoFinds((old) => { old?.forEach((f) => URL.revokeObjectURL(f.url)); return finds; });
-      if (!finds.length) setMsg(`No logo was found in the ${proj.brochure ? 'brochure' : 'project photos'}. You can add the logos yourself in Logos.`);
+      if (!finds.length) {
+        // Nothing on the brochure cover — fall back to the logo saved in project details.
+        if (proj.companyLogo && !logoOf('company')) { await useSavedCompanyLogo(proj); setMsg('No logo found on the brochure cover — used the company logo from your project details instead.'); }
+        else setMsg(`No logo was found in the ${proj.brochure ? 'brochure cover' : 'project photos'}. You can add the logos yourself in Logos${proj.companyLogo ? ' (the saved project logo is already placed)' : ''}.`);
+      }
     } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not look for logos.'); }
     setAiBusy('');
   };
