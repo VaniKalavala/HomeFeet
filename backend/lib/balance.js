@@ -154,7 +154,7 @@ const statement = async (userId) => {
   const ads = adsPart(campaigns);
   const ai = aiPart(settings, purchases);
   const topups = entries.filter((e) => e.kind === 'topup' && e.status === 'paid');
-  const charges = entries.filter((e) => e.kind === 'charge');
+  const charges = entries.filter((e) => e.kind === 'charge' && e.status !== 'void');
   const settled = sum(entries.filter((e) => e.kind === 'settlement'), (e) => e.amount);
   const toppedUp = sum(topups, (e) => e.amount);
   const topupRefunded = sum(topups, (e) => e.refunded);
@@ -210,6 +210,21 @@ const addCharge = async (userId, { service, amount, note }, by = 'Admin') => {
   const value = r2(amount);
   if (!(value > 0) || value > 500000) throw httpError('Enter the amount in rupees.');
   return BalanceEntry.create({ userId: String(userId), kind: 'charge', service: SERVICES[service] ? service : 'other', amount: value, note: String(note || '').slice(0, 200), by, status: 'done' });
+};
+
+// ---------- Admin: remove a charge from a bill ----------
+// Void a single charge (design / voice-over / creative / AI Studio etc.) so it no
+// longer counts against the builder's balance. Kept (status 'void') for an audit
+// trail, not deleted; the note records who removed it and when.
+const voidCharge = async (entryId, by = 'Admin') => {
+  const entry = await BalanceEntry.findById(String(entryId));
+  if (!entry || entry.kind !== 'charge') throw httpError('Charge not found.', 404);
+  if (entry.status === 'void') throw httpError('This charge was already removed.');
+  entry.status = 'void';
+  entry.note = `${entry.note ? `${entry.note} · ` : ''}removed by ${by} on ${new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`.slice(0, 200);
+  entry.by = String(by || '');
+  await entry.save();
+  return entry;
 };
 
 // ---------- Refund: builder asks, admin approves ----------
@@ -428,6 +443,6 @@ const findAccount = async (phone) => {
 };
 
 module.exports = {
-  REFUND_DAYS, WHATSAPP_RATE, SERVICES, statement, createTopupOrder, verifyTopup, addCharge,
+  REFUND_DAYS, WHATSAPP_RATE, SERVICES, statement, createTopupOrder, verifyTopup, addCharge, voidCharge,
   requestRefund, stopCampaign, resumeCampaign, approveRefund, rejectRefund, listRefunds, findAccount
 };

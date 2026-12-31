@@ -99,6 +99,15 @@ const AdminBalances: React.FC = () => {
       setMsg('Charge added.');
     } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
   };
+  const removeCharge = async (id: string) => {
+    if (!account) return;
+    if (!window.confirm('Remove this charge from the builder\u2019s bill? It stops counting against their HomeFeet balance.')) return;
+    setBusy(`void-${id}`); setMsg('');
+    try {
+      setAccount(await call(`/balances/charges/${id}/void`, 'POST', { phone: account.user.phone }));
+      setMsg('Charge removed from the bill.');
+    } catch (err: any) { setMsg(err.message); } finally { setBusy(''); }
+  };
 
   const open = refunds.filter((r) => ['requested', 'partial'].includes(r.status));
   const done = refunds.filter((r) => !['requested', 'partial'].includes(r.status));
@@ -187,7 +196,7 @@ const AdminBalances: React.FC = () => {
         {account && (
           <div className="mt-3 space-y-3">
             <p className="font-semibold text-slate-900">{who(account.user)}</p>
-            <BalanceStatementView s={account.statement} />
+            <BalanceStatementView s={account.statement} onVoidCharge={removeCharge} />
             <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">
               <label className="text-xs font-semibold text-slate-700">Service
                 <select value={charge.service} onChange={(e) => setCharge({ ...charge, service: e.target.value })} className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm">

@@ -1383,6 +1383,14 @@ router.post('/balances/charges', isAdmin, async (req, res) => {
     res.json({ user, statement: await balance.statement(user._id) });
   } catch (err) { balanceSend(res, err); }
 });
+router.post('/balances/charges/:id/void', isAdmin, async (req, res) => {
+  try {
+    const balance = require('../lib/balance');
+    const entry = await balance.voidCharge(req.params.id, balanceBy(req));
+    const user = await balance.findAccount(req.body?.phone);
+    res.json({ user, statement: await balance.statement(entry.userId) });
+  } catch (err) { balanceSend(res, err); }
+});
 router.post('/balances/refunds/:id/approve', isAdmin, async (req, res) => {
   try {
     const { entry } = await require('../lib/balance').approveRefund(req.params.id, balanceBy(req));

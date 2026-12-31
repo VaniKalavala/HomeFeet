@@ -34,7 +34,7 @@ const Row: React.FC<{ label: React.ReactNode; value: number; minus?: boolean; st
   </div>
 );
 
-export const BalanceStatementView: React.FC<{ s: BalanceStatement }> = ({ s }) => {
+export const BalanceStatementView: React.FC<{ s: BalanceStatement; onVoidCharge?: (id: string) => void }> = ({ s, onVoidCharge }) => {
   const left = (
     <>
       {s.plan.refundable > 0 && <Row label="Plan (refund window)" note={`until ${day(s.plan.windowEndsAt)}`} value={s.plan.refundable} />}
@@ -61,7 +61,14 @@ export const BalanceStatementView: React.FC<{ s: BalanceStatement }> = ({ s }) =
           : null}
         {(s.ai.creditUsed || 0) > 0 && <Row label={`AI calling added by HomeFeet (${(s.ai.creditUsed || 0).toLocaleString('en-IN')} min × ₹${(s.ai.creditRate || 0).toFixed(2)})`} note="with GST, from your HomeFeet balance" value={s.ai.creditCharge || 0} minus />}
         <Row label={`WhatsApp (${s.whatsapp.messages.toLocaleString('en-IN')} messages × ₹${s.whatsapp.rate.toFixed(2)})`} value={s.whatsapp.amount} minus />
-        {s.charges.list.map((c) => <Row key={c.id} label={c.label} note={[c.note, day(c.at)].filter(Boolean).join(' · ')} value={c.amount} minus />)}
+        {s.charges.list.map((c) => (onVoidCharge ? (
+          <div key={c.id} className="flex items-baseline justify-between gap-3 py-1 text-slate-700">
+            <span>{c.label}<span className="ml-1 text-xs font-normal text-slate-500">{[c.note, day(c.at)].filter(Boolean).join(' · ')}</span>
+              <button type="button" onClick={() => onVoidCharge(c.id)} className="ml-2 text-xs font-semibold text-red-600 hover:underline">Remove</button>
+            </span>
+            <span className="whitespace-nowrap tabular-nums">- {inr(c.amount)}</span>
+          </div>
+        ) : <Row key={c.id} label={c.label} note={[c.note, day(c.at)].filter(Boolean).join(' · ')} value={c.amount} minus />))}
         <div className="mt-1 border-t border-slate-200 pt-1"><Row label="Total used" value={s.totals.used} strong /></div>
       </div>
       <div className="rounded-lg bg-teal-50 p-3">
