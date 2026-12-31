@@ -441,7 +441,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
               <div className="rounded-lg border border-slate-200 p-2">
                 <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700"><Film size={13} className="text-[#0AA6A6]" /> Walkthrough video</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" disabled={!!busy} onClick={aiWalk} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60">{busy === 'ai-walk' ? 'Generating…' : 'AI walkthrough (Veo)'}</button>
+                  <button type="button" disabled={!!busy} onClick={aiWalk} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60">{busy === 'ai-walk' ? 'Generating…' : 'Generate Walkthrough'}</button>
                   <button type="button" disabled={!!busy} onClick={freeWalk} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-700 disabled:opacity-60">{busy === 'free-walk' ? 'Recording…' : 'Free slideshow walkthrough'}</button>
                   <span className="text-xs text-slate-500">{walkCost}</span>
                 </div>
