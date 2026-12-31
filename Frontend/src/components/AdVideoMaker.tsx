@@ -2162,7 +2162,9 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         for (const m of proj.media.filter((x) => x.kind === 'photo').slice(0, 3)) canvases.push(...await brochurePages(await projectBlob(proj.id, m.url)));
       }
       if (!canvases.length) throw new Error('No brochure pages or photos to look in.');
-      const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c)), projectName: proj.name, company: company || proj.company }) });
+      // Send a smaller copy to the AI (it fits the server's size limit); the full-res
+      // canvases above are kept so the logo is cut out sharp.
+      const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c, 1100)), projectName: proj.name, company: company || proj.company }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not look for logos. Please try again.');
       const { logos: found } = await r.json() as { logos: Array<{ page: number; kind: LogoKind; label: string; x: number; y: number; w: number; h: number }> };
       const finds: LogoFind[] = [];

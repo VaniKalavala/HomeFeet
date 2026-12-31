@@ -3,7 +3,7 @@
 // (pdf.js), Claude says where each logo is, and the browser cuts it out. The
 // builder confirms before a logo is used.
 const MAX_PAGES = 4;
-const MAX_IMAGE_CHARS = 600 * 1024;
+const MAX_IMAGE_CHARS = 900 * 1024;
 
 const SYSTEM = `You find logos on pages of a real-estate brochure (or project photos) for a video ad.
 Find:
