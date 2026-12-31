@@ -308,7 +308,7 @@ router.post('/interior/plan3d', requireUser, (req, res) => {
     try {
       if (err) return res.status(400).json({ error: 'The plan image is too large (max 16 MB).' });
       if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a floor/flat plan image.' });
-      const out = await require('../lib/interiorStudio').generatePlan3D({ buffer: req.file.buffer, mime: req.file.mimetype, notes: (req.body || {}).notes });
+      const out = await require('../lib/interiorStudio').generatePlan3D({ buffer: req.file.buffer, mime: req.file.mimetype, notes: (req.body || {}).notes, aspect: (req.body || {}).aspect });
       const url = await saveToGridFS(out.buffer, out.mime, 'plan3d.png');
       res.json({ url });
     } catch (e) { send(res, e); }

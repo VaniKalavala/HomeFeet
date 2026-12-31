@@ -60,22 +60,32 @@ const plan3dPrompt = (extra) => [
   extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
 ].filter(Boolean).join(' ');
 
+// Output aspect ratios the image model understands; used so a wide flat renders wide.
+const ASPECTS = new Set(['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']);
+const okAspect = (a) => (ASPECTS.has(String(a)) ? String(a) : null);
+
 // Shared image-generation call (Gemini image model). Returns { buffer, mime, units }.
-async function generateImage(buffer, mime, prompt) {
+// aspectRatio (optional) asks the model to keep the plan's shape (e.g. '16:9' / '3:4').
+async function generateImage(buffer, mime, prompt, aspectRatio) {
   needKey();
   if (!buffer || !buffer.length) throw new Error('No plan image provided.');
-  const r = await fetchImpl(`${BASE}/v1beta/models/${encodeURIComponent(imageModel())}:generateContent`, {
+  const url = `${BASE}/v1beta/models/${encodeURIComponent(imageModel())}:generateContent`;
+  const reqParts = [
+    { inline_data: { mime_type: mime || 'image/png', data: buffer.toString('base64') } },
+    { text: prompt }
+  ];
+  const call = (withAspect) => fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key() },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [
-        { inline_data: { mime_type: mime || 'image/png', data: buffer.toString('base64') } },
-        { text: prompt }
-      ] }],
-      generationConfig: { responseModalities: ['IMAGE'] }
+      contents: [{ role: 'user', parts: reqParts }],
+      generationConfig: { responseModalities: ['IMAGE'], ...(withAspect && aspectRatio ? { imageConfig: { aspectRatio } } : {}) }
     }),
     signal: AbortSignal.timeout(Number(process.env.INTERIOR_TIMEOUT_MS) || 120000)
   });
+  let r = await call(Boolean(aspectRatio));
+  // Older image models / API versions may reject imageConfig — retry without it.
+  if (!r.ok && aspectRatio && r.status === 400) r = await call(false);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d?.error?.message || `Gemini ${r.status}`);
   const parts = (d.candidates || [])[0]?.content?.parts || [];
@@ -93,8 +103,9 @@ async function generateInterior({ buffer, mime, style, room, notes } = {}) {
 }
 
 // --- 3D isometric view of the flat (free confirm step) --- returns { buffer, mime, units }
-async function generatePlan3D({ buffer, mime, notes } = {}) {
-  return generateImage(buffer, mime, plan3dPrompt(notes));
+// aspect (optional, e.g. '16:9') keeps the render the same shape as the marked flat.
+async function generatePlan3D({ buffer, mime, notes, aspect } = {}) {
+  return generateImage(buffer, mime, plan3dPrompt(notes), okAspect(aspect));
 }
 
 // --- Walkthrough video (Veo, long-running) ---

@@ -69,6 +69,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
 
   // mark-the-flat (crop) + 3D isometric confirm step
   const planWrapRef = useRef<HTMLDivElement>(null);
+  const planImgRef = useRef<HTMLImageElement>(null);
   const markStartRef = useRef<{ x: number; y: number } | null>(null);
   const [markMode, setMarkMode] = useState(false);
   const [markRect, setMarkRect] = useState<Rect | null>(null);
@@ -107,7 +108,31 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
     if (uploadedBlobRef.current) URL.revokeObjectURL(uploadedBlobRef.current);
     const url = URL.createObjectURL(file); uploadedBlobRef.current = url; setPlanUrl(url);
   };
+  // The displayed plan is letterboxed (object-contain), so the image CONTENT occupies
+  // only part of the <img> box. This maps between the box and the actual image content,
+  // so a box drawn on screen crops the right region of the real plan.
+  const containBox = () => {
+    const el = planImgRef.current; if (!el) return null;
+    const boxW = el.clientWidth, boxH = el.clientHeight;
+    const natW = el.naturalWidth || boxW, natH = el.naturalHeight || boxH;
+    if (!boxW || !boxH || !natW || !natH) return null;
+    const scale = Math.min(boxW / natW, boxH / natH) || 1;
+    const contentW = natW * scale, contentH = natH * scale;
+    return { boxW, boxH, contentW, contentH, offX: (boxW - contentW) / 2, offY: (boxH - contentH) / 2 };
+  };
+  // The nearest aspect the image model supports, so a wide flat renders wide.
+  const pickAspect = (ratio: number) => {
+    const list: [string, number][] = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16], ['3:2', 3 / 2], ['2:3', 2 / 3]];
+    return list.reduce((best, a) => (Math.abs(a[1] - ratio) < Math.abs(best[1] - ratio) ? a : best))[0];
+  };
+  const cropAspect = (): string => {
+    const el = planImgRef.current; const natW = el?.naturalWidth || 1, natH = el?.naturalHeight || 1;
+    const w = (markRect ? markRect.w : 1) * natW, h = (markRect ? markRect.h : 1) * natH;
+    return pickAspect(h > 0 ? w / h : 1);
+  };
+
   // The plan cropped to the marked flat (or the whole image when nothing is marked).
+  // markRect is in image-content fractions, so it maps straight onto the real pixels.
   const cropPlanBlob = async (): Promise<Blob> => {
     const li = await loadImage(planUrl);
     const iw = li.img.naturalWidth, ih = li.img.naturalHeight;
@@ -129,10 +154,13 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
 
   const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
 
-  // ---- mark the flat (drag a box on the plan) ----
+  // ---- mark the flat (drag a box on the plan) ---- coords are image-CONTENT fractions
   const pt = (e: React.PointerEvent) => {
-    const r = planWrapRef.current!.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) };
+    const el = planImgRef.current, cb = containBox();
+    if (!el || !cb || !cb.contentW) return { x: 0, y: 0 };
+    const r = el.getBoundingClientRect();
+    const ex = e.clientX - r.left - cb.offX, ey = e.clientY - r.top - cb.offY;
+    return { x: Math.max(0, Math.min(1, ex / cb.contentW)), y: Math.max(0, Math.min(1, ey / cb.contentH)) };
   };
   const startMark = (e: React.PointerEvent) => { if (!markMode) return; markStartRef.current = pt(e); setDraftRect(null); setMarkRect(null); (e.target as Element).setPointerCapture?.(e.pointerId); };
   const moveMark = (e: React.PointerEvent) => {
@@ -144,7 +172,17 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
     if (draftRect && draftRect.w > 0.04 && draftRect.h > 0.04) { setMarkRect(draftRect); setMarkMode(false); setNote('Flat marked — now generate the 3D view.'); }
     markStartRef.current = null; setDraftRect(null);
   };
-  const rectStyle = (r: Rect): React.CSSProperties => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+  // Draw the overlay back over the letterboxed image content (content fractions -> box %).
+  const rectStyle = (r: Rect): React.CSSProperties => {
+    const cb = containBox();
+    if (!cb || !cb.boxW) return { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` };
+    return {
+      left: `${((cb.offX + r.x * cb.contentW) / cb.boxW) * 100}%`,
+      top: `${((cb.offY + r.y * cb.contentH) / cb.boxH) * 100}%`,
+      width: `${((r.w * cb.contentW) / cb.boxW) * 100}%`,
+      height: `${((r.h * cb.contentH) / cb.boxH) * 100}%`
+    };
+  };
   const shownRect = draftRect || markRect;
 
   // ---- 3D isometric view (free confirm step) ----
@@ -152,6 +190,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
     if (!planUrl) throw new Error('Choose or upload a plan image first.');
     const fd = new FormData();
     fd.append('file', await cropPlanBlob(), 'plan.png');
+    fd.append('aspect', cropAspect());
     if (notes) fd.append('notes', notes);
     const res = await fetch(`${API_BASE}/ads/interior/plan3d`, { method: 'POST', headers: authHeaders(), body: fd });
     const data = await res.json().catch(() => ({}));
@@ -302,7 +341,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
                 className={`relative mb-2 w-full select-none ${markMode ? 'cursor-crosshair' : ''}`}
                 onPointerDown={startMark} onPointerMove={moveMark} onPointerUp={endMark}
               >
-                <img src={planUrl} alt="Selected plan" draggable={false} className="max-h-56 w-full rounded-lg bg-slate-50 object-contain" />
+                <img ref={planImgRef} src={planUrl} alt="Selected plan" draggable={false} className="block max-h-56 w-full rounded-lg bg-slate-50 object-contain" />
                 {shownRect && shownRect.w > 0 && (
                   <div className="pointer-events-none absolute rounded border-2 border-[#0AA6A6] bg-[#0AA6A6]/15" style={rectStyle(shownRect)} />
                 )}
