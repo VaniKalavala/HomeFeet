@@ -22,7 +22,7 @@ const STYLES = {
 };
 const ROOMS = {
   living: 'living room', bedroom: 'master bedroom', kitchen: 'modular kitchen',
-  dining: 'dining area', bathroom: 'bathroom', balcony: 'balcony', full: 'whole home interior'
+  dining: 'dining area', bathroom: 'bathroom', balcony: 'balcony', full: 'open-plan living and dining area'
 };
 const styleKeys = () => Object.keys(STYLES);
 const roomKeys = () => Object.keys(ROOMS);
@@ -31,11 +31,15 @@ const interiorPrompt = (styleKey, roomKey, extra) => {
   const style = STYLES[styleKey] || STYLES.modern;
   const room = ROOMS[roomKey] || ROOMS.living;
   return [
-    `The attached image is a residential floor plan / flat layout (it may be a 3D isometric view of the flat).`,
-    `Generate ONE photorealistic interior-design visualization of the ${room} for this home,`,
-    `in a ${style} style, consistent with the plan's layout, room positions and proportions.`,
-    `Furnish it realistically with appropriate furniture, lighting, flooring and decor;`,
-    `3D rendered, high quality, natural daylight. Return an image only.`,
+    `The attached image shows this home's layout — a 2D floor plan or a 3D isometric ("dollhouse") view of the flat.`,
+    `Use it as the reference for the room's shape, proportions, window and door positions, and furniture arrangement.`,
+    `Generate ONE photorealistic EYE-LEVEL interior photograph of the ${room}, as if a person is standing inside the room looking across it.`,
+    `IMPORTANT: this must be a realistic interior photo at human eye level — do NOT return a floor plan, a top-down view or an isometric/dollhouse view.`,
+    `Decorate in a ${style} style and furnish it realistically (furniture, lighting, flooring, rugs, curtains, decor and plants)`,
+    `consistent with the layout shown.`,
+    // Quality target — a premium real-estate / magazine interior photo.
+    `QUALITY: photorealistic, ultra-detailed, high-resolution interior photograph, like a premium real-estate listing or an interior-design magazine;`,
+    `warm natural daylight from the windows, soft realistic shadows, true-to-life material textures, crisp and sharp. Return ONLY the image.`,
     extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
   ].filter(Boolean).join(' ');
 };
@@ -104,8 +108,9 @@ async function generateImage(buffer, mime, prompt, aspectRatio) {
 }
 
 // --- Interior render (synchronous image generation) --- returns { buffer, mime, units }
+// Eye-level room photos look best wide (4:3), seeded from the plan / confirmed 3D view.
 async function generateInterior({ buffer, mime, style, room, notes } = {}) {
-  return generateImage(buffer, mime, interiorPrompt(style, room, notes));
+  return generateImage(buffer, mime, interiorPrompt(style, room, notes), '4:3');
 }
 
 // --- 3D isometric view of the flat (free confirm step) --- returns { buffer, mime, units }
