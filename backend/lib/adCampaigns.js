@@ -562,6 +562,27 @@ const applyToRunningAd = async (campaign, { kind, previous }) => {
   return campaign;
 };
 
+// ---------- Rename the project ----------
+// Fix a typo in the project name. Updates the campaign, its listing (Property),
+// and swaps the old name for the new one in the ad headline / text / description
+// (so the auto-created lead form and the ad all read the new name). Allowed at any
+// status; a live Facebook/Google ad keeps its old name until relaunched.
+const renameCampaign = async (campaign, nameIn) => {
+  const name = String(nameIn || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (name.length < 2) throw httpError('Enter the new project name.');
+  const old = String(campaign.projectName || '').trim();
+  if (name === old) return { campaign };
+  campaign.projectName = name;
+  if (old.length >= 2) {
+    for (const k of ['headline', 'primaryText', 'description']) {
+      if (campaign[k]) campaign[k] = String(campaign[k]).split(old).join(name);
+    }
+  }
+  await campaign.save();
+  if (campaign.propertyId) await Property.updateOne({ _id: campaign.propertyId }, { $set: { projectName: name } }).catch(() => {});
+  return { campaign };
+};
+
 // ---------- Edit the campaign (dates, area, ad text, budget before payment) ----------
 const editCampaign = async (campaign, input = {}) => {
   if (!MEDIA_EDITABLE.includes(campaign.status)) throw httpError(campaign.status === 'ended' ? 'This campaign has ended. Start a new one instead.' : 'This campaign was not approved, so it cannot be edited.');
@@ -757,6 +778,6 @@ const endCampaign = async (campaign) => {
 module.exports = {
   budgetOf,
   adDraft, createCampaign, createPaymentOrder, verifyPayment, launchCampaign, setActive, syncResults,
-  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, withAdLinks, relaunchCampaign,
+  syncAllCampaigns, setManualResults, rejectCampaign, endCampaign, connectionFor, changeMedia, finishMediaChange, editCampaign, renameCampaign, withAdLinks, relaunchCampaign,
   continueCampaign, extensionQuote, createExtensionOrder, verifyExtensionPayment, pruneUnpaidDuplicates
 };

@@ -1539,6 +1539,7 @@ const adCampaignAction = (fn) => async (req, res) => {
 // launch by hand; without it HomeFeet creates the ads through the APIs.
 router.post('/ad-campaigns/:id/launch', isAdmin, adCampaignAction((c, b) => adCampaigns.launchCampaign(c, { manual: b.manual })));
 router.post('/ad-campaigns/:id/relaunch', isAdmin, adCampaignAction((c, b) => adCampaigns.relaunchCampaign(c, { reason: b.reason, formId: b.formId })));
+router.post('/ad-campaigns/:id/rename', isAdmin, adCampaignAction((c, b) => adCampaigns.renameCampaign(c, b.name)));
 // Builders' own Facebook Pages (Option 2) and their status.
 router.get('/ad-campaigns/builder-pages', isAdmin, async (_req, res) => {
   try {

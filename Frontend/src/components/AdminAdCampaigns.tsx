@@ -181,6 +181,11 @@ const CampaignRow: React.FC<{ c: Campaign; onChanged: () => void; pricing?: Reco
     <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-base font-bold text-slate-900">{c.projectName}</p>
+        <button type="button" disabled={Boolean(busy)} onClick={() => {
+          const name = window.prompt('Rename this project. Updates the campaign, its listing and the ad text (headline / description). A live Facebook/Google ad keeps the old name until relaunched.', c.projectName);
+          if (name === null || name.trim().length < 2 || name.trim() === c.projectName) return;
+          run('rename', () => call(`/${c._id}/rename`, 'POST', { name: name.trim() }));
+        }} className="text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-50">{busy === 'rename' ? 'Renaming…' : 'Rename'}</button>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_CLS[c.status] || 'bg-slate-100'}`}>{c.status.replace('_', ' ')}</span>
         {c.platforms.map((p) => <span key={p} className="rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-semibold text-indigo-700">{NAME[p]}</span>)}
         <span className="text-xs text-slate-500">{c.mode === 'own_account' ? "Builder's own account" : 'HomeFeet account'}</span>
