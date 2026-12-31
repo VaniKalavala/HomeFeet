@@ -212,8 +212,9 @@ const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, 
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 };
 
-// Web-safe font families (no external loading, so canvas exports render reliably).
-export const FONT_FAMILIES: { key: string; label: string; stack: string }[] = [
+// Font families. Web-safe ones (no `web`) always render; the `web` ones are Google
+// Fonts loaded via loadStudioFonts() before drawing so canvas exports match.
+export const FONT_FAMILIES: { key: string; label: string; stack: string; web?: string }[] = [
   { key: 'sans', label: 'Sans', stack: 'Arial, sans-serif' },
   { key: 'serif', label: 'Serif', stack: 'Georgia, serif' },
   { key: 'slab', label: 'Times', stack: '"Times New Roman", serif' },
@@ -221,9 +222,42 @@ export const FONT_FAMILIES: { key: string; label: string; stack: string }[] = [
   { key: 'wide', label: 'Wide', stack: 'Verdana, Geneva, sans-serif' },
   { key: 'impact', label: 'Impact', stack: 'Impact, "Arial Black", sans-serif' },
   { key: 'mono', label: 'Mono', stack: '"Courier New", monospace' },
-  { key: 'script', label: 'Script', stack: '"Brush Script MT", "Segoe Script", cursive' }
+  { key: 'script', label: 'Script', stack: '"Brush Script MT", "Segoe Script", cursive' },
+  // Google Fonts — richer headline / display / script styles.
+  { key: 'poppins', label: 'Poppins', stack: '"Poppins", sans-serif', web: 'Poppins:wght@400;600;700' },
+  { key: 'montserrat', label: 'Montserrat', stack: '"Montserrat", sans-serif', web: 'Montserrat:wght@400;600;700' },
+  { key: 'playfair', label: 'Playfair', stack: '"Playfair Display", serif', web: 'Playfair+Display:wght@400;700' },
+  { key: 'merriweather', label: 'Merriweather', stack: '"Merriweather", serif', web: 'Merriweather:wght@400;700' },
+  { key: 'oswald', label: 'Oswald', stack: '"Oswald", sans-serif', web: 'Oswald:wght@400;600;700' },
+  { key: 'bebas', label: 'Bebas', stack: '"Bebas Neue", sans-serif', web: 'Bebas+Neue' },
+  { key: 'pacifico', label: 'Pacifico', stack: '"Pacifico", cursive', web: 'Pacifico' },
+  { key: 'lobster', label: 'Lobster', stack: '"Lobster", cursive', web: 'Lobster' },
+  { key: 'dancing', label: 'Dancing', stack: '"Dancing Script", cursive', web: 'Dancing+Script:wght@400;700' }
 ];
 const fontStack = (key?: string) => (FONT_FAMILIES.find((f) => f.key === key)?.stack) || 'Arial, sans-serif';
+
+// Load the Google web fonts once and wait until they're ready to paint, so the
+// on-canvas preview and the exported PNG/PDF use the chosen font (not a fallback).
+let fontsRequested = false;
+export const loadStudioFonts = async (): Promise<void> => {
+  if (typeof document === 'undefined') return;
+  const web = FONT_FAMILIES.filter((f) => f.web);
+  if (!fontsRequested) {
+    fontsRequested = true;
+    const href = `https://fonts.googleapis.com/css2?${web.map((f) => `family=${f.web}`).join('&')}&display=swap`;
+    const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href; document.head.appendChild(link);
+  }
+  try {
+    const anyDoc = document as any;
+    if (anyDoc.fonts?.load) {
+      await Promise.all(web.flatMap((f) => {
+        const name = f.stack.match(/"([^"]+)"/)?.[1]; if (!name) return [];
+        return [anyDoc.fonts.load(`400 24px "${name}"`), anyDoc.fonts.load(`700 24px "${name}"`)];
+      }));
+      await anyDoc.fonts.ready;
+    }
+  } catch { /* fonts fall back to their stack */ }
+};
 const setFont = (ctx: CanvasRenderingContext2D, px: number, bold?: boolean, font?: string, italic?: boolean) => {
   ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${Math.max(6, Math.round(px))}px ${fontStack(font)}`;
 };

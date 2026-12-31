@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Image as ImageIcon, Bold, Italic, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
-  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES,
+  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts,
   type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
 } from '../lib/creatives';
 
@@ -47,9 +47,13 @@ export default function CreativeEditor({
   const dragRef = useRef<DragState | null>(null);
   const [selId, setSelId] = useState<string>('');
   const [, force] = useState(0);
+  const [fontsReady, setFontsReady] = useState(0);
   const bgInputRef = useRef<HTMLInputElement>(null);
 
   const selected = page.layers.find((l) => l.id === selId) || null;
+
+  // Load web fonts once, then redraw so the preview uses them.
+  useEffect(() => { loadStudioFonts().then(() => setFontsReady((n) => n + 1)); }, []);
 
   // Draw on any change.
   useEffect(() => {
@@ -58,7 +62,7 @@ export default function CreativeEditor({
     const ctx = c.getContext('2d'); if (!ctx) return;
     try { drawPage(ctx, W, H, page, data, theme, images); } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [W, H, themeKey, imgVersion, JSON.stringify(page), JSON.stringify(data)]);
+  }, [W, H, themeKey, imgVersion, fontsReady, JSON.stringify(page), JSON.stringify(data)]);
 
   const patchLayer = (id: string, patch: Partial<Layer>) =>
     onChange({ ...page, layers: page.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) });

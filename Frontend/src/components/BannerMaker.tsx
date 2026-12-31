@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Download, Megaphone, Palette, Check, ChevronLeft } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import {
-  drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData,
+  drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData, loadStudioFonts,
   generateLogo, LOGO_STYLES, BANNER_SIZES, BROCHURE_PAGE, THEMES,
   type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage, type LogoStyle
 } from '../lib/creatives';
@@ -238,7 +238,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   };
 
   const authorize = (k: CreativeKind) => authorizeCreativeDownload(k, { onNote: setNote }).then((ok) => { refreshPlan(); return ok; });
-  const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
+  const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await loadStudioFonts(); await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
 
   const downloadOne = () => run('one', async () => {
     if (!working) return;
