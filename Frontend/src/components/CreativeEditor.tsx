@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Image as ImageIcon, Bold, Italic, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
-  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts,
+  drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts, ensureFontsFor,
   type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
 } from '../lib/creatives';
 
@@ -14,11 +14,25 @@ import {
 const ADD_ELEMENTS: { label: string; make: () => Partial<Layer> & { type: LayerType } }[] = [
   { label: 'Heading', make: () => ({ type: 'text', label: 'Heading', text: 'Your heading', x: 0.1, y: 0.1, w: 0.8, h: 0.14, align: 'center', color: 'text', bold: true, fontScale: 9 }) },
   { label: 'Text', make: () => ({ type: 'text', label: 'Text', text: 'Your text here', x: 0.15, y: 0.4, w: 0.7, h: 0.1, align: 'center', color: 'text', fontScale: 5 }) },
-  { label: 'Badge', make: () => ({ type: 'text', label: 'Badge', text: 'SPECIAL OFFER', x: 0.3, y: 0.08, w: 0.4, h: 0.1, align: 'center', color: 'chipText', fill: 'accent', bold: true, fontScale: 5, radius: 4 }) },
   { label: 'Panel', make: () => ({ type: 'shape', label: 'Panel', x: 0.1, y: 0.42, w: 0.8, h: 0.18, color: 'accent', radius: 3, fillOpacity: 1 }) },
   { label: 'Photo tile', make: () => ({ type: 'photo', label: 'Photo tile', x: 0.62, y: 0.1, w: 0.3, h: 0.2, radius: 3, photoIndex: 0 }) },
   { label: 'Photo circle', make: () => ({ type: 'photo', label: 'Photo circle', mask: 'circle', ringColor: 'accent', x: 0.1, y: 0.62, w: 0.26, h: 0.26, photoIndex: 0 }) },
   { label: 'QR code', make: () => ({ type: 'qr', label: 'QR code', qrBind: 'location', x: 0.74, y: 0.74, w: 0.2, h: 0.2, radius: 2 }) }
+];
+
+// Ready-made badges/tags in different styles, so users can design richer banners.
+// `bg` is a preview swatch for the button; `make` builds the layer.
+const BADGE_PRESETS: { label: string; bg: string; make: () => Partial<Layer> & { type: LayerType } }[] = [
+  { label: 'Special Offer', bg: '#0AA6A6', make: () => ({ type: 'text', label: 'Badge', text: 'SPECIAL OFFER', x: 0.3, y: 0.06, w: 0.4, h: 0.09, align: 'center', color: 'chipText', fill: 'accent', bold: true, fontScale: 4.5, radius: 4 }) },
+  { label: 'New Launch', bg: '#e11d48', make: () => ({ type: 'text', label: 'Badge', text: 'NEW LAUNCH', x: 0.04, y: 0.05, w: 0.34, h: 0.09, align: 'center', color: '#ffffff', fill: '#e11d48', bold: true, fontScale: 4.5, radius: 1.5 }) },
+  { label: 'Book Now', bg: '#2563eb', make: () => ({ type: 'text', label: 'Badge', text: 'BOOK NOW', x: 0.33, y: 0.85, w: 0.34, h: 0.1, align: 'center', color: '#ffffff', fill: '#2563eb', bold: true, fontScale: 5, radius: 6 }) },
+  { label: 'Limited Period', bg: '#f59e0b', make: () => ({ type: 'text', label: 'Badge', text: 'LIMITED PERIOD', x: 0.28, y: 0.06, w: 0.44, h: 0.08, align: 'center', color: '#111111', fill: '#f59e0b', bold: true, fontScale: 4, radius: 1 }) },
+  { label: 'Ready to Move', bg: '#16a34a', make: () => ({ type: 'text', label: 'Badge', text: 'READY TO MOVE', x: 0.04, y: 0.05, w: 0.38, h: 0.09, align: 'center', color: '#ffffff', fill: '#16a34a', bold: true, fontScale: 4.2, radius: 4 }) },
+  { label: 'Pre-Launch', bg: '#7c3aed', make: () => ({ type: 'text', label: 'Badge', text: 'PRE-LAUNCH', x: 0.04, y: 0.05, w: 0.32, h: 0.09, align: 'center', color: '#ffffff', fill: '#7c3aed', bold: true, fontScale: 4.5, radius: 4 }) },
+  { label: '% OFF', bg: '#dc2626', make: () => ({ type: 'text', label: 'Badge', text: '25% OFF', x: 0.74, y: 0.06, w: 0.2, h: 0.2, align: 'center', color: '#ffffff', fill: '#dc2626', bold: true, fontScale: 5, radius: 50 }) },
+  { label: 'Sold Out', bg: '#334155', make: () => ({ type: 'text', label: 'Badge', text: 'SOLD OUT', x: 0.3, y: 0.45, w: 0.4, h: 0.1, align: 'center', color: '#ffffff', fill: '#334155', bold: true, fontScale: 5, radius: 1 }) },
+  { label: 'Price Tag', bg: '#0f766e', make: () => ({ type: 'text', label: 'Badge', text: '₹65 L*', x: 0.05, y: 0.85, w: 0.26, h: 0.1, align: 'center', color: '#ffffff', fill: '#0f766e', bold: true, fontScale: 5.5, radius: 3 }) },
+  { label: 'Open House', bg: '#be185d', make: () => ({ type: 'text', label: 'Badge', text: 'OPEN HOUSE', x: 0.33, y: 0.06, w: 0.34, h: 0.09, align: 'center', color: '#ffffff', fill: '#be185d', bold: true, fontScale: 4.5, radius: 6 }) }
 ];
 
 const COLOR_TOKENS: { token: ColorRef; label: string }[] = [
@@ -30,7 +44,7 @@ const COLOR_TOKENS: { token: ColorRef; label: string }[] = [
 type DragState = { mode: 'move' | 'resize'; id: string; startX: number; startY: number; ox: number; oy: number; ow: number; oh: number };
 
 export default function CreativeEditor({
-  page, W, H, data, images, themeKey, onChange, onUploadBackground, imgVersion = 0
+  page, W, H, data, images, themeKey, onChange, onUploadBackground, onLayerImage, imgVersion = 0
 }: {
   page: TemplatePage;
   W: number; H: number;
@@ -39,6 +53,7 @@ export default function CreativeEditor({
   themeKey: string;
   onChange: (page: TemplatePage) => void;
   onUploadBackground?: (file: File) => Promise<string>;
+  onLayerImage?: (layerId: string, file: File | null) => void | Promise<void>;
   imgVersion?: number;
 }) {
   const theme = THEMES[themeKey] || THEMES.teal;
@@ -49,11 +64,21 @@ export default function CreativeEditor({
   const [, force] = useState(0);
   const [fontsReady, setFontsReady] = useState(0);
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const layerImgRef = useRef<HTMLInputElement>(null);
 
   const selected = page.layers.find((l) => l.id === selId) || null;
 
-  // Load web fonts once, then redraw so the preview uses them.
-  useEffect(() => { loadStudioFonts().then(() => setFontsReady((n) => n + 1)); }, []);
+  // Inject the Google Fonts stylesheet once.
+  useEffect(() => { loadStudioFonts(); }, []);
+
+  // Load the specific fonts used on this page (on demand), then redraw so the
+  // preview + export use them instead of a fallback.
+  const usedFontKeys = page.layers.map((l) => l.font).filter(Boolean).join(',');
+  useEffect(() => {
+    let alive = true;
+    ensureFontsFor(usedFontKeys ? usedFontKeys.split(',') : []).then(() => { if (alive) setFontsReady((n) => n + 1); });
+    return () => { alive = false; };
+  }, [usedFontKeys]);
 
   // Draw on any change.
   useEffect(() => {
@@ -75,6 +100,22 @@ export default function CreativeEditor({
     setSelId(id);
   };
   const removeLayer = (id: string) => { onChange({ ...page, layers: page.layers.filter((l) => l.id !== id) }); setSelId(''); };
+
+  // Press Delete/Backspace to remove the selected element (unless typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if (!selId) return;
+      const el = document.activeElement as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      e.preventDefault();
+      removeLayer(selId);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selId, page]);
 
   const moveZ = (id: string, dir: 1 | -1) => {
     const l = page.layers.find((x) => x.id === id); if (!l) return;
@@ -180,6 +221,14 @@ export default function CreativeEditor({
                 className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0AA6A6]">+ {a.label}</button>
             ))}
           </div>
+          <p className="mb-1 mt-2 text-[11px] font-bold text-slate-600">Badges & tags</p>
+          <div className="flex flex-wrap gap-1">
+            {BADGE_PRESETS.map((b) => (
+              <button key={b.label} type="button" onClick={() => addLayer(b.make())}
+                title={`Add "${b.label}" badge`}
+                className="rounded-full px-2 py-1 text-[10px] font-bold text-white hover:opacity-90" style={{ background: b.bg }}>+ {b.label}</button>
+            ))}
+          </div>
         </div>
 
         {/* layers list */}
@@ -242,7 +291,13 @@ export default function CreativeEditor({
               <>
                 <label className="block text-[11px] text-slate-600">Font
                   <select value={selected.font || 'sans'} onChange={(e) => patchLayer(selected.id, { font: e.target.value })} className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs">
-                    {FONT_FAMILIES.map((f) => <option key={f.key} value={f.key} style={{ fontFamily: f.stack }}>{f.label}</option>)}
+                    {[...new Set(FONT_FAMILIES.map((f) => f.cat))].map((cat) => (
+                      <optgroup key={cat} label={cat}>
+                        {FONT_FAMILIES.filter((f) => f.cat === cat).map((f) => (
+                          <option key={f.key} value={f.key} style={{ fontFamily: f.stack }}>{f.label}</option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </label>
                 <div className="flex gap-1">
@@ -302,7 +357,20 @@ export default function CreativeEditor({
                     ))}
                   </div>
                 </div>
-                <label className="block text-[11px] text-slate-600">Which photo #
+                {onLayerImage && (
+                  <div>
+                    <p className="text-[11px] text-slate-600">Your own image (amenities, floor plan, anything)</p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                      <input ref={layerImgRef} type="file" accept="image/*" className="hidden"
+                        onChange={(e) => { const f = e.target.files?.[0]; if (f) onLayerImage(selected.id, f); e.currentTarget.value = ''; }} />
+                      <button type="button" onClick={() => layerImgRef.current?.click()} className="rounded bg-slate-800 px-2 py-1 text-[11px] font-bold text-white">Upload image</button>
+                      {images.custom?.[selected.id] && (
+                        <button type="button" onClick={() => onLayerImage(selected.id, null)} className="rounded border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600">Use project photo</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <label className="block text-[11px] text-slate-600">Or project photo #
                   <input type="number" min={1} max={8} value={(selected.photoIndex || 0) + 1}
                     onChange={(e) => patchLayer(selected.id, { photoIndex: Math.max(0, Number(e.target.value) - 1) })}
                     className="ml-2 w-16 rounded border border-slate-300 px-2 py-0.5 text-xs" />
@@ -337,7 +405,7 @@ export default function CreativeEditor({
               <button type="button" onClick={() => moveZ(selected.id, 1)} className="rounded border border-slate-200 p-1" title="Bring forward"><ChevronUp size={13} /></button>
               <button type="button" onClick={() => moveZ(selected.id, -1)} className="rounded border border-slate-200 p-1" title="Send back"><ChevronDown size={13} /></button>
               <button type="button" onClick={() => patchLayer(selected.id, { hidden: true })} className="ml-auto rounded border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600">Hide</button>
-              <button type="button" onClick={() => removeLayer(selected.id)} title="Delete element" className="rounded border border-red-200 p-1 text-red-600"><Trash2 size={13} /></button>
+              <button type="button" onClick={() => removeLayer(selected.id)} title="Delete element (or press Delete)" className="rounded border border-red-200 p-1 text-red-600"><Trash2 size={13} /></button>
             </div>
           </div>
         ) : (

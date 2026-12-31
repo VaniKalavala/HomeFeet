@@ -91,7 +91,7 @@ export type CreativeData = {
   locationUrl: string; detailsUrl: string;
 };
 // Images the renderer needs (loaded by the caller, revoked by the caller).
-export type CreativeImages = { logo: HTMLImageElement | null; photos: HTMLImageElement[]; background: HTMLImageElement | null; qr?: Record<string, HTMLImageElement | null> };
+export type CreativeImages = { logo: HTMLImageElement | null; photos: HTMLImageElement[]; background: HTMLImageElement | null; qr?: Record<string, HTMLImageElement | null>; custom?: Record<string, HTMLImageElement | null> };
 
 // QR codes are rendered from a free image service (user-approved); the data they
 // encode comes from the project (location map / public details page / website).
@@ -213,51 +213,105 @@ const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, 
 };
 
 // Font families. Web-safe ones (no `web`) always render; the `web` ones are Google
-// Fonts loaded via loadStudioFonts() before drawing so canvas exports match.
-export const FONT_FAMILIES: { key: string; label: string; stack: string; web?: string }[] = [
-  { key: 'sans', label: 'Sans', stack: 'Arial, sans-serif' },
-  { key: 'serif', label: 'Serif', stack: 'Georgia, serif' },
-  { key: 'slab', label: 'Times', stack: '"Times New Roman", serif' },
-  { key: 'rounded', label: 'Rounded', stack: '"Trebuchet MS", "Segoe UI", sans-serif' },
-  { key: 'wide', label: 'Wide', stack: 'Verdana, Geneva, sans-serif' },
-  { key: 'impact', label: 'Impact', stack: 'Impact, "Arial Black", sans-serif' },
-  { key: 'mono', label: 'Mono', stack: '"Courier New", monospace' },
-  { key: 'script', label: 'Script', stack: '"Brush Script MT", "Segoe Script", cursive' },
-  // Google Fonts — richer headline / display / script styles.
-  { key: 'poppins', label: 'Poppins', stack: '"Poppins", sans-serif', web: 'Poppins:wght@400;600;700' },
-  { key: 'montserrat', label: 'Montserrat', stack: '"Montserrat", sans-serif', web: 'Montserrat:wght@400;600;700' },
-  { key: 'playfair', label: 'Playfair', stack: '"Playfair Display", serif', web: 'Playfair+Display:wght@400;700' },
-  { key: 'merriweather', label: 'Merriweather', stack: '"Merriweather", serif', web: 'Merriweather:wght@400;700' },
-  { key: 'oswald', label: 'Oswald', stack: '"Oswald", sans-serif', web: 'Oswald:wght@400;600;700' },
-  { key: 'bebas', label: 'Bebas', stack: '"Bebas Neue", sans-serif', web: 'Bebas+Neue' },
-  { key: 'pacifico', label: 'Pacifico', stack: '"Pacifico", cursive', web: 'Pacifico' },
-  { key: 'lobster', label: 'Lobster', stack: '"Lobster", cursive', web: 'Lobster' },
-  { key: 'dancing', label: 'Dancing', stack: '"Dancing Script", cursive', web: 'Dancing+Script:wght@400;700' }
+// Fonts loaded on demand (ensureFont / ensureFontsFor) before drawing so canvas
+// exports match the preview. `cat` groups them in the picker (Photoshop-like list).
+export type FontFamily = { key: string; label: string; stack: string; web?: string; cat: string };
+export const FONT_FAMILIES: FontFamily[] = [
+  // Basic (web-safe, always available)
+  { key: 'sans', label: 'Sans', stack: 'Arial, sans-serif', cat: 'Basic' },
+  { key: 'serif', label: 'Serif', stack: 'Georgia, serif', cat: 'Basic' },
+  { key: 'slab', label: 'Times', stack: '"Times New Roman", serif', cat: 'Basic' },
+  { key: 'rounded', label: 'Rounded', stack: '"Trebuchet MS", "Segoe UI", sans-serif', cat: 'Basic' },
+  { key: 'wide', label: 'Wide', stack: 'Verdana, Geneva, sans-serif', cat: 'Basic' },
+  { key: 'impact', label: 'Impact', stack: 'Impact, "Arial Black", sans-serif', cat: 'Basic' },
+  { key: 'mono', label: 'Mono', stack: '"Courier New", monospace', cat: 'Basic' },
+  { key: 'brush', label: 'Brush', stack: '"Brush Script MT", "Segoe Script", cursive', cat: 'Basic' },
+  // Sans serif
+  { key: 'poppins', label: 'Poppins', stack: '"Poppins", sans-serif', web: 'Poppins:wght@400;600;700', cat: 'Sans serif' },
+  { key: 'montserrat', label: 'Montserrat', stack: '"Montserrat", sans-serif', web: 'Montserrat:wght@400;600;700', cat: 'Sans serif' },
+  { key: 'roboto', label: 'Roboto', stack: '"Roboto", sans-serif', web: 'Roboto:wght@400;700', cat: 'Sans serif' },
+  { key: 'opensans', label: 'Open Sans', stack: '"Open Sans", sans-serif', web: 'Open+Sans:wght@400;700', cat: 'Sans serif' },
+  { key: 'lato', label: 'Lato', stack: '"Lato", sans-serif', web: 'Lato:wght@400;700', cat: 'Sans serif' },
+  { key: 'inter', label: 'Inter', stack: '"Inter", sans-serif', web: 'Inter:wght@400;700', cat: 'Sans serif' },
+  { key: 'raleway', label: 'Raleway', stack: '"Raleway", sans-serif', web: 'Raleway:wght@400;700', cat: 'Sans serif' },
+  { key: 'nunito', label: 'Nunito', stack: '"Nunito", sans-serif', web: 'Nunito:wght@400;700', cat: 'Sans serif' },
+  { key: 'worksans', label: 'Work Sans', stack: '"Work Sans", sans-serif', web: 'Work+Sans:wght@400;700', cat: 'Sans serif' },
+  { key: 'rubik', label: 'Rubik', stack: '"Rubik", sans-serif', web: 'Rubik:wght@400;700', cat: 'Sans serif' },
+  { key: 'kanit', label: 'Kanit', stack: '"Kanit", sans-serif', web: 'Kanit:wght@400;700', cat: 'Sans serif' },
+  { key: 'barlow', label: 'Barlow', stack: '"Barlow", sans-serif', web: 'Barlow:wght@400;700', cat: 'Sans serif' },
+  { key: 'josefin', label: 'Josefin Sans', stack: '"Josefin Sans", sans-serif', web: 'Josefin+Sans:wght@400;700', cat: 'Sans serif' },
+  { key: 'quicksand', label: 'Quicksand', stack: '"Quicksand", sans-serif', web: 'Quicksand:wght@400;700', cat: 'Sans serif' },
+  { key: 'archivo', label: 'Archivo', stack: '"Archivo", sans-serif', web: 'Archivo:wght@400;700', cat: 'Sans serif' },
+  // Headline / condensed
+  { key: 'oswald', label: 'Oswald', stack: '"Oswald", sans-serif', web: 'Oswald:wght@400;600;700', cat: 'Headline' },
+  { key: 'bebas', label: 'Bebas Neue', stack: '"Bebas Neue", sans-serif', web: 'Bebas+Neue', cat: 'Headline' },
+  { key: 'anton', label: 'Anton', stack: '"Anton", sans-serif', web: 'Anton', cat: 'Headline' },
+  { key: 'teko', label: 'Teko', stack: '"Teko", sans-serif', web: 'Teko:wght@400;700', cat: 'Headline' },
+  { key: 'fjalla', label: 'Fjalla One', stack: '"Fjalla One", sans-serif', web: 'Fjalla+One', cat: 'Headline' },
+  { key: 'passion', label: 'Passion One', stack: '"Passion One", sans-serif', web: 'Passion+One:wght@400;700', cat: 'Headline' },
+  // Serif
+  { key: 'playfair', label: 'Playfair Display', stack: '"Playfair Display", serif', web: 'Playfair+Display:wght@400;700', cat: 'Serif' },
+  { key: 'merriweather', label: 'Merriweather', stack: '"Merriweather", serif', web: 'Merriweather:wght@400;700', cat: 'Serif' },
+  { key: 'lora', label: 'Lora', stack: '"Lora", serif', web: 'Lora:wght@400;700', cat: 'Serif' },
+  { key: 'ptserif', label: 'PT Serif', stack: '"PT Serif", serif', web: 'PT+Serif:wght@400;700', cat: 'Serif' },
+  { key: 'cormorant', label: 'Cormorant', stack: '"Cormorant Garamond", serif', web: 'Cormorant+Garamond:wght@400;700', cat: 'Serif' },
+  { key: 'ebgaramond', label: 'EB Garamond', stack: '"EB Garamond", serif', web: 'EB+Garamond:wght@400;700', cat: 'Serif' },
+  { key: 'baskerville', label: 'Libre Baskerville', stack: '"Libre Baskerville", serif', web: 'Libre+Baskerville:wght@400;700', cat: 'Serif' },
+  { key: 'bitter', label: 'Bitter', stack: '"Bitter", serif', web: 'Bitter:wght@400;700', cat: 'Serif' },
+  { key: 'cinzel', label: 'Cinzel', stack: '"Cinzel", serif', web: 'Cinzel:wght@400;700', cat: 'Serif' },
+  // Display
+  { key: 'abril', label: 'Abril Fatface', stack: '"Abril Fatface", serif', web: 'Abril+Fatface', cat: 'Display' },
+  { key: 'alfaslab', label: 'Alfa Slab One', stack: '"Alfa Slab One", serif', web: 'Alfa+Slab+One', cat: 'Display' },
+  { key: 'righteous', label: 'Righteous', stack: '"Righteous", sans-serif', web: 'Righteous', cat: 'Display' },
+  { key: 'bungee', label: 'Bungee', stack: '"Bungee", sans-serif', web: 'Bungee', cat: 'Display' },
+  { key: 'comfortaa', label: 'Comfortaa', stack: '"Comfortaa", sans-serif', web: 'Comfortaa:wght@400;700', cat: 'Display' },
+  // Script / handwriting
+  { key: 'pacifico', label: 'Pacifico', stack: '"Pacifico", cursive', web: 'Pacifico', cat: 'Script' },
+  { key: 'lobster', label: 'Lobster', stack: '"Lobster", cursive', web: 'Lobster', cat: 'Script' },
+  { key: 'dancing', label: 'Dancing Script', stack: '"Dancing Script", cursive', web: 'Dancing+Script:wght@400;700', cat: 'Script' },
+  { key: 'greatvibes', label: 'Great Vibes', stack: '"Great Vibes", cursive', web: 'Great+Vibes', cat: 'Script' },
+  { key: 'satisfy', label: 'Satisfy', stack: '"Satisfy", cursive', web: 'Satisfy', cat: 'Script' },
+  { key: 'sacramento', label: 'Sacramento', stack: '"Sacramento", cursive', web: 'Sacramento', cat: 'Script' },
+  { key: 'caveat', label: 'Caveat', stack: '"Caveat", cursive', web: 'Caveat:wght@400;700', cat: 'Script' },
+  { key: 'parisienne', label: 'Parisienne', stack: '"Parisienne", cursive', web: 'Parisienne', cat: 'Script' },
+  { key: 'allura', label: 'Allura', stack: '"Allura", cursive', web: 'Allura', cat: 'Script' },
+  { key: 'yellowtail', label: 'Yellowtail', stack: '"Yellowtail", cursive', web: 'Yellowtail', cat: 'Script' },
+  { key: 'marker', label: 'Permanent Marker', stack: '"Permanent Marker", cursive', web: 'Permanent+Marker', cat: 'Script' },
+  { key: 'courgette', label: 'Courgette', stack: '"Courgette", cursive', web: 'Courgette', cat: 'Script' },
+  { key: 'shadows', label: 'Shadows Into Light', stack: '"Shadows Into Light", cursive', web: 'Shadows+Into+Light', cat: 'Script' },
+  // Mono
+  { key: 'robotomono', label: 'Roboto Mono', stack: '"Roboto Mono", monospace', web: 'Roboto+Mono:wght@400;700', cat: 'Mono' }
 ];
 const fontStack = (key?: string) => (FONT_FAMILIES.find((f) => f.key === key)?.stack) || 'Arial, sans-serif';
 
-// Load the Google web fonts once and wait until they're ready to paint, so the
-// on-canvas preview and the exported PNG/PDF use the chosen font (not a fallback).
-let fontsRequested = false;
-export const loadStudioFonts = async (): Promise<void> => {
-  if (typeof document === 'undefined') return;
+// Inject the Google Fonts stylesheet (all families, one request) once; the browser
+// fetches each face lazily when used. ensureFont forces a specific face to load so
+// a canvas draw/export uses it instead of a fallback.
+let linkInjected = false;
+const fontPromises = new Map<string, Promise<void>>();
+const injectFontsLink = () => {
+  if (linkInjected || typeof document === 'undefined') return;
+  linkInjected = true;
   const web = FONT_FAMILIES.filter((f) => f.web);
-  if (!fontsRequested) {
-    fontsRequested = true;
-    const href = `https://fonts.googleapis.com/css2?${web.map((f) => `family=${f.web}`).join('&')}&display=swap`;
-    const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href; document.head.appendChild(link);
-  }
-  try {
-    const anyDoc = document as any;
-    if (anyDoc.fonts?.load) {
-      await Promise.all(web.flatMap((f) => {
-        const name = f.stack.match(/"([^"]+)"/)?.[1]; if (!name) return [];
-        return [anyDoc.fonts.load(`400 24px "${name}"`), anyDoc.fonts.load(`700 24px "${name}"`)];
-      }));
-      await anyDoc.fonts.ready;
-    }
-  } catch { /* fonts fall back to their stack */ }
+  if (!web.length) return;
+  const href = `https://fonts.googleapis.com/css2?${web.map((f) => `family=${f.web}`).join('&')}&display=swap`;
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href; document.head.appendChild(link);
 };
+export const ensureFont = (key?: string): Promise<void> => {
+  injectFontsLink();
+  const f = FONT_FAMILIES.find((x) => x.key === key);
+  const anyDoc = typeof document !== 'undefined' ? (document as any) : null;
+  if (!f?.web || !anyDoc?.fonts?.load) return Promise.resolve();
+  const name = f.stack.match(/"([^"]+)"/)?.[1]; if (!name) return Promise.resolve();
+  if (!fontPromises.has(f.key)) {
+    fontPromises.set(f.key, Promise.all([anyDoc.fonts.load(`400 24px "${name}"`), anyDoc.fonts.load(`700 24px "${name}"`)]).then(() => {}).catch(() => {}));
+  }
+  return fontPromises.get(f.key)!;
+};
+export const ensureFontsFor = (keys: (string | undefined)[]): Promise<void> =>
+  Promise.all([...new Set(keys)].map(ensureFont)).then(() => {});
+// Back-compat: inject the link (so selections render as faces fetch).
+export const loadStudioFonts = async (): Promise<void> => { injectFontsLink(); };
 const setFont = (ctx: CanvasRenderingContext2D, px: number, bold?: boolean, font?: string, italic?: boolean) => {
   ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${Math.max(6, Math.round(px))}px ${fontStack(font)}`;
 };
@@ -394,7 +448,8 @@ export const drawPage = (
       continue;
     }
     if (l.type === 'photo') {
-      const pic = images.photos[l.photoIndex || 0];
+      // A custom image uploaded into this specific mask wins; else the project gallery photo.
+      const pic = (l.id && images.custom?.[l.id]) || images.photos[l.photoIndex || 0];
       if (l.mask === 'circle') {
         const cx = x + w / 2, cy = y + h / 2, rad = Math.min(w, h) / 2;
         if (l.ringColor) { ctx.save(); ctx.fillStyle = resolveColor(l.ringColor, theme, theme.accent); ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }

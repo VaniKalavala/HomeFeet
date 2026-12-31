@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Download, Megaphone, Palette, Check, ChevronLeft } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import {
-  drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData, loadStudioFonts,
+  drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData, ensureFontsFor,
   generateLogo, LOGO_STYLES, BANNER_SIZES, BROCHURE_PAGE, THEMES,
   type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage, type LogoStyle
 } from '../lib/creatives';
@@ -51,9 +51,11 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   // project images
   const loadedRef = useRef<LoadedImage[]>([]);
   const bgCache = useRef<Map<string, LoadedImage>>(new Map());
+  const customRef = useRef<Record<string, LoadedImage>>({});
   const [photos, setPhotos] = useState<HTMLImageElement[]>([]);
   const [logo, setLogo] = useState<HTMLImageElement | null>(null);
   const [bgImg, setBgImg] = useState<HTMLImageElement | null>(null);
+  const [customImgs, setCustomImgs] = useState<Record<string, HTMLImageElement | null>>({});
   const [imgVersion, setImgVersion] = useState(0);
 
   // Logo source: the saved company logo, an uploaded file, or a generated monogram.
@@ -141,7 +143,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
-  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); uploadedLogoRef.current?.revoke(); elevationRef.current?.revoke(); }, []);
+  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); Object.values(customRef.current).forEach((l) => l.revoke()); uploadedLogoRef.current?.revoke(); elevationRef.current?.revoke(); }, []);
 
   // ---- logo source handlers ----
   const applyLogo = (img: HTMLImageElement | null, source: 'saved' | 'upload' | 'made' | 'none') => {
@@ -207,8 +209,22 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
 
   const effPhotos = useMemo(() => (elevation ? [elevation, ...photos] : photos), [elevation, photos]);
   const qrImgs = useQrImages(working, data, () => setImgVersion((v) => v + 1));
-  const images: CreativeImages = { logo, photos: effPhotos, background: bgImg, qr: qrImgs };
+  const images: CreativeImages = { logo, photos: effPhotos, background: bgImg, qr: qrImgs, custom: customImgs };
   const thumbImages: CreativeImages = { logo, photos: effPhotos, background: null, qr: qrImgs };
+
+  // Upload a custom image into a specific photo mask (amenities, floor plan, etc.);
+  // pass null to clear it and fall back to the project gallery photo.
+  const onLayerImage = async (layerId: string, file: File | null) => {
+    const prev = customRef.current[layerId];
+    if (prev) { prev.revoke(); delete customRef.current[layerId]; }
+    if (!file) { setCustomImgs((m) => { const n = { ...m }; delete n[layerId]; return n; }); setImgVersion((v) => v + 1); return; }
+    try {
+      const li = await loadImage(URL.createObjectURL(file));
+      customRef.current[layerId] = li;
+      setCustomImgs((m) => ({ ...m, [layerId]: li.img }));
+      setImgVersion((v) => v + 1);
+    } catch { /* ignore bad image */ }
+  };
 
   const pageDims = () => (kind === 'banner'
     ? (BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0])
@@ -238,7 +254,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   };
 
   const authorize = (k: CreativeKind) => authorizeCreativeDownload(k, { onNote: setNote }).then((ok) => { refreshPlan(); return ok; });
-  const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await loadStudioFonts(); await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
+  const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await ensureFontsFor(working ? working.pages.flatMap((p) => p.layers.map((l) => l.font)) : []); await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
 
   const downloadOne = () => run('one', async () => {
     if (!working) return;
@@ -466,7 +482,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
             <CreativeEditor
               page={currentPage} W={pageDims().w} H={pageDims().h}
               data={data} images={images} themeKey={working.theme}
-              onChange={updatePage} onUploadBackground={onUploadBackground} imgVersion={imgVersion}
+              onChange={updatePage} onUploadBackground={onUploadBackground} onLayerImage={onLayerImage} imgVersion={imgVersion}
             />
           )}
 
