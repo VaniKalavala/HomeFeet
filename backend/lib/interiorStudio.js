@@ -44,12 +44,19 @@ const interiorPrompt = (styleKey, roomKey, extra) => {
 // the accuracy/confirm step before interior room renders: the builder checks the
 // layout, then interiors are seeded from this image.
 const plan3dPrompt = (extra) => [
-  `The attached image is a 2D residential floor plan for a single flat / apartment.`,
-  `Generate ONE photorealistic 3D isometric cut-away "dollhouse" view of THIS flat:`,
-  `top-down three-quarter isometric angle, exterior walls cut away so all rooms are visible from above,`,
-  `each room fully furnished and finished (beds, sofas, kitchen, bathrooms, dining, flooring, rugs, lighting)`,
-  `faithfully following the room layout, positions, doors and proportions of the plan.`,
-  `Clean white background, soft daylight, high quality architectural visualization. Return an image only.`,
+  `The attached image is a 2D architectural floor plan of ONE residential flat.`,
+  `Convert THIS EXACT plan into a single photorealistic 3D isometric cut-away "dollhouse" render.`,
+  `This is a faithful conversion, NOT a new design: trace the plan precisely.`,
+  `Rules you MUST follow:`,
+  `(1) Keep the SAME outer shape, overall proportions and ORIENTATION as the plan —`,
+  `if the plan is wider than tall, the render must be wider than tall (do not rotate or make it a narrow tower).`,
+  `(2) Reproduce EVERY room in the SAME position and relative size as the plan, with the SAME count of`,
+  `bedrooms, bathrooms, kitchen, living and dining — do not add, remove, merge or move rooms.`,
+  `(3) Keep the interior walls, partitions, doorways and balcony in the SAME places as the plan.`,
+  `Then: remove the ceiling and exterior walls (top-down three-quarter isometric angle so every room is seen from above),`,
+  `and furnish each room realistically to match its label (beds in bedrooms, sofa + TV in living, dining table,`,
+  `modular kitchen, bathroom fittings), with flooring, rugs, soft daylight.`,
+  `Clean plain white background, high-quality architectural visualization. Return an image only.`,
   extra ? `Extra notes: ${String(extra).slice(0, 300)}` : ''
 ].filter(Boolean).join(' ');
 
