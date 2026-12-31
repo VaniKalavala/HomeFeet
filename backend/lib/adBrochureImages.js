@@ -51,9 +51,10 @@ const setClient = (c) => { client = c; }; // tests
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const clean = (v, n = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-// one brochure is a few calls; 40 calls an hour is about ten brochures
+// one brochure is several calls (up to ~10 for a long 60-page brochure); 100 calls
+// an hour covers roughly ten large brochures.
 const recent = new Map();
-const RATE_MAX = 40, RATE_MS = 60 * 60 * 1000;
+const RATE_MAX = 100, RATE_MS = 60 * 60 * 1000;
 const allow = (userId) => {
   const now = Date.now();
   const list = (recent.get(userId) || []).filter((t) => now - t < RATE_MS);

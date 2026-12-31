@@ -80,7 +80,8 @@ const brochurePages = async (blob: Blob): Promise<HTMLCanvasElement[]> => {
   return out;
 };
 // The whole brochure, page by page (for finding floor plans and amenity pictures): render(i, max) draws page i.
-const BROCHURE_MAX_PAGES = 24;
+// Scanned in batches of 6; a long brochure just takes a little longer (progress is shown).
+const BROCHURE_MAX_PAGES = 60;
 type BroFind = { key: string; kind: 'plan' | 'amenity'; label: string; url: string; blob: Blob };
 const openBrochure = async (blob: Blob): Promise<{ count: number; render: (i: number, max: number) => Promise<HTMLCanvasElement>; close: () => void }> => {
   const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
@@ -108,11 +109,28 @@ const openBrochure = async (blob: Blob): Promise<{ count: number; render: (i: nu
     close: () => { task.destroy().catch(() => {}); }
   };
 };
-const pageJpeg = (c: HTMLCanvasElement, max = 1280) => {
-  const k = Math.min(1, max / Math.max(c.width, c.height));
-  const d = document.createElement('canvas'); d.width = Math.round(c.width * k); d.height = Math.round(c.height * k);
-  d.getContext('2d')?.drawImage(c, 0, 0, d.width, d.height);
-  return d.toDataURL('image/jpeg', 0.8);
+// A JPEG data-URL of the page, at most `max` px on the long side. When `maxChars`
+// is given (the server's per-image size limit), it auto-shrinks — first quality,
+// then dimensions — until the result fits, so a dense page is never rejected.
+const pageJpeg = (c: HTMLCanvasElement, max = 1280, maxChars = 0) => {
+  const render = (longest: number, q: number) => {
+    const k = Math.min(1, longest / Math.max(c.width, c.height));
+    const d = document.createElement('canvas');
+    d.width = Math.max(1, Math.round(c.width * k)); d.height = Math.max(1, Math.round(c.height * k));
+    d.getContext('2d')?.drawImage(c, 0, 0, d.width, d.height);
+    return d.toDataURL('image/jpeg', q);
+  };
+  let longest = Math.min(max, Math.max(c.width, c.height));
+  let quality = 0.8;
+  let out = render(longest, quality);
+  let guard = 0;
+  while (maxChars > 0 && out.length > maxChars && guard++ < 14) {
+    if (quality > 0.42) quality -= 0.12;            // drop quality first
+    else if (longest > 640) longest = Math.round(longest * 0.85); // then shrink
+    else break;                                     // floor — send the smallest we can
+    out = render(longest, Math.max(0.3, quality));
+  }
+  return out;
 };
 type Scene = { key: string; clipId: string; scene: string; line: string }; // clipId 'end' = the contact card
 // An example ad from the admin's reference library (the AI Director copies its style)
@@ -2164,7 +2182,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
       if (!canvases.length) throw new Error('No brochure pages or photos to look in.');
       // Send a smaller copy to the AI (it fits the server's size limit); the full-res
       // canvases above are kept so the logo is cut out sharp.
-      const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c, 1100)), projectName: proj.name, company: company || proj.company }) });
+      const r = await fetch(`${API_BASE}/ads/find-logos`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: canvases.map((c) => pageJpeg(c, 1100, 880 * 1024)), projectName: proj.name, company: company || proj.company }) });
       if (!r.ok) throw new Error((await readError(r)) || 'Could not look for logos. Please try again.');
       const { logos: found } = await r.json() as { logos: Array<{ page: number; kind: LogoKind; label: string; x: number; y: number; w: number; h: number }> };
       const finds: LogoFind[] = [];
@@ -2204,7 +2222,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
         const nums = Array.from({ length: Math.min(PER, bro.count - from) }, (_, k) => from + k);
         setBroStep(`Looking at pages ${from + 1}-${nums[nums.length - 1] + 1} of ${bro.count}…`);
         const pages: string[] = [];
-        for (const n of nums) pages.push(pageJpeg(await bro.render(n, 1000), 1000));
+        for (const n of nums) pages.push(pageJpeg(await bro.render(n, 1000), 1000, 390 * 1024));
         const r = await fetch(`${API_BASE}/ads/brochure-images`, { method: 'POST', headers: { ...authHeader(), 'Content-Type': 'application/json' }, body: JSON.stringify({ pages, projectName: proj.name, firstPage: from + 1 }) });
         if (!r.ok) throw new Error((await readError(r)) || 'Could not look through the brochure. Please try again.');
         const { images } = await r.json() as { images: typeof hits };
