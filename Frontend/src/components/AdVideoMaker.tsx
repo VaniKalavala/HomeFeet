@@ -2286,6 +2286,37 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
     setBroStep(''); setAiBusy('');
   };
   const useFoundLogo = async (f: LogoFind, kind: LogoKind) => { await setLogoFile(kind, new File([f.blob], `${kind}-logo.png`, { type: 'image/png' })); setMsg(`${kind === 'project' ? 'Project' : 'Company'} logo added - drag it on the picture to move it.`); };
+  // The walkthrough video saved with this project (shown in its own panel so the builder notices it).
+  const walkVid = proj?.media.find((m) => m.kind === 'video');
+  // Photos and plans go in the tick grid; the walkthrough video has its own panel below.
+  const gridMedia = proj ? proj.media.filter((m) => m.kind !== 'video') : [];
+  const walkAdded = !!walkVid && clips.some((c) => c.kind === 'video' && c.name.includes(walkVid.label));
+  const addWalkVideo = async () => {
+    if (!proj || !walkVid) return;
+    setAiBusy('project'); setMsg('');
+    try {
+      const r = await fetch(`${API_BASE}/ads/project-file?project=${encodeURIComponent(proj.id)}&url=${encodeURIComponent(walkVid.url)}`, { headers: authHeader() });
+      if (!r.ok) throw new Error((await readError(r)) || `could not be opened (${r.status})`);
+      const blob = await r.blob();
+      const ext = blob.type.split('/')[1]?.replace('quicktime', 'mov') || 'mp4';
+      await addFiles([new File([blob], `${proj.name} - ${walkVid.label}.${ext}`.replace(/[\\/:*?"<>|]/g, ' '), { type: blob.type })], -1);
+      setProjPick((l) => l.filter((u) => u !== walkVid.url)); // so the grid "Add" does not add it again
+      setMsg('Walkthrough video added - it is now in your timeline. Trim it in the editor if you like.');
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not add the walkthrough video.'); }
+    setAiBusy('');
+  };
+  const walkFinder = !proj || !walkVid ? null : (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold text-slate-700">Walkthrough video from your project</span>
+        <button type="button" onClick={() => { addWalkVideo(); }} disabled={aiBusy === 'project' || walkAdded} className="ml-auto inline-flex items-center gap-1 rounded-full bg-fuchsia-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60">{aiBusy === 'project' ? <><span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Adding…</> : walkAdded ? <><Check className="h-3.5 w-3.5" /> Added</> : <><Film className="h-3.5 w-3.5" /> Add walkthrough video</>}</button>
+      </div>
+      <div className="flex items-center gap-2">
+        <video src={mediaSrc(walkVid.url)} muted preload="metadata" className="h-16 w-28 shrink-0 rounded object-cover" />
+        <p className="text-[11px] text-slate-600">{walkAdded ? 'Already added to your ad. Find it in the timeline to trim or move it.' : 'Use the walkthrough you uploaded with this project as a clip in your ad.'}</p>
+      </div>
+    </div>
+  );
   const logoFinder = !proj ? null : (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -4049,15 +4080,15 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
             </select>
           </label>
           {proj && (<>
-            {proj.media.length > 0 && <>
-              <div className="flex items-center gap-2 text-xs text-slate-600"><span>Tick the ones to use ({projPick.length} of {proj.media.length})</span>
-                <button type="button" onClick={() => setProjPick(proj.media.slice(0, MAX_CLIPS).map((m) => m.url))} className="ml-auto font-semibold text-teal-700">All</button>
+            {gridMedia.length > 0 && <>
+              <div className="flex items-center gap-2 text-xs text-slate-600"><span>Tick the ones to use ({projPick.length} of {gridMedia.length})</span>
+                <button type="button" onClick={() => setProjPick(gridMedia.slice(0, MAX_CLIPS).map((m) => m.url))} className="ml-auto font-semibold text-teal-700">All</button>
                 <button type="button" onClick={() => setProjPick([])} className="font-semibold text-teal-700">None</button></div>
               <div className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto sm:grid-cols-5">
-                {proj.media.map((m) => { const on = projPick.includes(m.url); return (
+                {gridMedia.map((m) => { const on = projPick.includes(m.url); return (
                   <button key={m.url} type="button" title={m.label} aria-pressed={on} onClick={() => setProjPick((l) => (on ? l.filter((x) => x !== m.url) : [...l, m.url]))} className={`relative aspect-square overflow-hidden rounded-md border-2 bg-slate-200 ${on ? 'border-fuchsia-600' : 'border-transparent opacity-60'}`}>
-                    {m.kind === 'video' ? <video src={mediaSrc(m.url)} muted preload="metadata" className="h-full w-full object-cover" /> : <img src={mediaSrc(m.url)} alt={m.label} loading="lazy" className="h-full w-full object-cover" />}
-                    <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{m.kind === 'video' ? '🎬 ' : ''}{m.label}</span>
+                    <img src={mediaSrc(m.url)} alt={m.label} loading="lazy" className="h-full w-full object-cover" />
+                    <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{m.label}</span>
                     {on && <span className="absolute right-0.5 top-0.5 rounded-full bg-fuchsia-600 p-0.5 text-white"><Check className="h-3 w-3" /></span>}
                   </button>); })}
               </div>
@@ -4090,6 +4121,7 @@ const AdVideoMaker: React.FC<{ isAdmin?: boolean; onNew?: () => void }> = ({ isA
                 </>}
               </div>
             )}
+            {walkFinder}
             {logoFinder}
             {proj.brochure && <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={useBrochure} onChange={(e) => setUseBrochure(e.target.checked)} className="mt-0.5" /> <span>Read the project brochure for details (sizes, amenities, location). <a href={mediaSrc(proj.brochure)} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 underline">Open brochure</a></span></label>}
           </>)}
