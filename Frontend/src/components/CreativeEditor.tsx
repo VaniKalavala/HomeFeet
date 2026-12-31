@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Image as ImageIcon, Bold, Italic, AlignLeft, AlignCenter, AlignRight, ChevronUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import {
   drawPage, hitTestLayer, layerPixelBox, THEMES, QR_BINDS, FONT_FAMILIES, loadStudioFonts, ensureFontsFor, SHAPE_STYLES,
-  type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef
+  type TemplatePage, type Layer, type LayerType, type CreativeData, type CreativeImages, type ColorRef, type ThemeColors
 } from '../lib/creatives';
 
 // Elements the user can add to build richer styles (badges, headings, panels…).
@@ -44,19 +44,20 @@ const COLOR_TOKENS: { token: ColorRef; label: string }[] = [
 type DragState = { mode: 'move' | 'resize'; id: string; startX: number; startY: number; ox: number; oy: number; ow: number; oh: number };
 
 export default function CreativeEditor({
-  page, W, H, data, images, themeKey, onChange, onUploadBackground, onLayerImage, imgVersion = 0
+  page, W, H, data, images, themeKey, customTheme, onChange, onUploadBackground, onLayerImage, imgVersion = 0
 }: {
   page: TemplatePage;
   W: number; H: number;
   data: CreativeData;
   images: CreativeImages;
   themeKey: string;
+  customTheme?: ThemeColors;
   onChange: (page: TemplatePage) => void;
   onUploadBackground?: (file: File) => Promise<string>;
   onLayerImage?: (layerId: string, file: File | null) => void | Promise<void>;
   imgVersion?: number;
 }) {
-  const theme = THEMES[themeKey] || THEMES.teal;
+  const theme = customTheme || THEMES[themeKey] || THEMES.teal;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -233,6 +234,24 @@ export default function CreativeEditor({
               <input type="color" title="Bottom colour" value={bg.colors?.[1] || theme.accent} onChange={(e) => setBg({ colors: [bg.colors?.[0] || theme.bg, e.target.value] })} className="h-7 w-full rounded" />
             </div>
           )}
+          {(bg.type === 'photo' || bg.type === 'image') && (
+            <div className="mt-2 space-y-1">
+              <label className="block text-[11px] text-slate-600">Zoom
+                <input type="range" min={1} max={3} step={0.05} value={bg.scale ?? 1} onChange={(e) => setBg({ scale: Number(e.target.value) })} className="w-full" />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-600">Left / right
+                  <input type="range" min={-1} max={1} step={0.05} value={bg.offsetX ?? 0} onChange={(e) => setBg({ offsetX: Number(e.target.value) })} className="w-full" />
+                </label>
+                <label className="block text-[11px] text-slate-600">Up / down
+                  <input type="range" min={-1} max={1} step={0.05} value={bg.offsetY ?? 0} onChange={(e) => setBg({ offsetY: Number(e.target.value) })} className="w-full" />
+                </label>
+              </div>
+              {(bg.scale || bg.offsetX || bg.offsetY) ? (
+                <button type="button" onClick={() => setBg({ scale: 1, offsetX: 0, offsetY: 0 })} className="text-[11px] font-semibold text-[#0AA6A6]">Reset photo fit</button>
+              ) : null}
+            </div>
+          )}
         </div>
 
         {/* add elements — build richer styles (badges, headings, panels, photo tiles) */}
@@ -336,7 +355,7 @@ export default function CreativeEditor({
                     {COLOR_TOKENS.map((c) => (
                       <button key={c.token} type="button" title={c.label} onClick={() => patchLayer(selected.id, { color: c.token })}
                         className={`h-5 w-5 rounded border ${selected.color === c.token ? 'ring-2 ring-[#0AA6A6]' : 'border-slate-300'}`}
-                        style={{ background: (THEMES[themeKey] as any)?.[c.token] || c.token }} />
+                        style={{ background: (theme as any)?.[c.token] || c.token }} />
                     ))}
                     <input type="color" value={/^#/.test(selected.color || '') ? selected.color : '#ffffff'} onChange={(e) => patchLayer(selected.id, { color: e.target.value })} className="h-5 w-6 rounded border border-slate-300" />
                   </div>
@@ -351,7 +370,7 @@ export default function CreativeEditor({
                       {COLOR_TOKENS.slice(0, 7).map((c) => (
                         <button key={c.token} type="button" title={c.label} onClick={() => patchLayer(selected.id, { fill: c.token })}
                           className={`h-5 w-5 rounded border ${selected.fill === c.token ? 'ring-2 ring-[#0AA6A6]' : 'border-slate-300'}`}
-                          style={{ background: (THEMES[themeKey] as any)?.[c.token] || c.token }} />
+                          style={{ background: (theme as any)?.[c.token] || c.token }} />
                       ))}
                       <input type="color" value={/^#/.test(selected.fill || '') ? selected.fill : '#0AA6A6'} onChange={(e) => patchLayer(selected.id, { fill: e.target.value })} className="h-5 w-6 rounded border border-slate-300" />
                     </div>

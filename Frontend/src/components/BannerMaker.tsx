@@ -8,14 +8,14 @@ import { Image as ImageIcon, Download, Megaphone, Palette, Check, ChevronLeft } 
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import {
   drawPage, loadImage, jpegPagesToPdf, canvasToPngBlob, downloadBlob, buildCreativeData, ensureFontsFor,
-  generateLogo, LOGO_STYLES, BANNER_SIZES, BROCHURE_PAGE, THEMES,
-  type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage, type LogoStyle
+  generateLogo, LOGO_STYLES, BANNER_SIZES, BROCHURE_PAGE, THEMES, extractPalette,
+  type BannerSizeKey, type CreativeTemplate, type TemplatePage, type CreativeData, type CreativeImages, type LoadedImage, type LogoStyle, type ThemeColors
 } from '../lib/creatives';
 import { builtinTemplates, mergeTemplates, cloneTemplate, THEME_LIST, REFERENCE_TEMPLATE_ID } from '../lib/creativeTemplates';
 import CreativeEditor from './CreativeEditor';
 import { useQrImages } from '../lib/useQrImages';
 import {
-  fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel,
+  fetchCreativePrices, fetchCreativePlan, authorizeCreativeDownload, creativePriceLabel, payForGeneration,
   type CreativeKind, type CreativePlan, type CreativePrices
 } from '../lib/creativePay';
 
@@ -37,16 +37,22 @@ function ThumbCanvas({ template, data, images }: { template: CreativeTemplate; d
     const ratio = p.w / p.h;
     const w = 240, h = Math.round(w / ratio);
     c.width = w; c.height = h;
-    try { drawPage(c.getContext('2d')!, w, h, p, data, THEMES[template.theme] || THEMES.teal, images); } catch { /* ignore */ }
+    try { drawPage(c.getContext('2d')!, w, h, p, data, template.customTheme || THEMES[template.theme] || THEMES.teal, images); } catch { /* ignore */ }
   }, [template, data, images]);
   return <canvas ref={ref} className="h-auto w-full rounded" />;
 }
+
+// Auto-save key for an in-progress design, so a page reload doesn't lose it.
+// The layout/text/badges/shapes/fonts/theme are restored; uploaded elevation/mask
+// images (object URLs) can't survive a reload and fall back to the project photos.
+const DRAFT_KEY = 'homefeet.banner.draft.v1';
 
 export default function BannerMaker({ properties }: { properties: any[] }) {
   const listings = useMemo(() => (properties || []).filter((p) => p && (p.projectName || p.societyName)), [properties]);
 
   const [selectedId, setSelectedId] = useState('');
   const selected = useMemo(() => listings.find((p) => String(p._id || p.id) === selectedId) || null, [listings, selectedId]);
+  const restoringRef = useRef(false); // true while re-applying a saved draft (don't reset working)
 
   // project images
   const loadedRef = useRef<LoadedImage[]>([]);
@@ -91,6 +97,11 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   const [working, setWorking] = useState<CreativeTemplate | null>(null); // the template being edited (a clone)
   const [sizeKey, setSizeKey] = useState<BannerSizeKey>('square');
   const [pageIdx, setPageIdx] = useState(0);
+  // When a banner is started from a reference, design it at the reference's exact
+  // dimensions. `refSize` holds those dims; `customSize` is the active override
+  // (equals refSize while the Reference size tab is chosen, null for a stock size).
+  const [refSize, setRefSize] = useState<{ w: number; h: number } | null>(null);
+  const [customSize, setCustomSize] = useState<{ w: number; h: number } | null>(null);
 
   const [plan, setPlan] = useState<CreativePlan | null>(null);
   const [prices, setPrices] = useState<CreativePrices | null>(null);
@@ -115,14 +126,50 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   }, []);
   const refreshPlan = async () => { try { setPlan(await fetchCreativePlan('banner')); } catch { setPlan(null); } };
 
+  // Restore an in-progress design saved before a reload (runs once on mount).
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (!d || !d.working) return;
+      setKind(d.kind === 'brochure' ? 'brochure' : 'banner');
+      setSizeKey(d.sizeKey || 'square'); setPageIdx(d.pageIdx || 0);
+      setName(d.name || ''); setPriceText(d.priceText || ''); setOffer(d.offer || '');
+      setContactName(d.contactName || ''); setContactPhone(d.contactPhone || '');
+      setGuideRef(d.guideRef || null); setShowGuide(true);
+      setRefSize(d.refSize || null); setCustomSize(d.customSize || null);
+      setWorking(d.working);
+      if (d.projectId) { restoringRef.current = true; setSelectedId(d.projectId); }
+    } catch { /* ignore a corrupt draft */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist the in-progress design so a reload keeps it; overwritten when a new
+  // template is started (that is "starting a new banner"), so the latest wins.
+  useEffect(() => {
+    if (!working || restoringRef.current) return;
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        projectId: selectedId, kind, sizeKey, pageIdx, working,
+        name, priceText, offer, contactName, contactPhone, guideRef, refSize, customSize
+      }));
+    } catch { /* storage full / unavailable — ignore */ }
+  }, [working, selectedId, kind, sizeKey, pageIdx, name, priceText, offer, contactName, contactPhone, guideRef, refSize, customSize]);
+
   // Load the project's photos + logo when the project changes.
   useEffect(() => {
     if (!selected) return;
     const d = buildCreativeData(selected, {});
-    setName(d.projectName); setPriceText(d.priceText); setOffer('');
-    setContactName(localStorage.getItem('name') || ''); setContactPhone(localStorage.getItem('phone') || '');
-    setWorking(null); setLogoText(d.projectName); setShowLogoMaker(false);
-    setGuideRef(null); elevationRef.current?.revoke(); elevationRef.current = null; setElevation(null);
+    const restoring = restoringRef.current;
+    if (!restoring) {
+      setName(d.projectName); setPriceText(d.priceText); setOffer('');
+      setContactName(localStorage.getItem('name') || ''); setContactPhone(localStorage.getItem('phone') || '');
+      setWorking(null); setGuideRef(null);
+    }
+    setLogoText(d.projectName); setShowLogoMaker(false);
+    if (restoring) restoringRef.current = false;
+    elevationRef.current?.revoke(); elevationRef.current = null; setElevation(null);
 
     let cancelled = false;
     const gallery: string[] = (Array.isArray(selected.images) && selected.images.length ? selected.images : (selected.imageUrl ? [selected.imageUrl] : []))
@@ -143,7 +190,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
-  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); Object.values(customRef.current).forEach((l) => l.revoke()); uploadedLogoRef.current?.revoke(); elevationRef.current?.revoke(); }, []);
+  useEffect(() => () => { loadedRef.current.forEach((l) => l.revoke()); bgCache.current.forEach((l) => l.revoke()); Object.values(customRef.current).forEach((l) => l.revoke()); uploadedLogoRef.current?.revoke(); elevationRef.current?.revoke(); if (userRefUrlRef.current) URL.revokeObjectURL(userRefUrlRef.current); }, []);
 
   // ---- logo source handlers ----
   const applyLogo = (img: HTMLImageElement | null, source: 'saved' | 'upload' | 'made' | 'none') => {
@@ -172,10 +219,37 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
 
   // Pick a reference → start a reference-style banner for this project, with the
   // reference shown as a guide. The builder then adds their elevation & details.
-  const recreateFromReference = (ref: { url: string; title?: string }) => {
-    const tpl = builtinTemplates('banner').find((t) => t.id === REFERENCE_TEMPLATE_ID);
-    setKind('banner'); setRefView(null); setGuideRef({ url: ref.url, title: ref.title }); setShowGuide(true);
-    if (tpl) openTemplate(tpl);
+  const recreateFromReference = async (ref: { url: string; title?: string }) => {
+    const targetKind: 'banner' | 'brochure' = kind === 'brochure' ? 'brochure' : 'banner';
+    // Banner -> the reference-style banner template; brochure -> a single-page brochure base.
+    let tpl: CreativeTemplate | undefined;
+    if (targetKind === 'banner') tpl = builtinTemplates('banner').find((t) => t.id === REFERENCE_TEMPLATE_ID);
+    else { const b = builtinTemplates('brochure')[0]; if (b) tpl = { ...b, pages: b.pages.slice(0, 1) }; }
+    setKind(targetKind); setRefView(null); setGuideRef({ url: ref.url, title: ref.title }); setShowGuide(true);
+    // Measure the reference so the design is built at the same shape/size, and
+    // sample its colours so the design inherits the reference's palette.
+    let dims: { w: number; h: number } | null = null;
+    let palette: ThemeColors | undefined;
+    try {
+      const li = await loadImage(absUrl(ref.url));
+      const w0 = li.img.naturalWidth, h0 = li.img.naturalHeight;
+      if (w0 && h0) { const s = 1350 / Math.max(w0, h0); dims = { w: Math.max(200, Math.round(w0 * s)), h: Math.max(200, Math.round(h0 * s)) }; }
+      palette = extractPalette(li.img) || undefined;
+      li.revoke();
+    } catch { /* fall back to the template's own size/colours */ }
+    setRefSize(dims);
+    if (tpl) openTemplate(tpl, { dims, palette });
+  };
+
+  // Let the user upload their OWN reference banner and design to match it instantly.
+  const userRefInputRef = useRef<HTMLInputElement>(null);
+  const userRefUrlRef = useRef<string | null>(null);
+  const onUploadReference = (file?: File) => {
+    if (!file) return;
+    if (userRefUrlRef.current) URL.revokeObjectURL(userRefUrlRef.current);
+    const url = URL.createObjectURL(file);
+    userRefUrlRef.current = url;
+    recreateFromReference({ url, title: file.name || 'My reference' });
   };
   const onUploadElevation = async (file?: File) => {
     if (!file) return;
@@ -226,14 +300,22 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     } catch { /* ignore bad image */ }
   };
 
-  const pageDims = () => (kind === 'banner'
-    ? (BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0])
-    : BROCHURE_PAGE);
+  const pageDims = (): { w: number; h: number } => (kind === 'banner'
+    ? (customSize || BANNER_SIZES.find((s) => s.key === sizeKey) || BANNER_SIZES[0])
+    : (customSize || BROCHURE_PAGE));
 
-  const openTemplate = (t: CreativeTemplate) => {
+  const openTemplate = (t: CreativeTemplate, opts?: { dims?: { w: number; h: number } | null; palette?: ThemeColors }) => {
     const clone = cloneTemplate(t);
+    const dims = opts?.dims;
+    // When built from a reference, lock the first page to the reference's shape.
+    if (dims) clone.pages = clone.pages.map((p, i) => (i === 0 ? { ...p, w: dims.w, h: dims.h } : p));
+    if (opts?.palette) clone.customTheme = opts.palette; // inherit the reference's colours
     setWorking(clone); setPageIdx(0);
-    if (t.kind === 'banner') setSizeKey(t.pages[0].w >= t.pages[0].h * 1.3 ? 'landscape' : t.pages[0].h > t.pages[0].w ? (t.pages[0].h / t.pages[0].w > 1.5 ? 'story' : 'poster') : 'square');
+    if (dims) setCustomSize(dims);
+    else {
+      setCustomSize(null); setRefSize(null);
+      if (t.kind === 'banner') setSizeKey(t.pages[0].w >= t.pages[0].h * 1.3 ? 'landscape' : t.pages[0].h > t.pages[0].w ? (t.pages[0].h / t.pages[0].w > 1.5 ? 'story' : 'poster') : 'square');
+    }
   };
 
   const updatePage = (p: TemplatePage) => {
@@ -241,7 +323,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     const pages = working.pages.map((pg, i) => (i === Math.min(pageIdx, working.pages.length - 1) ? p : pg));
     setWorking({ ...working, pages });
   };
-  const setTheme = (themeKey: string) => { if (working) setWorking({ ...working, theme: themeKey }); };
+  const setTheme = (themeKey: string) => { if (working) setWorking({ ...working, theme: themeKey, customTheme: undefined }); };
 
   const onUploadBackground = async (file: File): Promise<string> => URL.createObjectURL(file);
 
@@ -249,12 +331,68 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
   const renderPage = async (page: TemplatePage, W: number, H: number): Promise<HTMLCanvasElement> => {
     const bg = page.background?.type === 'image' ? await ensureBg(page.background.url) : page.background?.type === 'photo' ? effPhotos[0] : null;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
-    drawPage(c.getContext('2d')!, W, H, page, data, THEMES[working!.theme] || THEMES.teal, { logo, photos: effPhotos, background: bg, qr: qrImgs });
+    drawPage(c.getContext('2d')!, W, H, page, data, working!.customTheme || THEMES[working!.theme] || THEMES.teal, { logo, photos: effPhotos, background: bg, qr: qrImgs, custom: customImgs });
     return c;
   };
 
   const authorize = (k: CreativeKind) => authorizeCreativeDownload(k, { onNote: setNote }).then((ok) => { refreshPlan(); return ok; });
   const run = async (label: string, fn: () => Promise<void>) => { setErr(''); setNote(''); setBusy(label); try { await ensureFontsFor(working ? working.pages.flatMap((p) => p.layers.map((l) => l.font)) : []); await fn(); } catch (e: any) { if (e?.message) setErr(e.message); } finally { setBusy(''); } };
+
+  // ---- AI: match the reference banner's layout ----
+  const ink = (hex?: string): string => {
+    const m = hex && /^#([0-9a-f]{6})$/i.exec(hex); if (!m) return '#ffffff';
+    const n = parseInt(m[1], 16); return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150 ? '#111111' : '#ffffff';
+  };
+  const roleToLayer = (e: any, i: number): any => {
+    const common = { id: `m${Date.now().toString(36)}${i}`, x: e.x, y: e.y, w: e.w, h: e.h, align: e.align || 'center', color: e.color, fill: e.fill, fontScale: e.fontScale, bold: e.bold, shapeStyle: e.shapeStyle, z: i + 1 };
+    switch (e.role) {
+      case 'projectName': return { ...common, type: 'field', bind: 'projectName', label: 'Project name', bold: true };
+      case 'price': return { ...common, type: 'field', bind: 'price', label: 'Price' };
+      case 'bhk': return { ...common, type: 'field', bind: 'bhk', label: 'BHK' };
+      case 'contact': return { ...common, type: 'field', bind: 'contact', label: 'Contact' };
+      case 'offer': return { ...common, type: 'field', bind: 'offer', label: 'Offer' };
+      case 'features': return { ...common, type: 'field', bind: 'highlights', label: 'Features' };
+      case 'logo': return { ...common, type: 'logo', label: 'Logo' };
+      case 'photo': return { ...common, type: 'photo', label: 'Photo', photoIndex: 0 };
+      default: return { ...common, type: 'text', text: e.text || '', label: e.text ? String(e.text).slice(0, 18) : 'Text' };
+    }
+  };
+  const applyLayout = (layout: any) => {
+    if (!working || !layout) return;
+    const idx = Math.min(pageIdx, working.pages.length - 1);
+    const layers = (Array.isArray(layout.elements) ? layout.elements : []).map(roleToLayer).filter(Boolean);
+    if (!layers.length) throw new Error('The AI could not read that banner. Try a clearer reference.');
+    const bg = layout.background || {};
+    const newBg = bg.type === 'gradient'
+      ? { type: 'gradient' as const, colors: (bg.colors && bg.colors.length ? bg.colors : ['#111827', '#0AA6A6']) }
+      : bg.type === 'photo' ? { type: 'photo' as const } : { type: 'solid' as const, colors: [bg.colors?.[0] || '#ffffff'] };
+    const p = layout.palette || {};
+    const customTheme = (p.accent || p.bg || p.text)
+      ? { bg: p.bg || '#0f172a', accent: p.accent || '#0AA6A6', onAccent: ink(p.accent), text: p.text || '#ffffff', sub: '#cbd5e1', chip: p.accent || '#0AA6A6', chipText: ink(p.accent) }
+      : working.customTheme;
+    setWorking({ ...working, customTheme, pages: working.pages.map((pg, i) => (i === idx ? { ...pg, background: newBg, layers } : pg)) });
+  };
+  const getReferenceBlob = async (): Promise<Blob | null> => {
+    const url = userRefUrlRef.current || (guideRef ? absUrl(guideRef.url) : '');
+    if (!url) return null;
+    try { const r = await fetch(url); return r.ok ? await r.blob() : null; } catch { return null; }
+  };
+  const matchFromReference = () => run('match', async () => {
+    if (!working) return;
+    const blob = await getReferenceBlob();
+    if (!blob) { setErr('Upload or pick a reference banner first.'); return; }
+    const pay = await payForGeneration('match', { onNote: setNote });
+    if (!pay.ok) return;
+    const fd = new FormData();
+    fd.append('file', blob, 'reference.png');
+    Object.entries(pay.fields).forEach(([k, v]) => fd.append(k, v as any));
+    const res = await fetch(`${API_BASE}/ads/creative/match-reference`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'Could not match the reference. Try again.');
+    applyLayout(d.layout);
+    setNote('Layout matched from your reference — tweak anything you like, then download.');
+    refreshPlan();
+  });
 
   const downloadOne = () => run('one', async () => {
     if (!working) return;
@@ -262,10 +400,11 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
     if (kind === 'banner') {
       const s = pageDims();
       const c = await renderPage(working.pages[0], s.w, s.h);
-      const blob = await canvasToPngBlob(c); if (blob) downloadBlob(blob, `${slugify(name)}-${sizeKey}.png`);
+      const blob = await canvasToPngBlob(c); if (blob) downloadBlob(blob, `${slugify(name)}-${customSize ? 'reference' : sizeKey}.png`);
     } else {
+      const bDims = customSize || BROCHURE_PAGE; // a reference-built brochure uses the reference's size
       const canvases: HTMLCanvasElement[] = [];
-      for (const pg of working.pages) canvases.push(await renderPage(pg, BROCHURE_PAGE.w, BROCHURE_PAGE.h));
+      for (const pg of working.pages) canvases.push(await renderPage(pg, bDims.w, bDims.h));
       downloadBlob(await jpegPagesToPdf(canvases, 0.85), `${slugify(name)}-brochure.pdf`);
     }
   });
@@ -341,7 +480,19 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
             ))}
           </div>
 
-          {/* Reference inspiration — admin-uploaded finished designs to copy with your own photos */}
+          {/* Reference-driven design — upload your own, or pick a HomeFeet reference */}
+          <div className="mt-5 border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div>
+                <p className="text-sm font-black text-slate-900">Design from a reference {kind}</p>
+                <p className="text-xs text-slate-500">Upload any {kind} you like — the new design copies its size &amp; colours. Then add your images &amp; details{kind === 'banner' ? '' : ' (single-page brochure)'}.</p>
+              </div>
+              <input ref={userRefInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { onUploadReference(e.target.files?.[0]); e.currentTarget.value = ''; }} />
+              <button type="button" onClick={() => userRefInputRef.current?.click()} className="ml-auto rounded-lg bg-[#0AA6A6] px-3 py-1.5 text-sm font-bold text-white">Upload your reference</button>
+            </div>
+          </div>
+
+          {/* HomeFeet reference inspiration — admin-uploaded finished designs to copy */}
           {references.filter((r) => r.kind === kind).length > 0 && (
             <div className="mt-5 border-t border-slate-200 pt-4">
               <p className="text-sm font-black text-slate-900">Reference {kind}s for inspiration</p>
@@ -373,9 +524,13 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
             <span className="text-sm font-semibold text-slate-700">{working.name}</span>
             {kind === 'banner' ? (
               <div className="ml-auto flex flex-wrap gap-1">
+                {refSize && (
+                  <button type="button" onClick={() => setCustomSize(refSize)}
+                    className={`rounded-lg border px-2 py-1 text-xs font-semibold ${customSize ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>Reference size</button>
+                )}
                 {BANNER_SIZES.map((s) => (
-                  <button key={s.key} type="button" onClick={() => setSizeKey(s.key)}
-                    className={`rounded-lg border px-2 py-1 text-xs font-semibold ${sizeKey === s.key ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{s.label}</button>
+                  <button key={s.key} type="button" onClick={() => { setCustomSize(null); setSizeKey(s.key); }}
+                    className={`rounded-lg border px-2 py-1 text-xs font-semibold ${!customSize && sizeKey === s.key ? 'border-[#0AA6A6] bg-[#0AA6A6]/10' : 'border-slate-200 text-slate-600'}`}>{s.label}</button>
                 ))}
               </div>
             ) : (
@@ -401,9 +556,16 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
             <div className="mb-3 flex items-start gap-3 rounded-lg border border-[#0AA6A6]/40 bg-[#0AA6A6]/5 p-2">
               {showGuide && <img src={absUrl(guideRef.url)} alt="Reference" className="h-24 w-auto rounded border border-slate-200" />}
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-slate-700">Recreating: {guideRef.title || 'reference banner'}</p>
-                <p className="mt-0.5 text-[11px] text-slate-500">Add your elevation image below, edit the title/price/features, drag anything to match the reference, then download.</p>
-                <button type="button" onClick={() => setShowGuide((s) => !s)} className="mt-1 text-[11px] font-semibold text-[#0AA6A6]">{showGuide ? 'Hide reference' : 'Show reference'}</button>
+                <p className="text-xs font-bold text-slate-700">Recreating: {guideRef.title || `reference ${kind}`}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Add your elevation image below, edit the title/price/features, drag anything to match the reference, then download. Or tap “AI: match this layout” to auto-build it.</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => setShowGuide((s) => !s)} className="text-[11px] font-semibold text-[#0AA6A6]">{showGuide ? 'Hide reference' : 'Show reference'}</button>
+                  <button type="button" disabled={busy === 'match'} onClick={matchFromReference}
+                    className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60">
+                    {busy === 'match' ? 'Matching…' : '✨ AI: match this layout'}
+                  </button>
+                  <span className="text-[10px] text-slate-500">{creativePriceLabel(plan, prices, 'match')}</span>
+                </div>
               </div>
             </div>
           )}
@@ -481,7 +643,7 @@ export default function BannerMaker({ properties }: { properties: any[] }) {
           {currentPage && (
             <CreativeEditor
               page={currentPage} W={pageDims().w} H={pageDims().h}
-              data={data} images={images} themeKey={working.theme}
+              data={data} images={images} themeKey={working.theme} customTheme={working.customTheme}
               onChange={updatePage} onUploadBackground={onUploadBackground} onLayerImage={onLayerImage} imgVersion={imgVersion}
             />
           )}

@@ -309,6 +309,22 @@ router.post('/interior', requireUser, (req, res) => {
   });
 });
 
+// AI "match reference" — read a reference banner image and return a layout to
+// recreate it (metered like the other AI tools).
+router.post('/creative/match-reference', requireUser, (req, res) => {
+  planImgUpload(req, res, async (err) => {
+    try {
+      if (err) return res.status(400).json({ error: 'The reference image is too large (max 16 MB).' });
+      if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a reference banner image.' });
+      const body = req.body || {};
+      const plan = await chargeBefore(req.user._id, 'match', body);
+      const layout = await require('../lib/referenceBanner').matchReference({ buffer: req.file.buffer, mime: req.file.mimetype });
+      await chargeAfter(req.user._id, 'match', body, plan);
+      res.json({ layout, mode: plan.mode });
+    } catch (e) { send(res, e); }
+  });
+});
+
 router.post('/walkthrough/start', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {

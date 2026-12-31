@@ -96,6 +96,7 @@ const creativePrices = () => ({
   video: num('CREATIVE_VIDEO_PRICE', 199),
   interior: num('CREATIVE_INTERIOR_PRICE', 149),
   walkthrough: num('CREATIVE_WALKTHROUGH_PRICE', 499),
+  match: num('CREATIVE_MATCH_PRICE', 49),
   currency: 'INR'
 });
 

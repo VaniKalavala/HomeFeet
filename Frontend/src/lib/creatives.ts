@@ -30,6 +30,45 @@ export const THEMES: Record<string, ThemeColors> = {
 export type ThemeKey = keyof typeof THEMES;
 export const DEFAULT_THEME: ThemeKey = 'teal';
 
+// Pick white or near-black for best contrast on a hex colour.
+const contrastInk = (hex: string): string => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex); if (!m) return '#ffffff';
+  const n = parseInt(m[1], 16); const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111111' : '#ffffff';
+};
+
+// Build a ThemeColors palette sampled from a reference image, so a banner started
+// from a reference inherits its colours. Finds the most vivid hue for the accent
+// and decides a light/dark base from the image's average brightness.
+export const extractPalette = (img: HTMLImageElement): ThemeColors | null => {
+  try {
+    if (!img || !img.naturalWidth) return null;
+    const n = 48; const c = document.createElement('canvas'); c.width = n; c.height = n;
+    const ctx = c.getContext('2d'); if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, n, n);
+    const data = ctx.getImageData(0, 0, n, n).data;
+    let best = { score: -1, r: 10, g: 166, b: 166 }; let sumL = 0, count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+      if (a < 128) continue;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      sumL += lum; count++;
+      const score = sat * (max / 255) * (1 - Math.abs(lum - 150) / 255); // vivid, not too dark/light
+      if (score > best.score) best = { score, r, g, b };
+    }
+    const avgL = count ? sumL / count : 128;
+    const hex = (r: number, g: number, b: number) => `#${[r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+    const accent = hex(best.r, best.g, best.b);
+    const light = avgL > 140; // light reference -> light base
+    const onAccent = contrastInk(accent);
+    return light
+      ? { bg: '#f5f7fa', accent, onAccent, text: '#111827', sub: '#4b5563', chip: accent, chipText: onAccent }
+      : { bg: hex(best.r * 0.18, best.g * 0.18, best.b * 0.18), accent, onAccent, text: '#ffffff', sub: '#e5e7eb', chip: accent, chipText: onAccent };
+  } catch { return null; }
+};
+
 // A layer colour is a hex (#...), an rgba(...) string, or a theme token.
 const THEME_TOKENS = ['bg', 'accent', 'onAccent', 'text', 'sub', 'chip', 'chipText'] as const;
 export type ColorRef = string;
@@ -73,7 +112,7 @@ export type Layer = {
   z?: number;
 };
 
-export type PageBackground = { type: 'photo' | 'image' | 'solid' | 'gradient'; fileId?: string; url?: string; colors?: string[] };
+export type PageBackground = { type: 'photo' | 'image' | 'solid' | 'gradient'; fileId?: string; url?: string; colors?: string[]; scale?: number; offsetX?: number; offsetY?: number };
 export type TemplatePage = { w: number; h: number; background: PageBackground; layers: Layer[] };
 export type CreativeTemplate = {
   id: string;
@@ -81,6 +120,7 @@ export type CreativeTemplate = {
   name: string;
   category?: string;
   theme: string;
+  customTheme?: ThemeColors; // palette captured from a reference (overrides `theme`)
   pages: TemplatePage[];
   source?: 'builtin' | 'admin';
 };
@@ -244,13 +284,20 @@ const shapePath = (
   }
 };
 
-const drawCover = (ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, x: number, y: number, w: number, h: number) => {
+const drawCover = (
+  ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, x: number, y: number, w: number, h: number,
+  opts?: { scale?: number; ox?: number; oy?: number }
+) => {
   if (!img || !img.naturalWidth) { ctx.fillStyle = '#1f2937'; ctx.fillRect(x, y, w, h); return; }
+  const scale = Math.max(1, opts?.scale ?? 1); // >=1 zooms in (crops tighter)
   const ir = img.naturalWidth / img.naturalHeight;
   const br = w / h;
-  let sw = img.naturalWidth, sh = img.naturalHeight, sx = 0, sy = 0;
-  if (ir > br) { sw = img.naturalHeight * br; sx = (img.naturalWidth - sw) / 2; }
-  else { sh = img.naturalWidth / br; sy = (img.naturalHeight - sh) / 2; }
+  let sw = img.naturalWidth, sh = img.naturalHeight;
+  if (ir > br) sw = img.naturalHeight * br; else sh = img.naturalWidth / br;
+  sw /= scale; sh /= scale;
+  // Centre, then pan within the leftover source margin (ox/oy in -1..1).
+  const sx = Math.max(0, Math.min(img.naturalWidth - sw, (img.naturalWidth - sw) / 2 * (1 + (opts?.ox ?? 0))));
+  const sy = Math.max(0, Math.min(img.naturalHeight - sh, (img.naturalHeight - sh) / 2 * (1 + (opts?.oy ?? 0))));
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 };
 
@@ -453,8 +500,9 @@ export const drawPage = (
 
   // Background.
   const bg = page.background || { type: 'solid' };
-  if (bg.type === 'photo') drawCover(ctx, images.photos[0] || images.background, 0, 0, W, H);
-  else if (bg.type === 'image') drawCover(ctx, images.background, 0, 0, W, H);
+  const bgFit = { scale: bg.scale, ox: bg.offsetX, oy: bg.offsetY };
+  if (bg.type === 'photo') drawCover(ctx, images.photos[0] || images.background, 0, 0, W, H, bgFit);
+  else if (bg.type === 'image') drawCover(ctx, images.background, 0, 0, W, H, bgFit);
   else if (bg.type === 'gradient') {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     const c = bg.colors && bg.colors.length ? bg.colors : [theme.bg, theme.accent];
