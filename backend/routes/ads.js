@@ -294,17 +294,17 @@ const chargeAfter = async (userId, kind, body, plan) => {
   if (plan.mode !== 'razorpay') await require('../lib/adCreativePay').claimCreative(userId, { ...body, kind });
 };
 
+// Generating AI interiors is free (like the Banner & Brochure studio); the single
+// charge is taken at download, via POST /creative/claim with kind 'interior'.
 router.post('/interior', requireUser, (req, res) => {
   planImgUpload(req, res, async (err) => {
     try {
       if (err) return res.status(400).json({ error: 'The plan image is too large (max 16 MB).' });
       if (!req.file || !/^image\//.test(req.file.mimetype)) return res.status(400).json({ error: 'Upload a floor/flat plan image.' });
       const body = req.body || {};
-      const plan = await chargeBefore(req.user._id, 'interior', body);
       const out = await require('../lib/interiorStudio').generateInterior({ buffer: req.file.buffer, mime: req.file.mimetype, style: body.style, room: body.room, notes: body.notes });
       const url = await saveToGridFS(out.buffer, out.mime, 'interior.png');
-      await chargeAfter(req.user._id, 'interior', body, plan);
-      res.json({ url, mode: plan.mode });
+      res.json({ url });
     } catch (e) { send(res, e); }
   });
 });

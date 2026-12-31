@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sofa, Film, Download, Image as ImageIcon, Sparkles, Check } from 'lucide-react';
 import { API_BASE, API_ORIGIN } from '../lib/api';
 import { loadImage, downloadBlob } from '../lib/creatives';
-import { fetchCreativePrices, fetchCreativePlan, payForGeneration, creativePriceLabel, type CreativePlan, type CreativePrices } from '../lib/creativePay';
+import { fetchCreativePrices, fetchCreativePlan, payForGeneration, authorizeCreativeDownload, creativePriceLabel, type CreativePlan, type CreativePrices } from '../lib/creativePay';
 
 const absUrl = (u: string) => (!u ? '' : /^https?:|^blob:/i.test(u) ? u : `${API_ORIGIN}${u}`);
 const slug = (s: string) => String(s || 'home').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'home';
@@ -60,7 +60,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   const [room, setRoom] = useState('living');
   const [notes, setNotes] = useState('');
 
-  const [interiors, setInteriors] = useState<{ url: string; ai: boolean }[]>([]);
+  const [interiors, setInteriors] = useState<{ url: string; ai: boolean; paid?: boolean }[]>([]);
   const [walkUrl, setWalkUrl] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -77,6 +77,14 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
   useEffect(() => { setPlanUrl(planImages[0] || ''); setInteriors([]); setWalkUrl(''); }, [selectedId]);
   useEffect(() => () => { if (uploadedBlobRef.current) URL.revokeObjectURL(uploadedBlobRef.current); }, []);
   const refreshPlans = () => { fetchCreativePlan('interior').then(setInteriorPlan).catch(() => {}); fetchCreativePlan('walkthrough').then(setWalkPlan).catch(() => {}); };
+
+  // Designing AI interiors is free; the charge is one-time, at download.
+  const interiorDownloadLabel = useMemo(() => {
+    if (!interiorPlan) return 'Free to design — charged once when you download';
+    if (interiorPlan.mode === 'free') return 'Free to design — free download with your plan';
+    const amount = prices?.interior ?? interiorPlan.price;
+    return `Free to design — ₹${amount} once when you download`;
+  }, [interiorPlan, prices]);
 
   const onUploadPlan = (file?: File) => {
     if (!file) return;
@@ -107,19 +115,31 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
     if (blob) { const url = URL.createObjectURL(blob); setInteriors((x) => [{ url, ai: false }, ...x]); setNote('Free styled preview added.'); }
   });
 
+  // Generating AI interiors is free; the single charge is at download (like the
+  // Banner & Brochure studio) — so builders can try several looks without paying.
   const aiInterior = () => run('ai-int', async () => {
     if (!planUrl) throw new Error('Choose or upload a plan image first.');
-    const pay = await payForGeneration('interior', { onNote: setNote });
-    if (!pay.ok) return;
     const fd = new FormData();
     fd.append('file', await planBlob(), 'plan.png');
     fd.append('style', style); fd.append('room', room); fd.append('notes', notes);
-    Object.entries(pay.fields).forEach(([k, v]) => fd.append(k, v));
     const res = await fetch(`${API_BASE}/ads/interior`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Could not generate the interior.');
     setInteriors((x) => [{ url: absUrl(data.url), ai: true }, ...x]);
-    setNote('AI interior render ready.'); refreshPlans();
+    setNote('AI interior render ready — you are only charged once, when you download it.');
+  });
+
+  // Download an interior. Free styled previews are free; an AI render is charged
+  // once (the first time it is downloaded), then that same render stays free.
+  const downloadInterior = (idx: number) => run(`dl-${idx}`, async () => {
+    const it = interiors[idx]; if (!it) return;
+    if (it.ai && !it.paid) {
+      if (!(await authorizeCreativeDownload('interior', { onNote: setNote }))) return;
+      setInteriors((x) => x.map((v, i) => (i === idx ? { ...v, paid: true } : v)));
+      refreshPlans();
+    }
+    const blob = await (await fetch(it.url)).blob();
+    downloadBlob(blob, `${slug(selected?.projectName || 'home')}-interior-${(ROOMS.find((r) => r.key === room)?.key) || 'room'}.png`);
   });
 
   // ---- walkthrough ----
@@ -239,7 +259,7 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" disabled={!!busy} onClick={aiInterior} className="rounded-lg bg-[#0AA6A6] px-3 py-1.5 text-sm font-bold text-white disabled:opacity-60">{busy === 'ai-int' ? 'Generating…' : 'Generate AI interior'}</button>
                   <button type="button" disabled={!!busy} onClick={freeInterior} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-700 disabled:opacity-60">{busy === 'free-int' ? 'Working…' : 'Free styled preview'}</button>
-                  <span className="text-xs text-slate-500">{creativePriceLabel(interiorPlan, prices, 'interior')}</span>
+                  <span className="text-xs text-slate-500">{interiorDownloadLabel}</span>
                 </div>
               </div>
               <div className="rounded-lg border border-slate-200 p-2">
@@ -269,7 +289,8 @@ export default function InteriorStudio({ properties }: { properties: any[] }) {
                   <img src={it.url} alt="Interior" className="h-40 w-full object-cover" />
                   <div className="flex items-center gap-1 px-2 py-1">
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${it.ai ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-600'}`}>{it.ai ? 'AI' : 'Preview'}</span>
-                    <a href={it.url} download className="ml-auto text-[11px] font-bold text-[#0AA6A6]">Download</a>
+                    {it.ai && it.paid && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">Paid</span>}
+                    <button type="button" disabled={!!busy} onClick={() => downloadInterior(i)} className="ml-auto inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0AA6A6] disabled:opacity-60"><Download size={12} /> Download</button>
                   </div>
                 </div>
               ))}
